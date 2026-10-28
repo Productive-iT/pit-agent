@@ -1,11 +1,11 @@
 /**
  * @author Virender Dhiman
  * @year 2025
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
 /**
- * VD Agent — Electron Main Process (Slim Orchestrator)
+ * PIT Agent — Electron Main Process (Slim Orchestrator)
  *
  * Creates the BrowserWindow and registers all IPC handler modules:
  * - handlers/fs.ts     — File system operations
@@ -27,7 +27,7 @@ import { isExternalWebUrl, isSameAppPage } from './navigation'
 import { registerFsHandlers } from './handlers/fs'
 import { registerGitHandlers } from './handlers/git'
 import { registerTerminalHandlers } from './handlers/terminal'
-import { registerToolHandlers } from './handlers/tools'
+import { cancelActiveAgentCommands, registerToolHandlers } from './handlers/tools'
 import { registerSettingsHandlers } from './handlers/settings'
 import { registerConversationHandlers } from './handlers/conversations'
 import { registerAiHandlers } from './handlers/ai'
@@ -41,15 +41,22 @@ import { closeBrowserSessions } from './browserTool'
 import { appendDiagnosticsLog } from './diagnostics'
 import { SingleIdeWindow } from './ideWindow'
 import { SharedStateStore } from './sharedState'
-import { userDataOverride } from './userDataPath'
+import { stableUserDataPath, userDataOverride } from './userDataPath'
+import { APP_NAME } from '../shared/brand'
 import { isSafeWorkspaceFile, nextQaDialogChoice, type UnsavedChoice } from './windowClose'
 import type { SharedAppState } from '../src/types'
 import { shouldAcceptSharedStateUpdate } from '../src/lib/sharedStateSync'
+import { registerAgentActivityBridge } from './agentActivityBridge'
+import { loadRuntimeSettings } from './handlers/settings'
 
 // package.json has "type": "module", so the main bundle is ESM and has no CommonJS __dirname.
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const qaUserData = userDataOverride()
-if (qaUserData) app.setPath('userData', qaUserData)
+app.setPath('userData', qaUserData || stableUserDataPath(app.getPath('appData')))
+const APP_USER_MODEL_ID = 'com.vd.agent'
+// Preserve the existing electron-builder appId so Windows groups the PIT icon
+// correctly in the taskbar and Alt+Tab switcher.
+if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID)
 
 /** Main BrowserWindow reference — passed to handlers that need to send events to renderer */
 let mainWindow: BrowserWindow | null = null
@@ -99,23 +106,25 @@ function recordUnhandledDiagnostic(message: string, stack?: string): void {
 
 process.on('uncaughtException', (error) => {
   recordUnhandledDiagnostic(error?.message || String(error), error?.stack)
-  originalConsoleError('VD Agent uncaught exception:', error)
+  originalConsoleError(`${APP_NAME} uncaught exception:`, error)
 })
 process.on('unhandledRejection', (reason) => {
   const error = reason instanceof Error ? reason : new Error(typeof reason === 'string' ? reason : JSON.stringify(reason))
   recordUnhandledDiagnostic(error.message, error.stack)
-  originalConsoleError('VD Agent unhandled rejection:', reason)
+  originalConsoleError(`${APP_NAME} unhandled rejection:`, reason)
 })
 
 // ─── Window Management ────────────────────────────────────────────────────
 
-function resolveWindowIcon(): string | undefined {
+function resolveWindowIcon(): string {
   const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
   const candidates = [
     path.join(process.resourcesPath, iconFile),
     path.join(__dirname, '../build', iconFile),
   ]
-  return candidates.find((candidate) => fs.existsSync(candidate))
+  const iconPath = candidates.find((candidate) => fs.existsSync(candidate))
+  if (!iconPath) throw new Error(`Required PIT Agent window icon not found: ${candidates.join(', ')}`)
+  return iconPath
 }
 
 function loadRenderer(window: BrowserWindow, role: 'main' | 'ide') {
@@ -215,10 +224,10 @@ function createIdeWindow(): BrowserWindow {
     ...readIdeBounds(),
     minWidth: 1000,
     minHeight: 600,
-    title: 'VD Agent — Code',
+    title: `${APP_NAME} — Code`,
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#0f172a',
-    ...(icon ? { icon } : {}),
+    icon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -254,7 +263,7 @@ function createWindow() {
     minHeight: 600,
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#0f172a',
-    ...(icon ? { icon } : {}),
+    icon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -272,10 +281,10 @@ function createWindow() {
     rendererRecoveryAttempts++
     const choice = await dialog.showMessageBox(mainWindow, {
       type: 'error',
-      title: 'VD Agent recovered from a crash',
+      title: `${APP_NAME} recovered from a crash`,
       message: 'The interface process stopped unexpectedly. Your saved chats and pre-edit checkpoints are still on disk.',
       detail: `Reason: ${details.reason}. Exit code: ${details.exitCode}.`,
-      buttons: rendererRecoveryAttempts <= 2 ? ['Close', 'Reload VD Agent'] : ['Close'],
+      buttons: rendererRecoveryAttempts <= 2 ? ['Close', `Reload ${APP_NAME}`] : ['Close'],
       defaultId: rendererRecoveryAttempts <= 2 ? 1 : 0,
       cancelId: 0,
     })
@@ -378,6 +387,12 @@ app.whenReady().then(() => {
   registerGitHandlers()
   registerTerminalHandlers(getRendererWindows)
   registerToolHandlers()
+  registerAgentActivityBridge(getRendererWindows, cancelActiveAgentCommands, async () => {
+    const settings = await loadRuntimeSettings()
+    const providerKeys = (settings.providers || []).map((provider: { apiKey?: unknown }) => provider.apiKey)
+    const environmentValues = Object.values(process.env)
+    return [...providerKeys, ...environmentValues].filter((value): value is string => typeof value === 'string' && value.length >= 8)
+  })
   registerSettingsHandlers()
   registerConversationHandlers()
   registerWorkspaceStateHandlers()

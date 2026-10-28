@@ -1,7 +1,7 @@
 /**
  * @author Virender Dhiman
  * @year 2025
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
 /**
@@ -9,6 +9,8 @@
  * Agent tools: file ops, git ops, code search, web search, Web3, image/video, speech
  */
 import { app, BrowserWindow, ipcMain } from 'electron'
+import { cancelActiveAgentCommands, runAgentCommand } from '../agentCommandRunner'
+import { broadcastCommandActivity } from '../agentActivityBridge'
 import path from 'path'
 import fs from 'fs'
 import { simpleGit, SimpleGit } from 'simple-git'
@@ -22,6 +24,7 @@ import { archiveOutputPaths, extractZipArchive, inspectZipArchive, type ArchiveI
 import { buildRepoIndex, buildRepoMap, findRepoUsages, goToRepoDefinition, onRepoIndexStatus, repoIndexStats, searchCode, searchRepo, startRepoIndexWatcher } from '../repoIndex'
 import { planRepoChange } from '../repoPlanner'
 import { previewEdits } from '../patchPreview'
+import { APP_NAME } from '../../shared/brand'
 import { formatVsCodeContext, installVsCodeBridge, openWorkspaceInVsCode, readVsCodeBridgeStatus, sendVsCodeBridgeCommand } from '../vscodeBridge'
 import { executeApiRequest } from '../apiTesting'
 import { closeBrowserSessions, executeBrowserTool } from '../browserTool'
@@ -32,6 +35,8 @@ import {
   MAX_DATA_FILE_BYTES, MAX_DATA_RESULT_CHARS,
 } from '../dataTools'
 import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
+
+export { cancelActiveAgentCommands }
 
 /** Git instances cache for tool execution */
 const toolGitInstances: Map<string, SimpleGit> = new Map()
@@ -143,7 +148,7 @@ export function registerToolHandlers() {
 
   ipcMain.handle(
     'tool:execute',
-    async (event, tool: { name: string; args: Record<string, any>; workspace?: string; sessionId?: string; taskId?: string; workingMode?: 'plan' | 'build' | 'multitask' | 'ask' | 'review' | 'debug' }) => {
+    async (event, tool: { name: string; args: Record<string, any>; workspace?: string; sessionId?: string; taskId?: string; activityRunId?: string; workingMode?: 'plan' | 'build' | 'multitask' | 'ask' | 'review' | 'debug' }) => {
       try {
         tool.args = resolveToolArgs(tool.name, tool.args, tool.workspace)
         const policySettings = await loadToolSettings()
@@ -192,7 +197,7 @@ export function registerToolHandlers() {
           let detail = preview?.detail || toolApprovalDetail(tool.name, tool.args, decision)
           let editable = preview?.editable
           while (true) {
-            const approval = await confirmAgentAction(owner, `Review VD Agent ${tool.name}`, detail, editable)
+            const approval = await confirmAgentAction(owner, `Review ${APP_NAME} ${tool.name}`, detail, editable)
             if (approval.action === 'reject') return { error: `User declined ${tool.name}` }
             if (approval.action === 'approve') break
             if (approval.payload === undefined) return { error: `User declined ${tool.name}` }
@@ -427,12 +432,23 @@ export function registerToolHandlers() {
             return { result }
           }
           case 'run_command': {
-            const { exec } = await import('child_process')
-            return new Promise((resolve) => {
-              exec(tool.args.command, { cwd: tool.args.cwd || process.cwd(), timeout: COMMAND_TIMEOUT_MS }, (error, stdout, stderr) => {
-                resolve(formatCommandResult(tool.args.command, error, String(stdout), String(stderr)))
-              })
+            const knownSecrets = (policySettings.providers || [])
+              .map((provider: { apiKey?: unknown }) => provider.apiKey)
+              .filter((value: unknown): value is string => typeof value === 'string' && value.length >= 4)
+            const result = await runAgentCommand({
+              command: tool.args.command,
+              cwd: tool.args.cwd || process.cwd(),
+              runId: tool.activityRunId,
+              timeoutMs: COMMAND_TIMEOUT_MS,
+              knownSecrets,
+              onOutput: (output) => {
+                if (!tool.activityRunId) return
+                broadcastCommandActivity(() => BrowserWindow.getAllWindows(), {
+                  type: 'command-output', runId: tool.activityRunId, output, timestamp: Date.now(),
+                }, knownSecrets)
+              },
             })
+            return formatCommandResult(tool.args.command, result.error, result.stdout, result.stderr)
           }
           case 'api_request': {
             return { result: await executeApiRequest(tool.args as any) }

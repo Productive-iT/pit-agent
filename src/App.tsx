@@ -1,10 +1,10 @@
 /**
  * @author Virender Dhiman
  * @year 2025
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useStore } from './store'
 import LeftRail from './components/LeftRail'
 import WorkspaceSidebar from './components/WorkspaceSidebar'
@@ -31,6 +31,8 @@ import CodeWorkspace from './components/CodeWorkspace'
 import { isTerminalPanelShortcut, mergeLayoutPreferences, normalizeLayoutPreferences, type LayoutPreferences, type RightPanelTab } from './lib/layoutPersistence'
 import { initialSharedStateReady } from './lib/sharedStateSync'
 import type { Panel, SharedAppState } from './types'
+import { APP_NAME } from './lib/brand'
+import { applyThemePreference, normalizeThemePreference } from './lib/theme'
 
 type StoreSnapshot = ReturnType<typeof useStore.getState>
 
@@ -106,6 +108,10 @@ export default function App() {
   const syncTimer = useRef<number | null>(null)
   const lastPublishedState = useRef('')
 
+  useLayoutEffect(() => {
+    applyThemePreference(document.documentElement, settings.theme)
+  }, [settings.theme])
+
   const persistTerminalToggle = () => {
     const current = useStore.getState()
     const nextLayout = mergeLayoutPreferences(current.settings.layout, { rightPanelTab: 'terminal', launcherCollapsed: false })
@@ -118,7 +124,11 @@ export default function App() {
     const initialize = async () => {
       try {
         const loadedSettings = await window.api.loadSettings()
-        const normalizedSettings = { ...loadedSettings, layout: normalizeLayoutPreferences(loadedSettings.layout) }
+        const normalizedSettings = {
+          ...loadedSettings,
+          theme: normalizeThemePreference(loadedSettings.theme),
+          layout: normalizeLayoutPreferences(loadedSettings.layout),
+        }
         setSettings(normalizedSettings)
         try {
           const records = await window.api.listConversations()
@@ -141,7 +151,7 @@ export default function App() {
         window.api.walkDirectory(activeWorkspace).then((files) => { setFiles(files); setAllFiles(files) })
         if (loadedSettings.indexingEnabled === true) void window.api.toolExecute({ name: 'repo_index', args: {}, workspace: activeWorkspace }).catch(() => {})
       } catch (err: any) {
-        console.warn(`Failed to initialize VD Agent: ${err?.message || err}`)
+        console.warn(`Failed to initialize ${APP_NAME}: ${err?.message || err}`)
       }
     }
     void initialize()

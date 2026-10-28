@@ -20,7 +20,7 @@ function Run-Check([string]$Name, [string]$Command, [scriptblock]$Action) {
   $previousErrorAction = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
-    & $Action 2>&1 | Tee-Object -FilePath $log
+    & $Action 2>&1 | Tee-Object -FilePath $log | ForEach-Object { Write-Host $_ }
     $code = $LASTEXITCODE
   } catch {
     $_ | Out-String | Set-Content -LiteralPath $log -Encoding UTF8
@@ -28,7 +28,7 @@ function Run-Check([string]$Name, [string]$Command, [scriptblock]$Action) {
   } finally { $ErrorActionPreference = $previousErrorAction; Pop-Location }
   $ok = ($code -eq 0)
   $results.Add([pscustomobject]@{ Name = $Name; Status = if ($ok) { 'PASS' } else { 'FAIL' }; Evidence = $log; Command = $Command })
-  return $ok
+  return [bool]$ok
 }
 
 $buildOk = $true
@@ -52,7 +52,7 @@ if (Test-Path -LiteralPath $resources) {
 
 $automatedQaOk = $false
 $automatedQaReport = Join-Path $FixtureRoot 'automated\logs\automated-qa.json'
-$packagedExe = Join-Path $repo "$packageOutput/win-unpacked/VD Agent.exe"
+$packagedExe = Join-Path $repo "$packageOutput/win-unpacked/PIT Agent.exe"
 if ($packageOk -and (Test-Path -LiteralPath $packagedExe)) {
   $automatedCommand = "node scripts/release-automated-qa.mjs --exe `"$packagedExe`" --package-root `"$(Join-Path $repo $packageOutput)`" --fixture `"$(Join-Path $FixtureRoot 'automated')`" --stability-minutes $StabilityMinutes"
   $automatedQaOk = Run-Check 'automated-packaged-qa' $automatedCommand { node scripts/release-automated-qa.mjs --exe $packagedExe --package-root (Join-Path $repo $packageOutput) --fixture (Join-Path $FixtureRoot 'automated') --stability-minutes $StabilityMinutes }

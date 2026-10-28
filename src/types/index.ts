@@ -1,11 +1,11 @@
 /**
  * @author Virender Dhiman
  * @year 2025
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
 /**
- * VD Agent — Type Definitions
+ * PIT Agent — Type Definitions
  *
  * All TypeScript interfaces, types, and constants used throughout the app.
  * Includes:
@@ -18,6 +18,9 @@
  */
 import type { DataToolSettings } from '../lib/dataToolSettings'
 import type { LayoutPreferences } from '../lib/layoutPersistence'
+import type { ThemePreference } from '../lib/theme'
+import type { AgentActivityRun } from '../lib/agentActivity'
+import { APP_NAME } from '../lib/brand'
 
 export interface FileEntry {
   name: string
@@ -129,6 +132,8 @@ export interface Settings extends DataToolSettings {
   updateChannel?: 'stable' | 'beta'
   /** Opt-in evidence-only response rules. */
   strictGrounding?: boolean
+  /** System and PIT Brand follow the operating system's light/dark appearance. */
+  theme?: ThemePreference
   /** Versioned, per-workspace user-maintained notes. */
   pinnedNotes?: { version: 1; projects: Record<string, string> }
 }
@@ -141,6 +146,8 @@ export interface ChatMessage {
   fileContext?: string
   toolCalls?: ToolCall[]
   streaming?: boolean
+  /** Bounded, redacted run progress attached to the completed assistant response. */
+  activity?: AgentActivityRun
 }
 
 export interface ChatSession {
@@ -350,12 +357,12 @@ export const AGENT_TOOLS = [
   },
   {
     name: 'vscode_context',
-    description: 'Read the latest VS Code active editor, selection, visible files, and open files exported by the VD Agent Bridge extension.',
+    description: `Read the latest VS Code active editor, selection, visible files, and open files exported by the ${APP_NAME} Bridge extension.`,
     parameters: { path: 'string (optional) — workspace path, defaults to current workspace' },
   },
   {
     name: 'vscode_open',
-    description: 'Ask the VD Agent Bridge VS Code extension to open a workspace file at an optional line/column.',
+    description: `Ask the ${APP_NAME} Bridge VS Code extension to open a workspace file at an optional line/column.`,
     parameters: { path: 'string — file to open', line: 'number (optional)', column: 'number (optional)' },
   },
   {

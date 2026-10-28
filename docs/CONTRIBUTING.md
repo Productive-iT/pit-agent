@@ -1,7 +1,7 @@
 <!--
   @author Virender Dhiman
   @year 2026
-  @project VD Agent
+  @project PIT Agent
   @license Proprietary. See LICENSE.
 -->
 
@@ -11,7 +11,7 @@ Bug reports, fixes, and improvements are welcome.
 
 ## Before you start
 
-- VD Agent is proprietary, source-available software under the [VD Agent License](../LICENSE). Its dependencies keep their own open-source licenses; don't remove their license files or notices. You may fork it on GitHub **only to send contributions back**. By opening a pull request, you agree to section 3 of the license, which grants the author rights to use your contribution.
+- PIT Agent is proprietary, source-available software under the [PIT Agent License](../LICENSE). Its dependencies keep their own open-source licenses; don't remove their license files or notices. You may fork it on GitHub **only to send contributions back**. By opening a pull request, you agree to section 3 of the license, which grants the author rights to use your contribution.
 - For anything bigger than a small fix, open an issue first so we can agree on the approach.
 - Report security problems privately. See [SECURITY.md](./SECURITY.md).
 
@@ -20,8 +20,8 @@ Bug reports, fixes, and improvements are welcome.
 Requirements: Node.js 22.19 or newer, git, and native build tools for `node-pty` (see [INSTALL.md](./INSTALL.md#run-from-source)). On npm 11, `node-pty`'s install script has to run; `package.json` allows it, and `npm rebuild node-pty` builds the native module if it was skipped.
 
 ```bash
-git clone https://github.com/<you>/desktop-agent.git
-cd desktop-agent
+git clone https://github.com/Productive-iT/pit-agent.git
+cd pit-agent
 npm install
 npm run dev
 ```

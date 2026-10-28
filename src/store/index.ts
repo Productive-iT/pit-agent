@@ -1,11 +1,11 @@
 /**
  * @author Virender Dhiman
  * @year 2025
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
 /**
- * VD Agent — Zustand State Store
+ * PIT Agent — Zustand State Store
  *
  * Centralized state management for the entire application.
  * All UI state flows through this store — no prop drilling.
@@ -30,6 +30,7 @@ import type {
   Settings, ProviderConfig, Panel, AgentTask, CheckpointSummary, ToolExecutionSummary, VerificationSummary, RepoIndexStatus,
 } from '../types'
 import { compactConversation, summarizeMessages } from '../lib/chatControl'
+import { MAX_AGENT_ACTIVITY_DETAIL_CHARS, MAX_AGENT_ACTIVITY_STEPS } from '../lib/agentActivity'
 
 export const AUTOSAVE_DELAY_MS = 800
 export const MAX_SESSIONS_IN_MEMORY = 100
@@ -62,7 +63,18 @@ function isPersistable(messages: ChatMessage[]) {
 }
 
 function toStoredMessages(messages: ChatMessage[]) {
-  return messages.map(({ id, role, content, timestamp }) => ({ id, role, content, timestamp }))
+  return messages.map(({ id, role, content, timestamp, activity }) => ({
+    id, role, content, timestamp,
+    ...(activity ? {
+      activity: {
+        ...activity,
+        steps: activity.steps.slice(-MAX_AGENT_ACTIVITY_STEPS).map((step) => ({
+          ...step,
+          ...(step.details ? { details: step.details.slice(-MAX_AGENT_ACTIVITY_DETAIL_CHARS) } : {}),
+        })),
+      },
+    } : {}),
+  }))
 }
 
 function summaryMessage(summary: string): ChatMessage {
@@ -436,6 +448,7 @@ export const useStore = create<AppState>((set, get) => ({
   setCancelRequested: (value) => set({ cancelRequested: value }),
   stopGeneration: () => {
     set({ cancelRequested: true, chatLoading: false, streamingContent: '' })
+    window.api.cancelAgentActivity()
     Promise.resolve()
       .then(() => window.api.aiCancel())
       .catch(() => {})
@@ -715,6 +728,7 @@ export const useStore = create<AppState>((set, get) => ({
     indexingEnabled: false,
     responseEffort: 'medium',
     strictGrounding: false,
+    theme: 'pit-brand',
     telemetryEnabled: false,
     updateChannel: 'stable',
   },

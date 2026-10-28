@@ -1,7 +1,7 @@
 /**
  * @author Virender Dhiman
  * @year 2025
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
 /**
@@ -200,7 +200,7 @@ export default function FileBrowser() {
               className="file-tree-item"
               style={{
                 color: selectedFile === f.path ? 'var(--accent)' : 'var(--text-primary)',
-                background: selectedFile === f.path ? 'rgba(59,130,246,0.1)' : 'transparent',
+                background: selectedFile === f.path ? 'var(--accent-soft)' : 'transparent',
               }}
             >
               <span style={{ width: 18, textAlign: 'center' }}>

@@ -1,7 +1,7 @@
 /**
  * @author Virender Dhiman
  * @year 2025
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
 import '@testing-library/jest-dom'
@@ -55,6 +55,9 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     onTerminalData: vi.fn(),
     onTerminalExit: vi.fn(),
      toolExecute: vi.fn(),
+    publishAgentActivity: vi.fn(),
+    onAgentActivity: vi.fn(() => () => {}),
+    cancelAgentActivity: vi.fn(),
      onRepoIndexStatus: vi.fn(() => () => {}),
     vscodeStatus: vi.fn().mockResolvedValue({
       connected: false,

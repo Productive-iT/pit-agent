@@ -1,7 +1,7 @@
 /**
  * @author Virender Dhiman
  * @year 2026
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
 /**
@@ -11,13 +11,13 @@
  * (filler stripping, tool-failure reporting, fallback, retries, error messages).
  *
  *   npm run smoke                                  # dev build (runs `npm run build` first)
- *   npm run smoke -- --exe "release/win-unpacked/VD Agent.exe"   # packaged app
+ *   npm run smoke -- --exe "release/win-unpacked/PIT Agent.exe"   # packaged app
  *   npm run smoke -- --screenshots --out ./smoke-shots  # capture screenshots
  *   node scripts/smoke.mjs --live-failover             # real invalid key/outage -> local Ollama
  *
  * Needs a desktop session (a window opens briefly). On headless Linux use xvfb-run.
  * Screenshots are opt-in because CDP capture can perturb some Electron renderers.
- * Never touches the real VD Agent settings or chat history.
+ * Never touches the real PIT Agent settings or chat history.
  */
 import { spawn, execSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -31,8 +31,10 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(path.join(repo, 'package.json'))
 const yazl = require('yazl')
 const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'))
-const REPO_URL = 'https://github.com/virrdhiman/desktop-agent'
+const REPO_URL = 'https://github.com/Productive-iT/pit-agent'
 const AUTHOR_URL = 'https://virender.in/'
+// Product renames must not make the smoke test touch a second real profile.
+const LEGACY_USER_DATA_FOLDER = 'VD Agent'
 
 const argValue = (name) => {
   const i = process.argv.indexOf(name)
@@ -94,7 +96,7 @@ const smokeArchive = path.join(workspace, 'order-api-raw.zip')
 await writeSmokeZip(smokeArchive)
 
 function realUserDataDir() {
-  const name = pkg.productName || pkg.name
+  const name = LEGACY_USER_DATA_FOLDER
   if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), name)
   if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', name)
   return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), name)
@@ -302,7 +304,7 @@ function startMockProvider() {
   const server = http.createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/browser-fixture') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-      res.end('<!doctype html><html><head><title>VD Agent browser fixture</title></head><body><main><h1>SMOKE-BROWSER-TITLE</h1><p>SMOKE-BROWSER-BODY local browser verification.</p></main></body></html>')
+      res.end('<!doctype html><html><head><title>PIT Agent browser fixture</title></head><body><main><h1>SMOKE-BROWSER-TITLE</h1><p>SMOKE-BROWSER-BODY local browser verification.</p></main></body></html>')
       return
     }
     const provider = req.url.split('/')[1]
@@ -380,7 +382,7 @@ const smokeMessages = `[
   { id: 'm2', role: 'assistant', content: 'SMOKE-REPLY acknowledged', timestamp: Date.now() }
 ]`
 
-console.log(`VD Agent smoke test (${exe ? `packaged: ${exe}` : 'dev build'})\n`)
+console.log(`PIT Agent smoke test (${exe ? `packaged: ${exe}` : 'dev build'})\n`)
 let a
 let b
 let c
@@ -396,10 +398,10 @@ try {
     missing: ['saveConversation','listConversations','deleteConversation','updateConversation','exportConversation','importConversations','exportDiagnostics','loadSettings','aiChat','aiCancel','aiListModels','onAIStream','toolExecute','projectMemoryLoad','listCheckpoints','restoreCheckpoint','updateStatus'].filter(k => typeof window.api?.[k] !== 'function'),
     hasNode: typeof require !== 'undefined' || typeof process !== 'undefined',
     links: [...document.querySelectorAll('a')].map(x => x.href),
-    credit: /by Virender Dhiman/.test(document.body.innerText),
+    credit: /by Productive IT/.test(document.body.innerText),
     layout: (() => { const r = document.getElementById('root')?.getBoundingClientRect(); return { width: r?.width || 0, height: r?.height || 0, bodyWidth: document.body.scrollWidth, viewportWidth: innerWidth } })(),
   })`)
-  check('window title is "VD Agent"', info.title === 'VD Agent', info.title)
+  check('window title is "PIT Agent"', info.title === 'PIT Agent', info.title)
   check('React UI rendered', info.rootChildren > 0)
   check('preload bridge exposes the expected API', info.api === 'object' && info.missing.length === 0, info.missing.join(', '))
   check('renderer has no Node globals (context isolation)', !info.hasNode)
@@ -416,11 +418,11 @@ try {
   await a.evaluate(`document.querySelector('[aria-label^="Settings"]')?.click()`)
   await sleep(800)
   const about = await a.evaluate(`(() => {
-    const card = document.querySelector('[aria-label="About VD Agent"]')
+    const card = document.querySelector('[aria-label="About PIT Agent"]')
     card?.scrollIntoView()
     return { found: !!card, text: card?.innerText ?? '', links: card ? [...card.querySelectorAll('a')].map(x => x.href) : [] }
   })()`)
-  check('Settings shows the About card with credit and links', about.found && /Virender Dhiman/.test(about.text) && /All rights reserved/.test(about.text)
+  check('Settings shows the About card with credit and links', about.found && /Productive IT/.test(about.text) && /All rights reserved/.test(about.text)
     && about.links.includes(AUTHOR_URL) && about.links.includes(REPO_URL) && about.links.some((l) => l.endsWith('/LICENSE')))
   await sleep(300)
   await a.screenshot('settings.png')

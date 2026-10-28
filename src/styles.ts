@@ -1,7 +1,7 @@
 /**
  * @author Virender Dhiman
  * @year 2025
- * @project VD Agent
+ * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
 /**
@@ -164,7 +164,7 @@ export const CARD = {
     borderRadius: 8,
     cursor: 'pointer' as const,
     border: '1px solid var(--accent)',
-    background: 'rgba(59, 130, 246, 0.1)',
+    background: 'var(--accent-soft)',
   },
 } as const
 
