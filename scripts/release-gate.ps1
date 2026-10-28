@@ -20,7 +20,7 @@ function Run-Check([string]$Name, [string]$Command, [scriptblock]$Action) {
   $previousErrorAction = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
-    & $Action 2>&1 | Tee-Object -FilePath $log
+    & $Action 2>&1 | Tee-Object -FilePath $log | ForEach-Object { Write-Host $_ }
     $code = $LASTEXITCODE
   } catch {
     $_ | Out-String | Set-Content -LiteralPath $log -Encoding UTF8
@@ -28,7 +28,7 @@ function Run-Check([string]$Name, [string]$Command, [scriptblock]$Action) {
   } finally { $ErrorActionPreference = $previousErrorAction; Pop-Location }
   $ok = ($code -eq 0)
   $results.Add([pscustomobject]@{ Name = $Name; Status = if ($ok) { 'PASS' } else { 'FAIL' }; Evidence = $log; Command = $Command })
-  return $ok
+  return [bool]$ok
 }
 
 $buildOk = $true
