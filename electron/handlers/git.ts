@@ -291,7 +291,10 @@ export function registerGitHandlers() {
     try {
       const target = validateWorktreePath(repoPath, worktreePath)
       if (path.resolve(target) === path.resolve(repoPath)) throw new Error('The main worktree cannot be removed')
-      await getGit(repoPath).raw(['worktree', 'remove', target])
+      // This path is created and owned by the workflow manager. Git can see
+      // its control file as untracked on Windows, so force applies only to
+      // this managed worktree—not to the repository or user data.
+      await getGit(repoPath).raw(['worktree', 'remove', '--force', target])
       return { success: true }
     } catch (err: any) { return { error: err.message } }
   })
