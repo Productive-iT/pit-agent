@@ -31,6 +31,7 @@ import { formatVsCodeContext, installVsCodeBridge, openWorkspaceInVsCode, readVs
 import { executeApiRequest } from '../apiTesting'
 import { closeBrowserSessions, executeBrowserTool } from '../browserTool'
 import { validateBrowserRequest } from '../browserToolValidation'
+import { callMcpTool, listMcpTools } from '../mcpClient'
 import {
   extractPdfTextFile, formatDataRows, readCsvFile, readExcelFile, runOfflineOcr,
   validateWorkspaceDataPath, writeCsvFile, writeExcelFile, querySqlite, queryPostgres,
@@ -175,6 +176,9 @@ export function registerToolHandlers() {
         if (tool.name === 'browser') {
           const validation = validateBrowserRequest(tool.args)
           if (!validation.ok) return { error: validation.error }
+        }
+        if ((tool.name === 'mcp_list_tools' || tool.name === 'mcp_call_tool') && policySettings.mcp?.enabled !== true) {
+          return { error: 'MCP is disabled. Enable it in Settings > Tool permissions.' }
         }
 
         if (decision.destructiveCommandBlocked) {
@@ -524,6 +528,14 @@ export function registerToolHandlers() {
               return { error: 'The browser tool was disabled before the operation started.' }
             }
             return { result: await executeBrowserTool(tool.args, tool.workspace, tool.sessionId) }
+          }
+          case 'mcp_list_tools': {
+            const tools = await listMcpTools(policySettings.mcp, tool.args.serverId)
+            return { result: tools.length ? tools.map((item) => `${item.name}${item.description ? ` — ${item.description}` : ''}`).join('\n') : 'The MCP server exposed no tools.' }
+          }
+          case 'mcp_call_tool': {
+            const result = await callMcpTool(policySettings.mcp, tool.args.serverId, tool.args.toolName, tool.args.arguments)
+            return { result }
           }
 
           // ═══ OPTIONAL LOCAL DATA ════════════════════════════════════════════

@@ -55,6 +55,7 @@
     "test:parity-safety": "node tests/human/parity-safety.mjs",
     "test:parity-core-e2e": "node tests/human/parity-core-loop.mjs",
     "test:parity-context-e2e": "node tests/human/parity-context.mjs",
+    "test:parity-models-e2e": "node tests/human/parity-models-mcp.mjs",
     "test:theme-e2e": "node scripts/theme-electron-smoke.mjs",
     "test:theme-contrast": "node scripts/theme-contrast-e2e.mjs",
     "agent:evals": "node scripts/agent-evals.mjs",

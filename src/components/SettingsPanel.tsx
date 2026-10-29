@@ -21,7 +21,7 @@
  */
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { useStore } from '../store'
-import type { ProviderConfig, TeamPreset, TeamRoleProfile, TeamTokenBudget } from '../types'
+import type { McpServerConfig, ProviderConfig, TeamPreset, TeamRoleProfile, TeamTokenBudget } from '../types'
 import { getProviderCategory, mergeImportedSettings, providerIsConfigured, providerPrefersFreeModels, refreshProviderModelCatalog, withoutApiKeys } from '../lib/providers'
 import { maskProviderForRenderer } from '../lib/providerKeys'
 import { APP_COMMIT, APP_NAME, APP_VERSION, AUTHOR_NAME, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL } from '../lib/brand'
@@ -30,6 +30,7 @@ import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
 import BrandLogo from './BrandLogo'
 import { SMALL_OLLAMA_MODEL, SMALL_OLLAMA_SIZE } from '../../electron/ollamaModels'
 import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
+import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
 
 type Category = 'all' | 'free' | 'local' | 'community' | 'image_video' | 'paid'
 
@@ -74,6 +75,12 @@ export default function SettingsPanel() {
   const [localModelMessage, setLocalModelMessage] = useState('')
   const [pullConsent, setPullConsent] = useState(false)
   const [pulling, setPulling] = useState(false)
+  const [mcpName, setMcpName] = useState('')
+  const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http'>('stdio')
+  const [mcpCommand, setMcpCommand] = useState('')
+  const [mcpArgs, setMcpArgs] = useState('')
+  const [mcpUrl, setMcpUrl] = useState('')
+  const [mcpMessage, setMcpMessage] = useState('')
   const advancedSettingsRequested = useStore((state) => state.advancedSettingsRequested)
   const requestAdvancedSettings = useStore((state) => state.requestAdvancedSettings)
 
@@ -92,6 +99,26 @@ export default function SettingsPanel() {
       setRefreshMessage('Settings saved.')
     } catch { setRefreshMessage('Could not save settings.') }
   }, [settings, setSettings])
+
+  const saveMcpServers = useCallback((servers: McpServerConfig[]) => {
+    const next = { ...settings, mcp: normalizeMcpSettings({ enabled: settings.mcp?.enabled === true, servers }) }
+    setSettings(next)
+    void window.api.saveSettings(next).then((result: any) => {
+      setMcpMessage('error' in result ? result.error : 'MCP settings saved.')
+    }).catch(() => setMcpMessage('Could not save MCP settings.'))
+  }, [settings, setSettings])
+
+  const addMcpServer = useCallback(() => {
+    const name = mcpName.trim()
+    const id = name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
+    const candidate = normalizeMcpServer(mcpTransport === 'stdio'
+      ? { id, name, transport: 'stdio', command: mcpCommand, args: mcpArgs.split(/\s+/).filter(Boolean), timeoutMs: 15_000 }
+      : { id, name, transport: 'http', url: mcpUrl, timeoutMs: 15_000 })
+    if (!candidate) { setMcpMessage('Enter a name and a valid command or credential-free http(s) URL.'); return }
+    if ((settings.mcp?.servers || []).some((server) => server.id === candidate.id)) { setMcpMessage('That MCP server id already exists.'); return }
+    saveMcpServers([...(settings.mcp?.servers || []), candidate])
+    setMcpName(''); setMcpCommand(''); setMcpArgs(''); setMcpUrl('')
+  }, [mcpName, mcpTransport, mcpCommand, mcpArgs, mcpUrl, saveMcpServers, settings.mcp?.servers])
 
   const detectOllama = useCallback(async () => {
     setLocalModelMessage('Checking installed Ollama models…')
@@ -972,6 +999,35 @@ export default function SettingsPanel() {
                   </span>
                 </span>
               </label>
+              <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12 }}>
+                  <input type="checkbox" checked={settings.mcp?.enabled === true} onChange={(event) => {
+                    void savePreference({ mcp: normalizeMcpSettings({ enabled: event.target.checked, servers: settings.mcp?.servers }) })
+                  }} />
+                  <span><strong>Enable MCP servers (off by default)</strong><br /><span style={{ color: 'var(--text-muted)' }}>Connect only to servers you configure below. Tool calls require the existing dangerous-action approval. Credentials are not accepted in server definitions or URLs.</span></span>
+                </label>
+                <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
+                  {(settings.mcp?.servers || []).map((server) => (
+                    <div key={server.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 8, border: '1px solid var(--border)', borderRadius: 6 }}>
+                      <input type="checkbox" aria-label={`Enable MCP server ${server.name}`} checked={server.enabled !== false} onChange={(event) => saveMcpServers((settings.mcp?.servers || []).map((item) => item.id === server.id ? { ...item, enabled: event.target.checked } : item))} />
+                      <span style={{ flex: 1, minWidth: 0 }}><strong>{server.name}</strong><br /><span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url}</span></span>
+                      <button className="btn btn-sm" type="button" onClick={() => saveMcpServers((settings.mcp?.servers || []).filter((item) => item.id !== server.id))}>Remove</button>
+                    </div>
+                  ))}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
+                    <input className="input" aria-label="MCP server name" placeholder="Server name" value={mcpName} onChange={(event) => setMcpName(event.target.value)} />
+                    <select className="input" aria-label="MCP transport" value={mcpTransport} onChange={(event) => setMcpTransport(event.target.value as 'stdio' | 'http')}>
+                      <option value="stdio">stdio</option><option value="http">HTTP</option>
+                    </select>
+                  </div>
+                  {mcpTransport === 'stdio' ? <>
+                    <input className="input" aria-label="MCP command" placeholder="Command, e.g. node" value={mcpCommand} onChange={(event) => setMcpCommand(event.target.value)} />
+                    <input className="input" aria-label="MCP arguments" placeholder="Arguments, space separated" value={mcpArgs} onChange={(event) => setMcpArgs(event.target.value)} />
+                  </> : <input className="input" aria-label="MCP URL" placeholder="http://127.0.0.1:port/mcp" value={mcpUrl} onChange={(event) => setMcpUrl(event.target.value)} />}
+                  <button className="btn btn-sm" type="button" onClick={addMcpServer}>Add MCP server</button>
+                  {mcpMessage && <span role="status" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{mcpMessage}</span>}
+                </div>
+              </div>
               <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
                 <input
                   type="checkbox"

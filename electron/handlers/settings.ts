@@ -12,7 +12,7 @@ import { app, ipcMain, safeStorage } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
+import { createDecipheriv, createHash, randomUUID } from 'crypto'
 import { privateEnvCandidatePaths } from '../privateEnv'
 import { maskProviderForRenderer, secureStoredApiKey } from '../../src/lib/providerKeys'
 import { COMMUNITY_PROVIDER_IDS, DEFAULT_TASK_ROUTING, omitCommunityProviders, omitRetiredProviders } from '../../src/lib/providers'
@@ -20,6 +20,7 @@ import { closeBrowserSessions } from '../browserTool'
 import { normalizeDataToolSettings } from '../../src/lib/dataToolSettings'
 import { normalizeAdvancedSettings } from '../../src/lib/advancedSettings'
 import { listLocalOllamaModels, pullSmallOllamaModel } from '../ollamaModels'
+import { normalizeMcpSettings } from '../../src/lib/mcpSettings'
 
 /** Resolve settings after app.setPath('userData') has been applied by the launcher. */
 export function settingsPath(): string { return path.join(app.getPath('userData'), 'settings.json') }
@@ -85,7 +86,7 @@ function localFallbackKey(): Buffer {
   return createHash('sha256').update(`VD Agent local keyring v1\0${identity}`).digest()
 }
 
-/** Encrypt an API key using Electron's safeStorage (OS keychain), or an encrypted machine-bound fallback. */
+/** Encrypt a newly supplied API key using Electron safeStorage backed by the OS credential store. */
 function encryptApiKey(key: string): string {
   if (!key) return ''
   try {
@@ -94,14 +95,8 @@ function encryptApiKey(key: string): string {
       const encrypted = safeStorage.encryptString(key)
       return `enc:${encrypted.toString('base64')}`
     }
-  } catch {}
-
-  try {
-    const iv = randomBytes(12)
-    const cipher = createCipheriv('aes-256-gcm', localFallbackKey(), iv)
-    const encrypted = Buffer.concat([cipher.update(key, 'utf8'), cipher.final()])
-    return `enc:local:v1:${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${encrypted.toString('base64url')}`
-  } catch { throw new Error('Could not encrypt API key. No settings were saved.') }
+  } catch { /* Convert all keychain failures to the same safe user-facing error. */ }
+  throw new Error('Secure OS key storage is unavailable. No API key was saved.')
 }
 
 /** Decrypt an API key that was encrypted with safeStorage */
@@ -203,6 +198,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.autoVerifyFix = parsed.autoVerifyFix === true
     parsed.hunkReviewEnabled = parsed.hunkReviewEnabled === true
     parsed.workspaceRulesEnabled = parsed.workspaceRulesEnabled === true
+    parsed.mcp = normalizeMcpSettings(parsed.mcp)
     parsed.teamMode ??= 'auto'
     parsed.teamPreset ??= 'default'
     parsed.teamTokenBudget ??= 'balanced'
@@ -227,6 +223,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       autoVerifyFix: false,
       hunkReviewEnabled: false,
       workspaceRulesEnabled: false,
+      mcp: normalizeMcpSettings({}),
       teamMode: 'auto',
       teamPreset: 'default',
       teamTokenBudget: 'balanced',
@@ -295,6 +292,7 @@ export function registerSettingsHandlers() {
         browserToolEnabled: settings.browserToolEnabled === true,
         setupChecklistDismissed: settings.setupChecklistDismissed === true,
         workspaceRulesEnabled: settings.workspaceRulesEnabled === true,
+        mcp: normalizeMcpSettings(settings.mcp),
         providers: settings.providers?.map((provider: any) => {
           const { hasKey: _hasKey, clearKey: _clearKey, ...rest } = provider
           return {

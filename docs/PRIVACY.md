@@ -25,7 +25,7 @@ Everything is stored in your user data folder:
 | Recovery checkpoints | `checkpoints/<session-id>/` | Bounded pre-edit copies made before agent file writes and deletes; the newest 20 are retained per session. |
 | Project memory | `project-memory/` | A local summary and fingerprint of repository metadata used to rebuild useful context after restart. |
 | Settings | `settings.json` | Provider list, base URLs, models, active provider, local routing outcomes, custom rules, permission mode, update preference, and workspace folder. |
-| API keys | `settings.json` | Encrypted with the OS keychain through Electron `safeStorage` when it is available: DPAPI on Windows, Keychain on macOS, and the Secret Service or KWallet on Linux. If Linux has no usable keyring, PIT Agent uses an AES-256-GCM machine-bound fallback; it never writes a new API key as plaintext. |
+| API keys | OS credential store plus settings metadata | New keys are accepted only when Electron `safeStorage` is backed by DPAPI, Keychain, Secret Service, or KWallet. The secret value is never written to settings, logs, exports, or IPC payloads; settings may contain only OS-encrypted ciphertext. Legacy machine-bound ciphertext remains readable for migration, but no new fallback keys are created. |
 | Browser data | Other folders in the same directory | Standard Electron/Chromium files such as caches and local storage. |
 
 Settings exports never include API keys. Imports keep the keys already stored on the machine.

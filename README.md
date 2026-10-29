@@ -119,7 +119,7 @@ PIT Agent has no server, account, telemetry, or analytics. Everything it stores 
 - **Recovery checkpoints**: `checkpoints/<session-id>/`, bounded pre-edit copies of files changed by agent file tools.
 - **Project memory**: `project-memory/`, a deterministic local summary used to resume work with repository context.
 - **Settings**: `settings.json`, with provider configuration, custom rules, and preferences.
-- **API keys**: stored in `settings.json` and encrypted with your OS keychain (Electron `safeStorage`) when one is available. On Linux without a keyring they are stored unencrypted. Keys are never included in settings exports.
+- **API keys**: new API keys are accepted only when Electron `safeStorage` is backed by the OS credential store (DPAPI, Keychain, or Secret Service/KWallet). The secret value is never written to settings, logs, exports, or IPC payloads; only OS-encrypted ciphertext is persisted. Legacy machine-bound ciphertext can be read for migration, but no new fallback keys are created.
 - **Private diagnostics**: an optional local JSON export contains app/runtime metadata and aggregate health counts only. It excludes API keys, chats, filenames, workspace paths, and source code.
 
 Your prompts and code go **only** to the AI provider you choose, plus any service an agent tool calls on your behalf (for example web search). Details are in [docs/PRIVACY.md](./docs/PRIVACY.md). The agent runs commands with your user permissions, so read [docs/SECURITY.md](./docs/SECURITY.md) before pointing it at important work.

@@ -28,16 +28,11 @@ describe('settings IPC secure storage', () => {
     registerSettingsHandlers()
   })
 
-  it('uses an encrypted machine-bound fallback when secure storage is unavailable', async () => {
+  it('refuses to save a new API key when secure OS storage is unavailable', async () => {
     const save = mocks.handlers.get('settings:save')!
     const result = await save(null, { providers: [{ id: 'groq', apiKey: 'synthetic-example-key' }] })
-    expect(result).toEqual({ success: true })
-    const serialized = mocks.write.mock.calls[0][1]
-    expect(serialized).not.toContain('synthetic-example-key')
-    expect(JSON.parse(serialized).providers[0].apiKey).toMatch(/^enc:local:v1:/)
-    mocks.read.mockResolvedValue(serialized)
-    const loaded = await loadRuntimeSettings()
-    expect(loaded.providers[0].apiKey).toBe('synthetic-example-key')
+    expect(result).toEqual({ error: 'Secure OS key storage is unavailable. No API key was saved.' })
+    expect(mocks.write).not.toHaveBeenCalled()
   })
 
   it('encrypts a key before writing settings', async () => {

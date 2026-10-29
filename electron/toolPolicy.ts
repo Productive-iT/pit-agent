@@ -65,6 +65,7 @@ const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_file', 'multi_fi
 const DANGEROUS_TOOLS = new Set([
   'delete_file', 'run_command', 'git_commit', 'git_branch', 'git_stash',
   'git_undo_last', 'git_discard_changes', 'vscode_command', 'api_request', 'browser',
+  'mcp_call_tool',
   // Data reads can expose sensitive local or remote records, so they retain
   // the dangerous-tool approval path even though they do not mutate files.
   'sqlite_query', 'postgres_query', 'spreadsheet_read', 'spreadsheet_write', 'pdf_extract_text', 'ocr_image',
@@ -159,6 +160,8 @@ export function assessToolPolicy(
     ? `Accesses ${outsideWorkspace.length} path${outsideWorkspace.length === 1 ? '' : 's'} outside the open workspace.`
     : name === 'browser'
       ? 'This action opens remote web content and may return page text or a screenshot.'
+    : name === 'mcp_call_tool'
+      ? 'This action invokes a third-party MCP tool and requires explicit approval.'
     : risk === 'dangerous'
       ? ['sqlite_query', 'postgres_query', 'spreadsheet_read', 'spreadsheet_write', 'pdf_extract_text', 'ocr_image'].includes(name)
         ? 'This action can expose local or remote data and requires explicit approval.'
@@ -183,12 +186,15 @@ export function toolApprovalDetail(name: string, args: Record<string, any>, deci
   const redact = (value: unknown) => String(value || '')
     .replace(/(postgres(?:ql)?:\/\/[^/:@]+):[^@/]*@/ig, '$1:[redacted]@')
     .replace(/((?:password|pass|pwd|token|secret)\s*=\s*)[^\s&;]+/ig, '$1[redacted]')
+    .replace(/((?:["']?(?:password|pass|pwd|token|secret)["']?\s*:\s*["']?))[^,"'}\s]+/ig, '$1[redacted]')
   const detail = name === 'run_command'
     ? String(args.command || '')
     : name === 'api_request'
       ? `${String(args.method || 'GET').toUpperCase()} ${String(args.url || '')}`
       : name === 'browser'
         ? `${normalizeBrowserOperation(args.operation) || 'unsupported operation'} ${typeof args.url === 'string' ? safeBrowserUrlLabel(args.url) : '(current session page)'}`
+        : name === 'mcp_call_tool'
+          ? `${String(args.serverId || '')}/${String(args.toolName || '')}\n${redact(JSON.stringify(args.arguments || {})).slice(0, 1200)}`
         : name === 'postgres_query'
           ? `${redact(args.connection_string || `${args.user || ''}@${args.host || ''}/${args.database || ''}`)}\n${String(args.query || '').slice(0, 1200)}`
           : name === 'sqlite_query'
