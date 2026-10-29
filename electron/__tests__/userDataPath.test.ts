@@ -19,6 +19,6 @@ describe('userDataOverride', () => {
 describe('stable product data location', () => {
   it('keeps the legacy folder so a renamed product upgrades in place', () => {
     expect(LEGACY_USER_DATA_FOLDER).toBe(LEGACY_APP_NAME)
-    expect(stableUserDataPath('C:\\Users\\qa\\AppData\\Roaming')).toBe(`C:\\Users\\qa\\AppData\\Roaming\\${LEGACY_APP_NAME}`)
+    expect(stableUserDataPath(path.join('qa-root', 'AppData', 'Roaming'))).toBe(path.join('qa-root', 'AppData', 'Roaming', LEGACY_APP_NAME))
   })
 })

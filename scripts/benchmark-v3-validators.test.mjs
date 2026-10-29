@@ -30,10 +30,15 @@ async function writeZip(file, entries) {
   zip.outputStream.pipe(output)
   for (const [name, content] of entries) zip.addBuffer(Buffer.from(content), name)
   await new Promise((resolve, reject) => {
-    output.on('close', resolve)
+    let settled = false
+    const finish = () => { if (!settled) { settled = true; resolve() } }
+    output.on('finish', finish)
+    output.on('close', finish)
     output.on('error', reject)
+    zip.outputStream.on('error', reject)
     zip.end()
   })
+  await fs.access(file)
 }
 
 describe('benchmark v3 prompt source', () => {
