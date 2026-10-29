@@ -16,7 +16,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { SetupDefinition, SetupItemId } from '../src/lib/prerequisiteSetup'
 import type { DiagnosticsViewerPayload } from './diagnostics'
-import type { RepoIndexStatus, SharedAppState } from '../src/types'
+import type { RepoIndexStatus, SharedAppState, WorkspaceRules } from '../src/types'
 import type { AgentActivityEvent } from '../src/lib/agentActivity'
 
 /** Invoke with a timeout — prevents renderer from hanging if main process stalls */
@@ -186,6 +186,7 @@ contextBridge.exposeInMainWorld('api', {
   projectMemoryLoad: (workspace: string, force = false) => invokeWithTimeout('projectMemory:load', workspace, force),
   projectNotesLoad: (workspace: string) => invokeWithTimeout('projectNotes:load', workspace),
   projectNotesSave: (workspace: string, content: string) => invokeWithTimeout('projectNotes:save', workspace, content),
+  workspaceRulesLoad: (workspace: string, mentions: string[] = []) => invokeWithTimeout('workspaceRules:load', workspace, mentions),
   listCheckpoints: (sessionId: string) => invokeWithTimeout('checkpoints:list', sessionId),
   restoreCheckpoint: (sessionId: string, checkpointId: string) => invokeWithTimeout('checkpoints:restore', sessionId, checkpointId),
 
@@ -379,6 +380,7 @@ export type ElectronAPI = {
   projectMemoryLoad: (workspace: string, force?: boolean) => Promise<{ content: string; updatedAt: number; fingerprint: string } | { error: string }>
   projectNotesLoad: (workspace: string) => Promise<{ version: 1; workspace: string; updatedAt: number; content: string } | { error: string }>
   projectNotesSave: (workspace: string, content: string) => Promise<{ version: 1; workspace: string; updatedAt: number; content: string } | { error: string }>
+  workspaceRulesLoad: (workspace: string, mentions?: string[]) => Promise<WorkspaceRules | { error: string }>
   listCheckpoints: (sessionId: string) => Promise<Array<CheckpointSummary & { workspace: string }> | { error: string }>
   restoreCheckpoint: (sessionId: string, checkpointId: string) => Promise<{ success: boolean; restored: string[]; removed: string[]; skipped: string[]; workspace: string } | { error: string }>
   updateStatus: () => Promise<UpdateStatus>

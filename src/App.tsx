@@ -91,7 +91,7 @@ function applySharedState(snapshot: SharedAppState): void {
 
 export default function App() {
   const {
-    setSettings, settings, workspacePath, setWorkspacePath, setProjectMemory, setProjectNotes,
+    setSettings, settings, workspacePath, setWorkspacePath, setProjectMemory, setProjectNotes, setWorkspaceRules,
     selectedFile, activePanel,
     setIsRepo, setGitStatus, setFiles, setAllFiles, setRepoIndexStatus, setActivePanel, toggleCommandPalette,
     showCommandPalette, setShowCommandPalette,
@@ -119,6 +119,18 @@ export default function App() {
     setSettings(nextSettings)
     void window.api.saveSettings(nextSettings)
   }
+
+  useEffect(() => {
+    let current = true
+    if (!workspacePath) {
+      setWorkspaceRules('')
+      return () => { current = false }
+    }
+    void window.api.workspaceRulesLoad(workspacePath).then((rules) => {
+      if (current && !('error' in rules)) setWorkspaceRules(rules.content)
+    }).catch(() => {})
+    return () => { current = false }
+  }, [workspacePath, setWorkspaceRules])
 
   useEffect(() => {
     const initialize = async () => {
@@ -295,6 +307,8 @@ export default function App() {
     if (Array.isArray(files)) { setFiles(files); setAllFiles(files) }
     const notes = await window.api.projectNotesLoad(directory)
     if (!('error' in notes)) setProjectNotes(notes.content)
+    const rules = await window.api.workspaceRulesLoad(directory)
+    if (!('error' in rules)) setWorkspaceRules(rules.content)
     setActivePanel('chat')
   }
 
