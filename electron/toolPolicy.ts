@@ -34,6 +34,8 @@ const RESTRICTED_COMMAND_PATTERNS: Array<[RegExp, string]> = [
 
 const DESTRUCTIVE_COMMAND_PATTERNS: Array<[RegExp, string]> = [
   [/\brm\s+(?:(?:-r\s+-f|-f\s+-r|-rf|-fr|--recursive\s+--force|--force\s+--recursive)\b)/i, 'recursive forced deletion is blocked'],
+  [/(?:^|[\s;&|])(?:rm|rmdir|rd)\s+(?=[^\r\n;|&]*(?:-recurse|--recursive|-r)(?:\s|$))(?=[^\r\n;|&]*(?:-force|--force|-f)(?:\s|$))/i, 'recursive forced deletion is blocked'],
+  [/(?:^|[\s;&|])(?:del|erase)\s+(?=[^\r\n;|&]*(?:\/s|\/q)(?:\s|$))/i, 'recursive Windows deletion is blocked'],
   [/\bremove-item\s+(?=[^\r\n;|&]*-recurse(?:\s|$))/i, 'recursive PowerShell deletion is blocked'],
   [/(?:^|[\s;&|])format(?:\.com)?(?:\s|$)/i, 'disk formatting is blocked'],
   [/\bgit\s+push\s+(?=[^\r\n;|&]*(?:--force|-f)(?:\s|$))/i, 'force-pushing Git history is blocked'],
