@@ -200,6 +200,8 @@ export async function loadRuntimeSettings(): Promise<any> {
     Object.assign(parsed, normalizeAdvancedSettings(parsed))
     parsed.setupChecklistDismissed = parsed.setupChecklistDismissed === true
     parsed.autoUpdate ??= false
+    parsed.autoVerifyFix = parsed.autoVerifyFix === true
+    parsed.hunkReviewEnabled = parsed.hunkReviewEnabled === true
     parsed.teamMode ??= 'auto'
     parsed.teamPreset ??= 'default'
     parsed.teamTokenBudget ??= 'balanced'
@@ -221,6 +223,8 @@ export async function loadRuntimeSettings(): Promise<any> {
       ...normalizeAdvancedSettings(),
       setupChecklistDismissed: false,
       autoUpdate: false,
+      autoVerifyFix: false,
+      hunkReviewEnabled: false,
       teamMode: 'auto',
       teamPreset: 'default',
       teamTokenBudget: 'balanced',

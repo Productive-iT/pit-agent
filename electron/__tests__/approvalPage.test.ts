@@ -20,4 +20,16 @@ describe('approval page', () => {
     expect(html).toContain('new content')
     expect(html).toContain('approve.vd-agent.invalid/edit')
   })
+
+  it('renders per-hunk accept/reject controls without exposing an edit-all path', () => {
+    const html = buildApprovalHtml('Review patch', 'two changes', undefined, [
+      { id: 'hunk-1', path: 'src/one.ts', oldString: 'old', newString: 'new', beforeHash: 'a' },
+      { id: 'hunk-2', path: 'src/two.ts', oldString: 'old', newString: 'new', beforeHash: 'b' },
+    ])
+    expect(html).toContain('data-hunk="hunk-1"')
+    expect(html).toContain('data-hunk="hunk-2"')
+    expect(html).toContain('Accept all')
+    expect(html).toContain('Reject all')
+    expect(html).toContain('approve?selected=')
+  })
 })

@@ -132,6 +132,10 @@ export interface Settings extends DataToolSettings {
   updateChannel?: 'stable' | 'beta'
   /** Opt-in evidence-only response rules. */
   strictGrounding?: boolean
+  /** Opt-in bounded npm lint/test verification and repair loop. */
+  autoVerifyFix?: boolean
+  /** Opt-in per-hunk approval for agent patches. */
+  hunkReviewEnabled?: boolean
   /** System and PIT Brand follow the operating system's light/dark appearance. */
   theme?: ThemePreference
   /** Versioned, per-workspace user-maintained notes. */

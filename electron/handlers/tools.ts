@@ -25,6 +25,7 @@ import { archiveOutputPaths, extractZipArchive, inspectZipArchive, type ArchiveI
 import { buildRepoIndex, buildRepoMap, findRepoUsages, goToRepoDefinition, onRepoIndexStatus, repoIndexStats, searchCode, searchRepo, startRepoIndexWatcher } from '../repoIndex'
 import { planRepoChange } from '../repoPlanner'
 import { previewEdits } from '../patchPreview'
+import { applyReviewHunks, buildReviewHunks, describeReviewHunks, selectedReviewHunks as selectReviewHunks, type ReviewHunk } from '../hunkReview'
 import { APP_NAME } from '../../shared/brand'
 import { formatVsCodeContext, installVsCodeBridge, openWorkspaceInVsCode, readVsCodeBridgeStatus, sendVsCodeBridgeCommand } from '../vscodeBridge'
 import { executeApiRequest } from '../apiTesting'
@@ -90,28 +91,29 @@ function bundledOcrLanguagePath(): string {
     : path.join(app.getAppPath(), 'assets', 'tessdata')
 }
 
-type AgentPreview = { detail: string; editable?: string }
+type AgentPreview = { detail: string; editable?: string; hunks?: ReviewHunk[] }
 
 async function buildAgentPreview(tool: { name: string; args: Record<string, any> }): Promise<AgentPreview | undefined> {
   if (tool.name === 'run_command') return { detail: `Exact command:\n${String(tool.args.command || '')}`, editable: String(tool.args.command || '') }
   if (tool.name === 'write_file' || tool.name === 'create_file') {
-    let before = ''
-    try { before = await fs.promises.readFile(tool.args.path, 'utf-8') } catch {}
-    const after = String(tool.args.content || '')
-    return { detail: `Exact file preview: ${tool.args.path}\n\n--- before ---\n${before}\n--- after ---\n${after}`, editable: after }
+    const hunks = await buildReviewHunks(tool)
+    return { detail: describeReviewHunks(hunks), editable: String(tool.args.content || ''), hunks }
   }
   if (tool.name === 'edit_file') {
-    const before = await fs.promises.readFile(tool.args.path, 'utf-8')
+    const hunks = await buildReviewHunks(tool)
+    const before = hunks[0]?.oldString || ''
     const after = before.replace(String(tool.args.old_string || ''), String(tool.args.new_string || ''))
-    return { detail: `Exact file preview: ${tool.args.path}\n\n--- before ---\n${before}\n--- after ---\n${after}`, editable: after }
+    return { detail: describeReviewHunks(hunks), editable: after, hunks }
   }
   if (tool.name === 'multi_file_edit') {
-    return { detail: await previewEdits(tool.args.path || '.', tool.args.edits), editable: JSON.stringify(tool.args.edits, null, 2) }
+    const hunks = await buildReviewHunks(tool)
+    return { detail: describeReviewHunks(hunks), editable: JSON.stringify(tool.args.edits, null, 2), hunks }
   }
   if (tool.name === 'vscode_apply_edit') {
-    const before = await fs.promises.readFile(tool.args.path, 'utf-8')
+    const hunks = await buildReviewHunks(tool)
+    const before = hunks[0]?.oldString || ''
     const after = before.replace(String(tool.args.old_string || ''), String(tool.args.new_string || ''))
-    return { detail: `Exact file preview: ${tool.args.path}\n\n--- before ---\n${before}\n--- after ---\n${after}`, editable: after }
+    return { detail: describeReviewHunks(hunks), editable: after, hunks }
   }
   return undefined
 }
@@ -206,14 +208,21 @@ export function registerToolHandlers() {
 
         const preview = decision.previewRequired ? await buildAgentPreview(tool) : undefined
         let approvedContent: string | undefined
-        if (decision.needsApproval && process.env.VD_AGENT_AUTO_APPROVE_TOOLS !== '1') {
+        let acceptedHunks: ReviewHunk[] | undefined
+        const hunkReviewEnabled = policySettings.hunkReviewEnabled === true
+        const requiresHunkReview = hunkReviewEnabled && Boolean(preview?.hunks?.length)
+        if ((decision.needsApproval || requiresHunkReview) && (requiresHunkReview || process.env.VD_AGENT_AUTO_APPROVE_TOOLS !== '1')) {
           const owner = BrowserWindow.fromWebContents(event.sender)
           let detail = preview?.detail || toolApprovalDetail(tool.name, tool.args, decision)
-          let editable = preview?.editable
+          let editable = requiresHunkReview ? undefined : preview?.editable
+          const reviewHunks = requiresHunkReview ? preview?.hunks : undefined
           while (true) {
-            const approval = await confirmAgentAction(owner, `Review ${APP_NAME} ${tool.name}`, detail, editable)
+            const approval = await confirmAgentAction(owner, `Review ${APP_NAME} ${tool.name}`, detail, editable, reviewHunks)
             if (approval.action === 'reject') return { error: `User declined ${tool.name}` }
-            if (approval.action === 'approve') break
+            if (approval.action === 'approve') {
+              acceptedHunks = reviewHunks ? selectReviewHunks(reviewHunks, approval.hunkIds) : undefined
+              break
+            }
             if (approval.payload === undefined) return { error: `User declined ${tool.name}` }
             if (tool.name === 'run_command') {
               tool.args.command = approval.payload
@@ -244,6 +253,10 @@ export function registerToolHandlers() {
               return { error: `Editing is not supported for ${tool.name}` }
             }
           }
+        }
+
+        if (acceptedHunks && acceptedHunks.length === 0) {
+          return { result: 'No patch hunks accepted; no files were changed.' }
         }
 
         // Approval edits are untrusted input: re-run the complete policy and real-path
@@ -302,6 +315,13 @@ export function registerToolHandlers() {
               files: checkpoint.files.map((file) => file.relativePath),
             })
           }
+        }
+
+        if (acceptedHunks) {
+          const applied = await applyReviewHunks(acceptedHunks)
+          if ('error' in applied) return applied
+          if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+          return { result: `Applied ${applied.applied} accepted patch hunk${applied.applied === 1 ? '' : 's'} in ${applied.files.length} file${applied.files.length === 1 ? '' : 's'}.` }
         }
         switch (tool.name) {
           // ═══ FILE SYSTEM ═══════════════════════════════════════════════════
