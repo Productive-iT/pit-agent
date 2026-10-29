@@ -1,0 +1,27 @@
+.pit-settings-shell{display:grid;grid-template-columns:240px minmax(0,1fr);height:100%;background:var(--bg-primary);color:var(--text-primary);font-size:13px}
+.pit-settings-nav{display:flex;flex-direction:column;gap:15px;padding:20px 12px;border-right:1px solid var(--border);background:var(--bg-secondary);overflow:auto}
+.pit-settings-nav button{font:inherit;cursor:pointer;color:var(--text-secondary);border:0;background:transparent;text-align:left;padding:9px 12px;border-radius:8px}
+.pit-settings-nav button:hover,.pit-settings-nav button.active{background:var(--bg-tertiary);color:var(--text-primary)}
+.pit-settings-nav button.active{font-weight:600}
+.pit-settings-nav .pit-settings-back{padding:7px 10px;color:var(--text-primary)}
+.pit-settings-nav nav{display:flex;flex-direction:column;gap:2px}
+.pit-settings-search-label{font-size:11px;color:var(--text-muted)}
+.pit-settings-search-label input{display:block;width:100%;box-sizing:border-box;margin-top:6px}
+.pit-settings-shell input:not([type=checkbox]):not([type=radio]),.pit-settings-shell textarea,.pit-settings-shell select{font:inherit;color:var(--text-primary);background:var(--bg-primary);border:1px solid var(--border);border-radius:6px;padding:7px 9px}
+.pit-settings-shell input[type=checkbox],.pit-settings-shell input[type=radio]{accent-color:var(--accent);width:16px;height:16px;cursor:pointer}
+.pit-settings-shell button:not(.pit-settings-nav button){font:inherit;color:var(--text-primary);background:var(--bg-tertiary);border:1px solid var(--border);border-radius:6px;padding:6px 10px;cursor:pointer}
+.pit-settings-shell button:disabled{opacity:1;cursor:default;color:var(--text-secondary);border-color:var(--border)}
+.pit-settings-main{overflow:auto;padding:30px clamp(18px,5vw,72px) 60px;min-width:0}
+.pit-settings-main>header{margin-bottom:28px}.pit-settings-main h2{font-size:22px;margin:0 0 4px}.pit-settings-main>header p{color:var(--text-muted);margin:0}
+.pit-settings-group{max-width:880px;margin:0 0 28px}.pit-settings-group h3{font-size:13px;font-weight:500;color:var(--text-secondary);margin:0 0 9px 7px}
+.pit-settings-card{background:var(--bg-secondary);border:1px solid var(--border);border-radius:12px;padding:0 16px}
+.pit-settings-row,.pit-mcp-server{display:flex;align-items:center;justify-content:space-between;gap:22px;min-height:58px;padding:13px 0;border-bottom:1px solid var(--border)}
+.pit-settings-card>.pit-settings-row:last-child,.pit-settings-card>.pit-mcp-server:last-child{border-bottom:0}
+.pit-settings-row-copy{display:flex;flex-direction:column;gap:4px;min-width:0;line-height:1.4}.pit-settings-row-copy strong{font-weight:600}.pit-settings-row-copy span{color:var(--text-muted);font-size:12px}.pit-settings-row-copy em{color:var(--error);font-style:normal;font-size:11px}
+.pit-settings-control{display:flex;justify-content:flex-end;align-items:center;gap:6px;flex-wrap:wrap;min-width:140px;max-width:55%}.pit-settings-control>span,.pit-settings-control>code{color:var(--text-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis}.pit-settings-control textarea{min-width:230px}.pit-settings-control details{max-width:100%;overflow:auto}.pit-settings-control pre{white-space:pre-wrap;max-height:180px;overflow:auto}.pit-settings-control summary{cursor:pointer}
+.pit-theme-options{border:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:0}.pit-theme-options label{white-space:nowrap;color:var(--text-secondary)}
+.pit-mcp-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:15px 0}.pit-mcp-form strong{grid-column:1/-1}.pit-mcp-form input{min-width:0}
+.pit-settings-message{position:sticky;bottom:0;max-width:880px;background:var(--bg-tertiary);border:1px solid var(--border);border-radius:8px;padding:9px 12px}
+.pit-settings-links{display:flex;gap:10px;margin-top:5px}.pit-settings-links a{color:var(--accent)}
+.pit-settings-models{height:650px;max-width:1150px;border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-bottom:25px}.pit-settings-models>.pit-settings-shell{height:100%}
+@media(max-width:750px){.pit-settings-shell{grid-template-columns:160px minmax(0,1fr)}.pit-settings-nav{padding:12px 7px}.pit-settings-main{padding:20px 12px}.pit-settings-row,.pit-mcp-server{align-items:flex-start;flex-direction:column;gap:9px}.pit-settings-control{max-width:100%;justify-content:flex-start}.pit-theme-options{grid-template-columns:1fr}}

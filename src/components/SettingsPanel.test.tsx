@@ -1,0 +1,67 @@
+/**
+ * @author Virender Dhiman
+ * @year 2026
+ * @project PIT Agent
+ * @license Proprietary. See LICENSE.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useStore } from '../store'
+import SettingsPanel from './SettingsPanel'
+
+beforeEach(() => {
+  useStore.getState().setSettings({
+    ...useStore.getState().settings,
+    providers: [],
+    autoVerifyFix: false,
+    hunkReviewEnabled: false,
+    mcp: { enabled: false, servers: [] },
+  })
+  vi.mocked(window.api.saveSettings).mockReset().mockResolvedValue({ success: true })
+})
+
+describe('Settings navigation and persistence', () => {
+  it('shows every requested page and filters rows across pages', () => {
+    render(<SettingsPanel />)
+    for (const name of ['General', 'Appearance', 'Agents', 'Models', 'MCP', 'Tools & Approvals', 'Context & Rules', 'Source Control', 'Browser & Network', 'Updates', 'Privacy & Logs', 'Beta', 'Help/Docs']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    }
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'AGENTS.md' } })
+    expect(screen.getByText('Load AGENTS.md rules into chat context')).toBeInTheDocument()
+    expect(screen.queryByText('Run mode')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'hunk review' } })
+    expect(screen.getAllByText('Review agent patches per hunk')).toHaveLength(2)
+  })
+
+  it('keeps opt-in defaults off and persists the selected agent preference', async () => {
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Agents' }))
+    const verify = screen.getByRole('checkbox', { name: 'Auto-run lint/tests and repair' })
+    expect(verify).not.toBeChecked()
+    fireEvent.click(verify)
+    await waitFor(() => expect(useStore.getState().settings.autoVerifyFix).toBe(true))
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ autoVerifyFix: true }))
+  })
+
+  it('validates and persists a new MCP server without enabling MCP', async () => {
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'MCP' }))
+    expect(screen.getByRole('checkbox', { name: 'Enable MCP servers' })).not.toBeChecked()
+    fireEvent.change(screen.getByRole('textbox', { name: 'MCP server name' }), { target: { value: 'Local test' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'MCP transport' }), { target: { value: 'http' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'MCP URL' }), { target: { value: 'http://127.0.0.1:4312/mcp' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' }))
+    await waitFor(() => expect(useStore.getState().settings.mcp?.servers).toMatchObject([{ id: 'local-test', url: 'http://127.0.0.1:4312/mcp' }]))
+    expect(useStore.getState().settings.mcp?.enabled).toBe(false)
+  })
+
+  it('persists editable command allowlist and never-run rows', async () => {
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Tools & Approvals' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Command allowlist' }), { target: { value: 'npm test\ngit status' } })
+    await waitFor(() => expect(useStore.getState().settings.commandAllowlist).toEqual(['npm test', 'git status']))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Never-run commands' }), { target: { value: 'git push --force\nrm -rf' } })
+    await waitFor(() => expect(useStore.getState().settings.neverRunCommands).toEqual(['git push --force', 'rm -rf']))
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ commandAllowlist: ['npm test', 'git status'], neverRunCommands: ['git push --force', 'rm -rf'] }))
+  })
+})

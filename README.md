@@ -42,6 +42,10 @@ Your chats, settings, and keys stay on your machine. There is no account and no 
 - **Built-in tools for developers.** Monaco code editor, multi-tab terminal, git status, diff, commit, branches, and a command palette (`Ctrl+P`).
 - **Custom Rules.** Your own conventions added to every request.
 
+### Settings navigation
+
+Settings now has a searchable left navigation with General, Appearance, Agents, Models, MCP, Tools & Approvals, Context & Rules, Source Control, Browser & Network, Updates, Privacy & Logs, Beta, and Help/Docs. Search finds rows across all pages. The Models page retains the provider catalog and its key, model discovery, Ollama, pricing, and settings import/export controls. MCP server entries can be added, edited, enabled, and tested from the MCP page. Optional tools and update checks stay off until enabled. API keys are accepted only when the OS credential store is available; saved values are never shown in Settings.
+
 ![Settings with provider list and About card](./docs/images/settings.png)
 
 ---

@@ -161,7 +161,8 @@ export function registerToolHandlers() {
           action: 'tool.execute', outcome, tool: tool.name, risk: undefined, reasonCode, targetCount,
         })
         audit('requested')
-        const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode)
+        const commandPolicy = { commandAllowlist: policySettings.commandAllowlist, neverRunCommands: policySettings.neverRunCommands }
+        const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
 
         // Capability flags are checked before an approval prompt so an opt-out
         // cannot accidentally turn into a confusing approval request.
@@ -184,6 +185,14 @@ export function registerToolHandlers() {
         if (decision.destructiveCommandBlocked) {
           audit('blocked', decision.destructiveCommandReason, decision.targets.length)
           return { error: `Blocked destructive command: ${decision.destructiveCommandReason}. This command is never allowed.` }
+        }
+        if (decision.neverRunBlocked) {
+          audit('blocked', decision.neverRunReason, decision.targets.length)
+          return { error: `Blocked by never-run list: ${decision.neverRunReason}.` }
+        }
+        if (decision.commandAllowlistBlocked) {
+          audit('blocked', decision.commandAllowlistReason, decision.targets.length)
+          return { error: `Blocked by command allowlist: ${decision.commandAllowlistReason}.` }
         }
 
         if (decision.restrictedCommandBlocked) {
@@ -230,8 +239,10 @@ export function registerToolHandlers() {
             if (approval.payload === undefined) return { error: `User declined ${tool.name}` }
             if (tool.name === 'run_command') {
               tool.args.command = approval.payload
-              const commandCheck = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode)
+              const commandCheck = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
               if (commandCheck.destructiveCommandBlocked) return { error: `Blocked destructive command: ${commandCheck.destructiveCommandReason}. This command is never allowed.` }
+              if (commandCheck.neverRunBlocked) return { error: `Blocked by never-run list: ${commandCheck.neverRunReason}.` }
+              if (commandCheck.commandAllowlistBlocked) return { error: `Blocked by command allowlist: ${commandCheck.commandAllowlistReason}.` }
               if (commandCheck.restrictedCommandBlocked) return { error: `Restricted command mode blocked this edited command: ${commandCheck.restrictedCommandReason}` }
               detail = `Exact command:\n${approval.payload}`
               editable = approval.payload
@@ -265,10 +276,18 @@ export function registerToolHandlers() {
 
         // Approval edits are untrusted input: re-run the complete policy and real-path
         // checks after every editable proposal, not only the original model payload.
-        const finalDecision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode)
+        const finalDecision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
         if (finalDecision.destructiveCommandBlocked) {
           audit('blocked', finalDecision.destructiveCommandReason, finalDecision.targets.length)
           return { error: `Blocked destructive command: ${finalDecision.destructiveCommandReason}. This command is never allowed.` }
+        }
+        if (finalDecision.neverRunBlocked) {
+          audit('blocked', finalDecision.neverRunReason, finalDecision.targets.length)
+          return { error: `Blocked by never-run list: ${finalDecision.neverRunReason}.` }
+        }
+        if (finalDecision.commandAllowlistBlocked) {
+          audit('blocked', finalDecision.commandAllowlistReason, finalDecision.targets.length)
+          return { error: `Blocked by command allowlist: ${finalDecision.commandAllowlistReason}.` }
         }
         if (finalDecision.restrictedCommandBlocked) {
           audit('blocked', finalDecision.restrictedCommandReason, finalDecision.targets.length)

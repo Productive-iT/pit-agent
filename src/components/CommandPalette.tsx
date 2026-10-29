@@ -15,6 +15,7 @@
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useStore } from '../store'
+import { SETTINGS_COMMANDS } from '../lib/settingsNavigation'
 
 
 interface Command {
@@ -56,6 +57,7 @@ export default function CommandPalette() {
     { id: 'panel-sessions', label: 'Go to Chat History', category: 'Navigation', icon: '💾', action: () => { setActivePanel('sessions'); setShowCommandPalette(false) } },
     { id: 'git-status', label: 'Show Git Status', category: 'Git', icon: '📊', shortcut: 'Ctrl+Shift+G', action: () => { setActivePanel('git'); setShowCommandPalette(false) } },
     { id: 'active-provider', label: `Active Model: ${settings.providers.find(p => p.id === settings.activeProvider)?.name || settings.activeProvider}`, category: 'Agent', icon: '🤖', action: () => { setActivePanel('settings'); setShowCommandPalette(false) } },
+    ...SETTINGS_COMMANDS.map((item) => ({ ...item, action: () => { setActivePanel('settings'); setShowCommandPalette(false) } })),
   ], [settings, workspacePath])
 
   // File results
@@ -96,7 +98,7 @@ export default function CommandPalette() {
   // Keyboard shortcut to open
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'p') {
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'p' || e.key === 'k')) {
         e.preventDefault()
         toggleCommandPalette()
       }

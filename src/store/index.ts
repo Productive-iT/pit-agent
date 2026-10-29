@@ -102,6 +102,8 @@ interface AppState {
   setActivePanel: (panel: Panel) => void
   advancedSettingsRequested: boolean
   requestAdvancedSettings: (requested: boolean) => void
+  settingsPageRequested: string | null
+  requestSettingsPage: (page: string | null) => void
 
   // Command Palette
   showCommandPalette: boolean
@@ -254,6 +256,8 @@ export const useStore = create<AppState>((set, get) => ({
   setActivePanel: (panel) => set({ activePanel: panel }),
   advancedSettingsRequested: false,
   requestAdvancedSettings: (requested) => set({ advancedSettingsRequested: requested }),
+  settingsPageRequested: null,
+  requestSettingsPage: (page) => set({ settingsPageRequested: page }),
 
   // Command Palette
   showCommandPalette: false,
@@ -731,6 +735,8 @@ export const useStore = create<AppState>((set, get) => ({
       quick: ['groq', 'gemini', 'ollama', 'mistral', 'nvidia'],
     },
     restrictedCommandMode: false,
+    commandAllowlist: [],
+    neverRunCommands: [],
     browserToolEnabled: false,
     setupChecklistDismissed: false,
     autocompleteEnabled: false,

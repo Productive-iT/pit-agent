@@ -417,6 +417,8 @@ try {
 
   await a.evaluate(`document.querySelector('[aria-label^="Settings"]')?.click()`)
   await sleep(800)
+  await a.evaluate(`[...document.querySelectorAll('.pit-settings-nav button')].find(x => x.textContent?.trim() === 'Help/Docs')?.click()`)
+  await sleep(300)
   const about = await a.evaluate(`(() => {
     const card = document.querySelector('[aria-label="About PIT Agent"]')
     card?.scrollIntoView()

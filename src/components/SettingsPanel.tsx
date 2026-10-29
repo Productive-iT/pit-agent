@@ -1,1241 +1,236 @@
 /**
  * @author Virender Dhiman
- * @year 2025
+ * @year 2026
  * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
-/**
- * SettingsPanel — AI provider configuration
- *
- * Features:
- * - Provider catalog grouped by category (free, local, image/video, paid)
- * - Category filter tabs with counts
- * - Provider search
- * - API key input (save requires secure OS key storage)
- * - Base URL and model configuration
- * - Sign-up links for each provider
- * - Custom Rules editor (appended to the system prompt)
- * - Plan Mode toggle
- * - Settings import/export (export never includes API keys)
- * - About card with author credit, license, and repository links
- */
-import { useState, useCallback, useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
-import type { McpServerConfig, ProviderConfig, TeamPreset, TeamRoleProfile, TeamTokenBudget } from '../types'
-import { getProviderCategory, mergeImportedSettings, providerIsConfigured, providerPrefersFreeModels, refreshProviderModelCatalog, withoutApiKeys } from '../lib/providers'
-import { maskProviderForRenderer } from '../lib/providerKeys'
-import { APP_COMMIT, APP_NAME, APP_VERSION, AUTHOR_NAME, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL } from '../lib/brand'
-import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
+import type { McpServerConfig, Settings, TeamPreset, TeamTokenBudget } from '../types'
+import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL } from '../lib/brand'
 import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
-import BrandLogo from './BrandLogo'
-import { SMALL_OLLAMA_MODEL, SMALL_OLLAMA_SIZE } from '../../electron/ollamaModels'
-import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
-import { DEFAULT_PRICING_TABLE, normalizePricingTable } from '../lib/costTable'
+import { SETTINGS_PAGES, searchSettings, type SettingsPage, type SettingsSearchItem } from '../lib/settingsNavigation'
+import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
+import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
+import { mergeImportedSettings, withoutApiKeys } from '../lib/providers'
+import { maskProviderForRenderer } from '../lib/providerKeys'
+import LegacySettingsPanel from './LegacySettingsPanel'
+import './settingsPanel.css'
 
-type Category = 'all' | 'free' | 'local' | 'community' | 'image_video' | 'paid'
+type Row = SettingsSearchItem & { control: ReactNode; group: string }
 
-const CATEGORY_LABELS: Record<Category, { label: string; icon: string; color: string; soft: string }> = {
-  all: { label: 'All', icon: '📋', color: 'var(--text-secondary)', soft: 'var(--bg-tertiary)' },
-  free: { label: 'Free Official', icon: '🆓', color: 'var(--category-free)', soft: 'var(--category-free-soft)' },
-  local: { label: 'Local', icon: '🏠', color: 'var(--category-local)', soft: 'var(--category-local-soft)' },
-  community: { label: 'Community', icon: '🏴‍☠️', color: 'var(--category-community)', soft: 'var(--category-community-soft)' },
-  image_video: { label: 'Image/Video', icon: '🎨', color: 'var(--category-media)', soft: 'var(--category-media-soft)' },
-  paid: { label: 'Paid', icon: '💰', color: 'var(--category-paid)', soft: 'var(--category-paid-soft)' },
+function Card({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="pit-settings-group" aria-label={title}>
+    <h3>{title}</h3>
+    <div className="pit-settings-card">{children}</div>
+  </section>
 }
 
-const stripEmoji = (name: string) => name.replace(/[^\p{L}\p{N}\s().&-]/gu, '').trim()
-
-/**
- * A local provider's placeholder key only means that the provider entry exists.
- * A successful request is the only health evidence currently recorded here.
- * This is deliberately not treated as a current health check.
- */
-function localProviderHasHealthEvidence(provider: ProviderConfig): boolean {
-  return getProviderCategory(provider) === 'local' && (provider.performance?.successes || 0) > 0
-}
-
-function providerStatusLabel(provider: ProviderConfig): string {
-  if (getProviderCategory(provider) !== 'local') return 'API key set'
-  return localProviderHasHealthEvidence(provider) ? 'Local provider verified' : 'Configured · not verified'
+function SettingRow({ row }: { row: Row }) {
+  return <div className="pit-settings-row">
+    <div className="pit-settings-row-copy"><strong>{row.title}</strong><span>{row.description}</span></div>
+    <div className="pit-settings-control">{row.control}</div>
+  </div>
 }
 
 export default function SettingsPanel() {
-  const { settings, setSettings, workspacePath, setWorkspacePath, setCurrentDirectory, projectMemory, setProjectMemory, workspaceRules } = useStore()
-  const [editing, setEditing] = useState<ProviderConfig | null>(null)
-  const [apiKeyInput, setApiKeyInput] = useState('')
-  const [filter, setFilter] = useState<Category>('all')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [refreshingModels, setRefreshingModels] = useState(false)
-  const [refreshMessage, setRefreshMessage] = useState('')
-  const [updateStatus, setUpdateStatus] = useState<Awaited<ReturnType<typeof window.api.updateStatus>> | null>(null)
-  const [diagnosticsMessage, setDiagnosticsMessage] = useState('')
+  const { settings, setSettings, workspacePath, projectMemory, workspaceRules, setProjectMemory, setWorkspacePath, setCurrentDirectory, setActivePanel } = useStore()
+  const [page, setPage] = useState<SettingsPage>('General')
+  const [query, setQuery] = useState('')
+  const [message, setMessage] = useState('')
+  const [mcpDraft, setMcpDraft] = useState({ name: '', transport: 'stdio' as 'stdio' | 'http', command: '', args: '', url: '' })
+  const [mcpEditing, setMcpEditing] = useState<string | null>(null)
+  const [mcpOutput, setMcpOutput] = useState<Record<string, string>>({})
+  const [mcpErrors, setMcpErrors] = useState<Record<string, string>>({})
   const [auditEvents, setAuditEvents] = useState<Array<{ action: string; outcome: string; tool?: string; timestamp: string }>>([])
-  const [pricingText, setPricingText] = useState(() => JSON.stringify(settings.pricingTable || DEFAULT_PRICING_TABLE, null, 2))
-  const [pricingMessage, setPricingMessage] = useState('')
-  const [advanced, setAdvanced] = useState(false)
-  const [appearanceOpen, setAppearanceOpen] = useState(false)
-  const [installedModels, setInstalledModels] = useState<string[]>([])
-  const [localModelMessage, setLocalModelMessage] = useState('')
-  const [pullConsent, setPullConsent] = useState(false)
-  const [pulling, setPulling] = useState(false)
-  const [mcpName, setMcpName] = useState('')
-  const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http'>('stdio')
-  const [mcpCommand, setMcpCommand] = useState('')
-  const [mcpArgs, setMcpArgs] = useState('')
-  const [mcpUrl, setMcpUrl] = useState('')
-  const [mcpMessage, setMcpMessage] = useState('')
+  const [updateStatus, setUpdateStatus] = useState<Awaited<ReturnType<typeof window.api.updateStatus>> | null>(null)
   const advancedSettingsRequested = useStore((state) => state.advancedSettingsRequested)
   const requestAdvancedSettings = useStore((state) => state.requestAdvancedSettings)
+  const settingsPageRequested = useStore((state) => state.settingsPageRequested)
+  const requestSettingsPage = useStore((state) => state.requestSettingsPage)
 
   useEffect(() => {
-    if (!advancedSettingsRequested) return
-    setAdvanced(true)
-    requestAdvancedSettings(false)
+    if (advancedSettingsRequested) { setPage('Beta'); requestAdvancedSettings(false) }
   }, [advancedSettingsRequested, requestAdvancedSettings])
-
+  useEffect(() => {
+    if (settingsPageRequested && SETTINGS_PAGES.includes(settingsPageRequested as SettingsPage)) {
+      setPage(settingsPageRequested as SettingsPage)
+      requestSettingsPage(null)
+    }
+  }, [requestSettingsPage, settingsPageRequested])
   useEffect(() => {
     void window.api.readAuditLog().then((events) => setAuditEvents(Array.isArray(events) ? events.slice(-20).reverse() : []))
-  }, [])
-
-  const savePreference = useCallback(async (change: Partial<typeof settings>) => {
-    const next = { ...settings, ...change }
-    try {
-      const saved = await window.api.saveSettings(next)
-      if ('error' in saved) { setRefreshMessage(saved.error); return }
-      setSettings(next)
-      setRefreshMessage('Settings saved.')
-    } catch { setRefreshMessage('Could not save settings.') }
-  }, [settings, setSettings])
-
-  const savePricingTable = async () => {
-    try {
-      const parsed = JSON.parse(pricingText)
-      const table = normalizePricingTable(parsed)
-      await savePreference({ pricingTable: table })
-      setPricingText(JSON.stringify(table, null, 2))
-      setPricingMessage('Local pricing table saved. All values are estimates.')
-    } catch { setPricingMessage('Pricing table must be valid JSON with inputPerMillion and outputPerMillion numbers.') }
-  }
-
-  const saveMcpServers = useCallback((servers: McpServerConfig[]) => {
-    const next = { ...settings, mcp: normalizeMcpSettings({ enabled: settings.mcp?.enabled === true, servers }) }
-    setSettings(next)
-    void window.api.saveSettings(next).then((result: any) => {
-      setMcpMessage('error' in result ? result.error : 'MCP settings saved.')
-    }).catch(() => setMcpMessage('Could not save MCP settings.'))
-  }, [settings, setSettings])
-
-  const addMcpServer = useCallback(() => {
-    const name = mcpName.trim()
-    const id = name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
-    const candidate = normalizeMcpServer(mcpTransport === 'stdio'
-      ? { id, name, transport: 'stdio', command: mcpCommand, args: mcpArgs.split(/\s+/).filter(Boolean), timeoutMs: 15_000 }
-      : { id, name, transport: 'http', url: mcpUrl, timeoutMs: 15_000 })
-    if (!candidate) { setMcpMessage('Enter a name and a valid command or credential-free http(s) URL.'); return }
-    if ((settings.mcp?.servers || []).some((server) => server.id === candidate.id)) { setMcpMessage('That MCP server id already exists.'); return }
-    saveMcpServers([...(settings.mcp?.servers || []), candidate])
-    setMcpName(''); setMcpCommand(''); setMcpArgs(''); setMcpUrl('')
-  }, [mcpName, mcpTransport, mcpCommand, mcpArgs, mcpUrl, saveMcpServers, settings.mcp?.servers])
-
-  const detectOllama = useCallback(async () => {
-    setLocalModelMessage('Checking installed Ollama models…')
-    try {
-      const result = await window.api.ollamaModels()
-      if ('error' in result) { setLocalModelMessage(result.error); return }
-      setInstalledModels(result.models)
-      setLocalModelMessage(result.models.length ? `${result.models.length} installed model(s) found.` : 'No local models found. Nothing was downloaded.')
-    } catch { setLocalModelMessage('Could not reach Ollama on localhost.') }
-  }, [])
-
-  useEffect(() => {
-    if (editing?.id === 'ollama') void detectOllama()
-  }, [editing?.id, detectOllama])
-
-  const pullSmallModel = useCallback(async () => {
-    if (!pullConsent) return
-    setPullConsent(false)
-    setPulling(true)
-    setLocalModelMessage('Downloading the small model from Ollama…')
-    try {
-      const result = await window.api.ollamaPullSmallModel({ model: SMALL_OLLAMA_MODEL, consent: true })
-      if ('error' in result) setLocalModelMessage(result.error)
-      else await detectOllama()
-    } catch { setLocalModelMessage('Model download failed.') }
-    finally { setPulling(false) }
-  }, [pullConsent, detectOllama])
-
-  const saveTeamProfile = useCallback((role: keyof TeamRoleProfile, value: string) => {
-    const nextProfile = { ...(settings.teamProfile || {}), [role]: value }
-    const next = { ...settings, teamProfile: nextProfile }
-    setSettings(next)
-    void window.api.saveSettings(next)
-  }, [settings, setSettings])
-
-  useEffect(() => {
     void window.api.updateStatus().then(setUpdateStatus)
     return window.api.onUpdateStatus(setUpdateStatus)
   }, [])
 
-  const openFolder = useCallback(async () => {
+  const save = async (change: Partial<Settings>) => {
+    const next = { ...useStore.getState().settings, ...change }
     try {
-      const dir = await window.api.openDirectory()
-      if (!dir) return
-      const newSettings = { ...settings, workspacePath: dir }
-      setSettings(newSettings)
-      setWorkspacePath(dir)
-      setCurrentDirectory(dir)
-      await window.api.saveSettings(newSettings)
-      const memory = await window.api.projectMemoryLoad(dir, true)
-      if (!('error' in memory)) setProjectMemory(memory.content)
-    } catch (err) { console.error('Failed to open folder:', err) }
-  }, [settings])
+      const result = await window.api.saveSettings(next)
+      if ('error' in result) { setMessage(result.error); return false }
+      setSettings(next)
+      setMessage('Settings saved.')
+      return true
+    } catch { setMessage('Could not save settings.'); return false }
+  }
+  const toggle = (key: keyof Settings, label: string) => <input type="checkbox" aria-label={label} checked={settings[key] === true} onChange={(event) => { void save({ [key]: event.target.checked }) }} />
+  const select = <T extends string,>(key: keyof Settings, label: string, value: T, options: Array<[T, string]>) => <select aria-label={label} value={value} onChange={(event) => { void save({ [key]: event.target.value }) }}>
+    {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+  </select>
+  const listEditor = (key: 'commandAllowlist' | 'neverRunCommands', label: string, placeholder: string) => <textarea aria-label={label} placeholder={placeholder} rows={4} value={(settings[key] || []).join('\n')} onChange={(event) => { void save({ [key]: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) }) }} />
+  const addRow = (rows: Row[], pageName: SettingsPage, group: string, title: string, description: string, control: ReactNode) => rows.push({ page: pageName, group, title, description, control })
+  const rows: Row[] = []
 
-  const selectProvider = useCallback(async (id: string) => {
-    try {
-      const newSettings = { ...settings, activeProvider: id }
-      setSettings(newSettings)
-      await window.api.saveSettings(newSettings)
-    } catch (err) { console.error('Failed to save provider:', err) }
-  }, [settings])
+  addRow(rows, 'General', 'Workspace', 'Open workspace', 'Choose the local project for files, tools, and agent context.', <button onClick={async () => {
+    const dir = await window.api.openDirectory()
+    if (!dir) return
+    if (await save({ workspacePath: dir })) { setWorkspacePath(dir); setCurrentDirectory(dir) }
+  }}>Open folder</button>)
+  addRow(rows, 'General', 'Workspace', 'Current workspace', 'The folder used for this session.', <code title={workspacePath}>{workspacePath || 'None'}</code>)
+  addRow(rows, 'General', 'Workspace', 'Refresh project memory', 'Rebuild local context from the open workspace.', <button disabled={!workspacePath} onClick={async () => {
+    const result = await window.api.projectMemoryLoad(workspacePath, true)
+    if ('error' in result) setMessage(result.error)
+    else setProjectMemory(result.content)
+  }}>Refresh</button>)
+  addRow(rows, 'General', 'Workspace', 'Local project memory', 'Review the current workspace summary.', <details><summary>View</summary><pre>{projectMemory || 'No summary yet.'}</pre></details>)
+  addRow(rows, 'General', 'Preferences', 'Dismiss setup checklist', 'Skip onboarding guidance on the next launch.', toggle('setupChecklistDismissed', 'Dismiss setup checklist'))
+  addRow(rows, 'General', 'Import / Export', 'Export settings', 'Save providers and preferences without API keys.', <button onClick={() => { const blob = new Blob([JSON.stringify(withoutApiKeys(settings), null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'pit-agent-settings.json'; anchor.click(); URL.revokeObjectURL(url) }}>Export</button>)
+  addRow(rows, 'General', 'Import / Export', 'Import settings', 'Merge a key-free settings file while retaining locally stored credentials.', <button onClick={() => { const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,application/json'; input.onchange = async () => { const file = input.files?.[0]; if (!file) return; try { const imported = JSON.parse(await file.text()); if (!imported || !Array.isArray(imported.providers)) throw new Error('missing providers'); const merged = mergeImportedSettings(useStore.getState().settings, imported); const result = await window.api.saveSettings(merged); if ('error' in result) throw new Error(result.error); setSettings({ ...merged, providers: merged.providers.map((provider) => maskProviderForRenderer(provider)) }); setMessage('Settings imported.') } catch { setMessage('Invalid settings file.') } }; input.click() }}>Import</button>)
 
-  const saveProvider = useCallback(async (provider: ProviderConfig, clear = false) => {
-    try {
-      if (!provider.name.trim() || !provider.baseUrl.trim() || !provider.model.trim()) {
-        setRefreshMessage('Name, base URL, and fallback model are required.')
-        return
-      }
-      const local = getProviderCategory(provider) === 'local'
-      const typed = apiKeyInput.trim()
-      const outgoing = {
-        ...provider,
-        apiKey: local ? provider.apiKey : (clear ? '' : typed),
-        clearKey: clear,
-      }
-      const toSave = {
-        ...settings,
-        providers: settings.providers.some((p) => p.id === provider.id)
-          ? settings.providers.map((p) => (p.id === provider.id ? outgoing : p))
-          : [...settings.providers, outgoing],
-      }
-      const view = {
-        ...toSave,
-        providers: toSave.providers.map((p) => (p.id === provider.id ? maskProviderForRenderer({ ...outgoing, hasKey: !clear && (Boolean(typed) || provider.hasKey) }) : p)),
-      }
-      const result = await window.api.saveSettings(toSave)
-      if ('error' in result) { setRefreshMessage(result.error); return }
-      setSettings(view)
-      setEditing(null)
-      setApiKeyInput('')
-    } catch { setRefreshMessage('Could not save provider settings.') }
-  }, [settings, apiKeyInput])
+  addRow(rows, 'Appearance', 'Theme', 'Color theme', 'PIT Brand follows the operating system by default.', <fieldset className="pit-theme-options" aria-label="Appearance theme">{THEME_PREFERENCES.map((theme) => <label key={theme} title={THEME_DESCRIPTIONS[theme]}><input type="radio" name="pit-agent-theme" value={theme} checked={normalizeThemePreference(settings.theme) === theme} onChange={() => { void save({ theme }) }} />{THEME_LABELS[theme]}</label>)}</fieldset>)
 
-  const addCustomProvider = useCallback(() => {
-    setEditing({
-      id: `custom_${crypto.randomUUID()}`,
-      name: '', apiKey: '', baseUrl: '', model: '', freeTier: false,
-    })
-    setApiKeyInput('')
-    setRefreshMessage('')
-  }, [])
+  addRow(rows, 'Agents', 'Execution', 'Plan Mode', 'Review a plan before the agent changes files.', toggle('planMode', 'Plan Mode'))
+  addRow(rows, 'Agents', 'Execution', 'Agent environment', 'Normal, Smart, or Agentic execution.', select('teamMode', 'Agent environment', settings.teamMode || 'auto', [['off', 'Normal'], ['auto', 'Smart'], ['always', 'Agentic']]))
+  addRow(rows, 'Agents', 'Execution', 'Team preset', 'Choose baseline specialist roles.', select('teamPreset', 'Team preset', settings.teamPreset || 'default', (Object.keys(TEAM_PRESET_LABELS) as TeamPreset[]).map((key) => [key, TEAM_PRESET_LABELS[key]])))
+  addRow(rows, 'Agents', 'Execution', 'Token budget', 'Control agent team token usage.', select('teamTokenBudget', 'Agentic token budget', settings.teamTokenBudget || 'balanced', [['cheap', 'Cheap'], ['balanced', 'Balanced'], ['strong', 'Strong']] as Array<[TeamTokenBudget, string]>))
+  addRow(rows, 'Agents', 'Execution', 'Dynamic specialists', 'Let the agent add read-only specialists when needed.', <input type="checkbox" aria-label="Dynamic specialists" checked={settings.dynamicTeam !== false} onChange={(event) => { void save({ dynamicTeam: event.target.checked }) }} />)
+  addRow(rows, 'Agents', 'Execution', 'Auto-run lint/tests and repair', 'Opt in to bounded verification and repair after agent edits.', toggle('autoVerifyFix', 'Auto-run lint/tests and repair'))
+  for (const [role, label] of [['analyst', 'Prompt analyst'], ['executor', 'Worker'], ['reviewer', 'Reviewer'], ['verifier', 'Final verifier']] as const) {
+    addRow(rows, 'Agents', 'Custom roles', label, 'Optional instructions for this agent role.', <textarea aria-label={label} value={settings.teamProfile?.[role] || ''} rows={2} onChange={(event) => { void save({ teamProfile: { ...settings.teamProfile, [role]: event.target.value } }) }} />)
+  }
 
-  const removeCustomProvider = useCallback(async (provider: ProviderConfig) => {
-    if (!provider.id.startsWith('custom_') || provider.id === 'custom_openai' || !settings.providers.some((p) => p.id === provider.id)) return
-    if (!window.confirm(`Remove ${provider.name} and its saved key?`)) return
-    const providers = settings.providers.filter((p) => p.id !== provider.id)
-    const next = {
-      ...settings,
-      providers,
-      activeProvider: settings.activeProvider === provider.id ? (providers.find((p) => p.id === 'groq')?.id || providers[0]?.id || '') : settings.activeProvider,
+  addRow(rows, 'Models', 'Provider catalog', 'Providers and API keys', 'Configure cloud providers and local OpenAI-compatible models. Keys stay in the OS credential store.', <button onClick={() => { setPage('Models'); setQuery('') }}>Open catalog</button>)
+  for (const provider of settings.providers) addRow(rows, 'Models', 'Provider catalog', provider.name, `Model: ${provider.model}. Configure key, endpoint, and live models in the catalog.`, <button onClick={() => { setPage('Models'); setQuery('') }}>Open catalog</button>)
+  addRow(rows, 'Models', 'Model policy', 'Allow paid models', 'Include paid IDs alongside tagged free models in Auto.', toggle('allowPaidModels', 'Allow paid models'))
+  addRow(rows, 'Models', 'Model policy', 'Response effort', 'Default reasoning effort for agent replies.', select('responseEffort', 'Response effort', settings.responseEffort || 'medium', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]))
+  addRow(rows, 'Models', 'Model policy', 'Local pricing table', 'Edit local cost estimates in the provider catalog.', <button onClick={() => { setPage('Models'); setQuery('') }}>Open catalog</button>)
+
+  addRow(rows, 'MCP', 'Servers', 'Enable MCP servers', 'Connect only to servers you configure. Off by default.', <input type="checkbox" aria-label="Enable MCP servers" checked={settings.mcp?.enabled === true} onChange={(event) => { void save({ mcp: normalizeMcpSettings({ ...settings.mcp, enabled: event.target.checked }) }) }} />)
+
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Run mode', 'Choose when agent tools require approval.', select('permissionMode', 'Run mode', settings.permissionMode || 'ask-risky', [['always', 'Always ask'], ['ask-risky', 'Ask for risky actions'], ['auto', 'Auto-approve safe actions']]))
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Restricted command mode', 'Opt in to workspace-only commands without network, installs, or shell chaining.', toggle('restrictedCommandMode', 'Restricted command mode'))
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Command allowlist', 'One command prefix per line; when non-empty, only listed prefixes may run.', listEditor('commandAllowlist', 'Command allowlist', 'npm test\ngit status'))
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Never-run commands', 'One command prefix per line; these commands are blocked before approval.', listEditor('neverRunCommands', 'Never-run commands', 'git push --force\nrm -rf'))
+  addRow(rows, 'Tools & Approvals', 'Protection', 'File-deletion protection', 'Agent file deletion requires dangerous-action approval.', <span>Always on</span>)
+  addRow(rows, 'Tools & Approvals', 'Protection', 'Outside-workspace protection', 'Mutations outside the open workspace are blocked by the desktop process.', <span>Always on</span>)
+  addRow(rows, 'Tools & Approvals', 'Protection', 'Review agent patches per hunk', 'Opt in to accepting or rejecting individual patch hunks.', toggle('hunkReviewEnabled', 'Review agent patches per hunk'))
+  for (const { key, label, detail } of DATA_TOOL_SETTINGS) addRow(rows, 'Tools & Approvals', 'Data tools', label, detail, toggle(key, label))
+
+  addRow(rows, 'Context & Rules', 'Rules', 'Custom rules', 'Instructions appended to every system prompt.', <textarea aria-label="Custom rules" value={settings.customRules || ''} rows={4} onChange={(event) => { void save({ customRules: event.target.value }) }} />)
+  addRow(rows, 'Context & Rules', 'Rules', 'Load AGENTS.md rules into chat context', 'Opt in to bounded, redacted workspace rules.', toggle('workspaceRulesEnabled', 'Load AGENTS.md rules into chat context'))
+  addRow(rows, 'Context & Rules', 'Rules', 'Workspace rules', 'Review AGENTS.md context currently loaded.', <details><summary>View</summary><pre>{workspaceRules || 'No rules loaded.'}</pre></details>)
+  addRow(rows, 'Context & Rules', 'Indexing', 'Automatic indexing', 'Opt in to local repository indexing.', toggle('indexingEnabled', 'Automatic indexing'))
+  addRow(rows, 'Context & Rules', 'Indexing', 'Index status', 'Files currently indexed for repository search.', <span>{useStore.getState().repoIndexStatus.files} indexed</span>)
+  addRow(rows, 'Context & Rules', 'Indexing', 'Autocomplete', 'Opt in to completion features.', toggle('autocompleteEnabled', 'Autocomplete'))
+  addRow(rows, 'Context & Rules', 'Evidence', 'Strict grounding', 'Require file and tool evidence for claims.', toggle('strictGrounding', 'Strict grounding'))
+
+  addRow(rows, 'Source Control', 'Review', 'Review agent patches per hunk', 'Ask before writing each proposed hunk.', toggle('hunkReviewEnabled', 'Review hunks in source control'))
+  addRow(rows, 'Source Control', 'Review', 'Git and branches', 'Open the source control workspace for changes and branch review.', <button onClick={() => setActivePanel('git')}>Open Git</button>)
+  addRow(rows, 'Source Control', 'Review', 'Worktrees and draft PRs', 'Create a worktree or draft pull request from the Git screen.', <button onClick={() => setActivePanel('git')}>Open Git</button>)
+  addRow(rows, 'Source Control', 'Recovery', 'Checkpoints', 'Pre-edit snapshots can be reviewed and restored from Sessions.', <button onClick={() => setActivePanel('sessions')}>Open Sessions</button>)
+
+  addRow(rows, 'Browser & Network', 'Browser', 'Enable browser tool', 'Allow the agent to open HTTP(S) pages in an isolated window. Off by default.', toggle('browserToolEnabled', 'Enable browser tool'))
+  addRow(rows, 'Browser & Network', 'Browser', 'Browser screenshots', 'Agent browser screenshots are saved under the workspace .vd-agent folder.', <span>Workspace local</span>)
+  addRow(rows, 'Browser & Network', 'Network', 'Provider requests', 'Prompts go to the selected provider or to local Ollama.', <button onClick={() => setPage('Models')}>Configure</button>)
+
+  addRow(rows, 'Updates', 'Release feed', 'Check after launch', 'Opt in to verified release update checks.', toggle('autoUpdate', 'Check for verified release updates after launch'))
+  addRow(rows, 'Updates', 'Release feed', 'Update channel', 'Stable by default; beta is opt in.', select('updateChannel', 'Update channel', settings.updateChannel === 'beta' ? 'beta' : 'stable', [['stable', 'Stable'], ['beta', 'Beta']]))
+  addRow(rows, 'Updates', 'Release feed', 'Application updates', updateStatus?.message || 'Updates have not been checked.', <button onClick={() => { void window.api.checkForUpdates().then(setUpdateStatus) }}>Check now</button>)
+
+  addRow(rows, 'Privacy & Logs', 'Privacy', 'Telemetry', 'No telemetry is transmitted by this build. Off by default.', toggle('telemetryEnabled', 'Telemetry'))
+  addRow(rows, 'Privacy & Logs', 'Privacy', 'API key storage', 'Keys are accepted only with secure OS credential storage and are never displayed.', <span>OS credential store</span>)
+  addRow(rows, 'Privacy & Logs', 'Audit', 'Action audit log', 'Recent redacted approval and tool outcomes.', <details><summary>View log</summary><div>{auditEvents.length ? auditEvents.map((item, index) => <p key={index}>{item.outcome} · {item.tool || item.action} · {new Date(item.timestamp).toLocaleString()}</p>) : 'No action events recorded yet.'}</div></details>)
+  addRow(rows, 'Privacy & Logs', 'Audit', 'Export audit log', 'Save a redacted copy of local action evidence.', <button onClick={async () => { const result = await window.api.exportAuditLog(); setMessage('error' in result && result.error ? result.error : result.cancelled ? 'Export cancelled.' : 'Audit log exported.') }}>Export</button>)
+  addRow(rows, 'Privacy & Logs', 'Export', 'Export diagnostics', 'Save private app and health metadata without chat text, paths, or keys.', <button onClick={async () => { const result = await window.api.exportDiagnostics(); setMessage('error' in result && result.error ? result.error : result.cancelled ? 'Export cancelled.' : 'Diagnostics exported.') }}>Export</button>)
+  addRow(rows, 'Privacy & Logs', 'Export', 'Import and export settings', 'Settings transfer is available directly in General → Import / Export.', <button onClick={() => setPage('General')}>Open General</button>)
+  addRow(rows, 'Privacy & Logs', 'Export', 'Export conversations', 'Save a session as JSON or Markdown from Sessions.', <button onClick={() => setActivePanel('sessions')}>Open Sessions</button>)
+
+  addRow(rows, 'Beta', 'Opt-in features', 'Offline OCR', 'Use local OCR tools after explicit approval.', toggle('ocrToolEnabled', 'Offline OCR'))
+  addRow(rows, 'Beta', 'Opt-in features', 'Automatic indexing', 'Index local context automatically.', toggle('indexingEnabled', 'Automatic indexing in Beta'))
+  addRow(rows, 'Beta', 'Opt-in features', 'Autocomplete', 'Enable completion features.', toggle('autocompleteEnabled', 'Autocomplete in Beta'))
+  addRow(rows, 'Beta', 'Opt-in features', 'Beta update channel', 'Receive beta updates when update checks are enabled.', <input type="checkbox" aria-label="Beta update channel" checked={settings.updateChannel === 'beta'} onChange={(event) => { void save({ updateChannel: event.target.checked ? 'beta' : 'stable' }) }} />)
+
+  addRow(rows, 'Help/Docs', 'Help', 'Documentation', 'Read setup, security, privacy, and usage guides.', <a href={REPO_URL + '/blob/main/README.md'} target="_blank" rel="noopener noreferrer">Open docs ↗</a>)
+  addRow(rows, 'Help/Docs', 'Help', 'Keyboard shortcuts', 'Open the command palette to see available actions.', <button onClick={() => useStore.getState().toggleCommandPalette()}>Open palette</button>)
+  addRow(rows, 'Help/Docs', 'About', `About ${APP_NAME}`, `Version ${APP_VERSION}.`, <div aria-label={`About ${APP_NAME}`}>Built by Productive IT. {COPYRIGHT}<div className="pit-settings-links"><a href={AUTHOR_URL} target="_blank" rel="noopener noreferrer">Author ↗</a><a href={REPO_URL} target="_blank" rel="noopener noreferrer">Repository ↗</a><a href={LICENSE_URL} target="_blank" rel="noopener noreferrer">License ↗</a></div></div>)
+
+  const results = searchSettings(rows, query)
+  const visiblePages = useMemo(() => query.trim() ? SETTINGS_PAGES.filter((candidate) => results.some((item) => item.page === candidate) || candidate.toLocaleLowerCase().includes(query.toLocaleLowerCase())) : SETTINGS_PAGES, [query, results])
+  const visibleRows = query.trim() ? results : rows.filter((row) => row.page === page)
+  const grouped = Array.from(new Set(visibleRows.map((row) => query.trim() ? `${row.page} / ${row.group}` : row.group)))
+
+  const saveMcp = async (servers: McpServerConfig[]) => {
+    await save({ mcp: normalizeMcpSettings({ enabled: settings.mcp?.enabled === true, servers }) })
+  }
+  const saveMcpDraft = async () => {
+    const name = mcpDraft.name.trim()
+    const id = mcpEditing || name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
+    const candidate = normalizeMcpServer(mcpDraft.transport === 'stdio'
+      ? { id, name, transport: 'stdio', command: mcpDraft.command, args: mcpDraft.args.split(/\s+/).filter(Boolean) }
+      : { id, name, transport: 'http', url: mcpDraft.url })
+    if (!candidate) { setMessage('Enter a name and a valid command or credential-free HTTP(S) URL.'); return }
+    const servers = settings.mcp?.servers || []
+    if (!mcpEditing && servers.some((server) => server.id === id)) { setMessage('A server with that name already exists.'); return }
+    if (await save({ mcp: normalizeMcpSettings({ enabled: settings.mcp?.enabled === true, servers: mcpEditing ? servers.map((server) => server.id === id ? { ...candidate, enabled: server.enabled } : server) : [...servers, candidate] }) })) {
+      setMcpDraft({ name: '', transport: 'stdio', command: '', args: '', url: '' }); setMcpEditing(null)
     }
-    await window.api.saveSettings(next)
-    setSettings(next)
-    setEditing(null)
-  }, [settings, setSettings])
-
-  const refreshModels = useCallback(async () => {
-    if (!editing) return
-    const local = getProviderCategory(editing) === 'local'
-    const typed = apiKeyInput.trim()
-    if ((!typed && !providerIsConfigured(editing)) || !editing.baseUrl) {
-      setRefreshMessage('Add an API key and base URL before refreshing.')
-      return
-    }
-    setRefreshingModels(true)
-    setRefreshMessage('')
+  }
+  const testMcp = async (server: McpServerConfig) => {
+    setMcpOutput((current) => ({ ...current, [server.id]: 'Testing server…' }))
     try {
-      const ids = await window.api.aiListModels({
-        provider: editing.id,
-        apiKey: local ? editing.apiKey : typed,
-        baseUrl: editing.baseUrl,
-        modelBudget: settings.teamTokenBudget || 'balanced',
-        preferFreeModels: providerPrefersFreeModels(editing) && !settings.allowPaidModels,
-      })
-      if (!Array.isArray(ids) || ids.length === 0) {
-        setRefreshMessage('No usable chat models were returned. The saved fallback model was kept.')
-        return
-      }
-      const pendingSettings = {
-        ...settings,
-        providers: settings.providers.map((p) => (
-          p.id === editing.id ? { ...editing, apiKey: local ? editing.apiKey : typed } : p
-        )),
-      }
-      const next = refreshProviderModelCatalog(pendingSettings, editing.id, ids)
-      const saved = next || pendingSettings
-      const masked = { ...saved, providers: saved.providers.map((p) => maskProviderForRenderer(p)) }
-      const updated = masked.providers.find((p) => p.id === editing.id)
-      const result = await window.api.saveSettings(saved)
-      if ('error' in result) { setRefreshMessage(result.error); return }
-      setSettings(masked)
-      if (updated) setEditing(updated)
-      setApiKeyInput('')
-      setRefreshMessage(`Synced ${ids.length} live chat models. Using ${updated?.model || ids[0]}.`)
-    } catch (err: any) {
-      setRefreshMessage(`Refresh failed: ${err?.message || err}`)
-    } finally {
-      setRefreshingModels(false)
+      const result = await window.api.toolExecute({ name: 'mcp_list_tools', args: { serverId: server.id }, workspace: workspacePath, sessionId: 'settings-mcp-test' })
+      if (result.error) setMcpErrors((current) => ({ ...current, [server.id]: result.error! }))
+      else setMcpErrors((current) => { const next = { ...current }; delete next[server.id]; return next })
+      setMcpOutput((current) => ({ ...current, [server.id]: result.error || result.result || 'Server responded without tools.' }))
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Server test failed.'
+      setMcpErrors((current) => ({ ...current, [server.id]: detail }))
+      setMcpOutput((current) => ({ ...current, [server.id]: detail }))
     }
-  }, [editing, apiKeyInput, settings])
+  }
 
-  const filteredProviders = useMemo(() => {
-    return settings.providers.filter((p) => {
-      const matchesCategory = filter === 'all' || getProviderCategory(p) === filter
-      const matchesSearch = !searchQuery || 
-        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.model.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (p.notes || '').toLowerCase().includes(searchQuery.toLowerCase())
-      return matchesCategory && matchesSearch
-    })
-  }, [settings.providers, filter, searchQuery])
-
-  const counts = useMemo(() => ({
-    all: settings.providers.length,
-    free: settings.providers.filter((p) => getProviderCategory(p) === 'free').length,
-    local: settings.providers.filter((p) => getProviderCategory(p) === 'local').length,
-    community: settings.providers.filter((p) => getProviderCategory(p) === 'community').length,
-    image_video: settings.providers.filter((p) => getProviderCategory(p) === 'image_video').length,
-    paid: settings.providers.filter((p) => getProviderCategory(p) === 'paid').length,
-  }), [settings.providers])
-
-  const activeProvider = settings.providers.find((provider) => provider.id === settings.activeProvider)
-  const configuredProviders = settings.providers.filter(providerIsConfigured)
-  const configuredFallbacks = configuredProviders.filter((provider) => provider.id !== settings.activeProvider && getProviderCategory(provider) !== 'image_video')
-  const activeProviderConfigured = Boolean(activeProvider && providerIsConfigured(activeProvider))
-  const activeProviderLocal = Boolean(activeProvider && getProviderCategory(activeProvider) === 'local')
-  const activeProviderVerified = Boolean(activeProvider && localProviderHasHealthEvidence(activeProvider))
-
-  return (
-    <div style={{ display: 'flex', height: '100%' }}>
-      {/* Left: Provider list */}
-      <div style={{ width: 400, borderRight: '1px solid var(--border)', display: appearanceOpen ? 'none' : 'flex', flexDirection: 'column' }}>
-        <div className="panel-header">
-          <div className="vd-settings-heading"><BrandLogo className="vd-settings-logo" /><h2>⚙️ Settings</h2></div>
-          <div className="vd-settings-header-actions">
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{settings.providers.length} providers</span>
-            <button className="btn btn-sm" type="button" onClick={() => { setAppearanceOpen(true); setEditing(null); setAdvanced(false) }}>Appearance</button>
+  return <div className="pit-settings-shell">
+    <aside className="pit-settings-nav" aria-label="Settings navigation">
+      <button className="pit-settings-back" onClick={() => setActivePanel('chat')}>← Back</button>
+      <label className="pit-settings-search-label">Search settings<input aria-label="Search settings" placeholder="Search Settings" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+      <nav>{visiblePages.map((item) => <button key={item} className={page === item && !query ? 'active' : ''} onClick={() => { setPage(item); setQuery('') }}>{item}</button>)}</nav>
+    </aside>
+    <main className="pit-settings-main">
+      <header><h2>{query ? 'Search results' : page}</h2>{query && <p>{results.length} matching settings across all pages</p>}</header>
+      {page === 'Models' && !query && <div className="pit-settings-models"><LegacySettingsPanel /></div>}
+      {grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
+      {page === 'MCP' && !query && <Card title="Configured servers">
+        {(settings.mcp?.servers || []).map((server) => <div className="pit-mcp-server" key={server.id}>
+          <div className="pit-settings-row-copy"><strong>{server.name} {mcpErrors[server.id] && <em role="alert">Error</em>}</strong><span>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url}</span></div>
+          <div className="pit-settings-control"><input type="checkbox" aria-label={`Enable MCP server ${server.name}`} checked={server.enabled !== false} onChange={(event) => { void saveMcp((settings.mcp?.servers || []).map((item) => item.id === server.id ? { ...item, enabled: event.target.checked } : item)) }} />
+            <button onClick={() => { setMcpEditing(server.id); setMcpDraft({ name: server.name, transport: server.transport, command: server.command || '', args: (server.args || []).join(' '), url: server.url || '' }) }}>Edit</button>
+            <button disabled={settings.mcp?.enabled !== true || server.enabled === false} onClick={() => { void testMcp(server) }}>Test</button>
+            <button onClick={() => { void saveMcp((settings.mcp?.servers || []).filter((item) => item.id !== server.id)) }}>Remove</button>
+            {mcpOutput[server.id] && <details><summary>Show output</summary><pre>{mcpOutput[server.id]}</pre></details>}
           </div>
+        </div>)}
+        <div className="pit-mcp-form"><strong>{mcpEditing ? 'Edit MCP server' : 'Add MCP server'}</strong>
+          <input aria-label="MCP server name" placeholder="Server name" value={mcpDraft.name} onChange={(event) => setMcpDraft({ ...mcpDraft, name: event.target.value })} />
+          <select aria-label="MCP transport" value={mcpDraft.transport} onChange={(event) => setMcpDraft({ ...mcpDraft, transport: event.target.value as 'stdio' | 'http' })}><option value="stdio">stdio</option><option value="http">HTTP</option></select>
+          {mcpDraft.transport === 'stdio' ? <><input aria-label="MCP command" placeholder="Command" value={mcpDraft.command} onChange={(event) => setMcpDraft({ ...mcpDraft, command: event.target.value })} /><input aria-label="MCP arguments" placeholder="Arguments" value={mcpDraft.args} onChange={(event) => setMcpDraft({ ...mcpDraft, args: event.target.value })} /></> : <input aria-label="MCP URL" placeholder="http://127.0.0.1:port/mcp" value={mcpDraft.url} onChange={(event) => setMcpDraft({ ...mcpDraft, url: event.target.value })} />}
+          <button onClick={() => { void saveMcpDraft() }}>{mcpEditing ? 'Save MCP server' : 'Add MCP server'}</button>
+          {mcpEditing && <button onClick={() => { setMcpEditing(null); setMcpDraft({ name: '', transport: 'stdio', command: '', args: '', url: '' }) }}>Cancel</button>}
         </div>
-          <div className="panel-body">
-          {/* Workspace */}
-          <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 6 }}>
-              Workspace
-            </div>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <div style={{
-                flex: 1, padding: '6px 10px', background: 'var(--bg-primary)',
-                border: '1px solid var(--border)', borderRadius: 6, fontSize: 12,
-                fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}>
-                {workspacePath || 'No folder selected'}
-              </div>
-              <button className="btn btn-sm btn-primary" onClick={openFolder}>Open</button>
-              {workspacePath && (
-                <button
-                  className="btn btn-sm"
-                  title="Refresh local project memory"
-                  onClick={async () => {
-                    const memory = await window.api.projectMemoryLoad(workspacePath, true)
-                    if (!('error' in memory)) setProjectMemory(memory.content)
-                  }}
-                >
-                  Refresh context
-                </button>
-              )}
-            </div>
-            {projectMemory && <details style={{ marginTop: 7 }}>
-              <summary style={{ cursor: 'pointer', fontSize: 10, color: 'var(--text-muted)' }}>View local project memory ({projectMemory.length.toLocaleString()} characters)</summary>
-              <pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 10, color: 'var(--text-secondary)', background: 'var(--bg-primary)', padding: 8, borderRadius: 6 }}>{projectMemory}</pre>
-            </details>}
-            {workspaceRules && <details style={{ marginTop: 7 }}>
-              <summary style={{ cursor: 'pointer', fontSize: 10, color: 'var(--text-muted)' }}>View workspace rules (AGENTS.md)</summary>
-              <pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 10, color: 'var(--text-secondary)', background: 'var(--bg-primary)', padding: 8, borderRadius: 6 }}>{workspaceRules}</pre>
-            </details>}
-            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 9, fontSize: 11, color: 'var(--text-secondary)' }}>
-              <input
-                type="checkbox"
-                checked={settings.workspaceRulesEnabled === true}
-                onChange={(event) => { void savePreference({ workspaceRulesEnabled: event.target.checked }) }}
-              />
-              <span><strong>Load AGENTS.md rules into chat context</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt-in. Rules stay local and are bounded/redacted before model requests.</span></span>
-            </label>
-          </div>
-
-            <div className="divider" />
-
-            {/* First-use guidance and runtime state */}
-            <div
-              role="status"
-              aria-label="Provider setup status"
-              style={{
-               marginBottom: 12, padding: 12, borderRadius: 'var(--radius)',
-                 background: activeProviderConfigured && (!activeProviderLocal || activeProviderVerified) ? 'var(--success-soft)' : 'var(--warning-soft)',
-                 border: `1px solid ${activeProviderConfigured && (!activeProviderLocal || activeProviderVerified) ? 'var(--success-border)' : 'var(--warning-border)'}`,
-               }}
-             >
-               <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
-                 {!activeProvider
-                   ? 'Finish provider setup'
-                   : !activeProviderConfigured
-                     ? 'Finish provider setup'
-                     : activeProviderLocal && !activeProviderVerified
-                       ? 'Configured · not verified'
-                     : activeProviderLocal
-                         ? '✓ Local provider verified'
-                         : '✓ API key configured'}
-               </div>
-               <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                 {activeProvider
-                   ? <>Active: <strong>{stripEmoji(activeProvider.name)}</strong> · {!activeProviderConfigured ? 'needs setup' : activeProviderLocal ? (activeProviderVerified ? 'verified by a successful request' : 'configured, not verified') : 'configured'}. {configuredFallbacks.length > 0 ? `${configuredFallbacks.length} fallback${configuredFallbacks.length === 1 ? '' : 's'} available.` : 'Add another configured provider for automatic fallback.'}</>
-                   : 'Choose a provider below to get started.'}
-               </div>
-               <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5, marginTop: 6 }}>
-                 <strong>Local Ollama:</strong> the saved placeholder key only records the local provider. Install the Ollama runtime separately, start it, and download the selected model; saving this entry does not test the server or model. <strong>API providers:</strong> need a key from the provider and send requests to that provider.
-               </div>
-             </div>
-
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: 10 }}>
-              Paste an API key. {APP_NAME} lists the models that key can call, drops expired IDs, and saves the best working chat model for the selected budget. Pick a specific model in the composer to pin it instead.
-          </div>
-
-          <button className="btn btn-sm" onClick={addCustomProvider} style={{ marginBottom: 10 }}>+ Add compatible provider</button>
-          <button className="btn btn-sm" onClick={() => { setEditing(null); setAdvanced(true) }} style={{ marginBottom: 10, marginLeft: 8 }}>Advanced</button>
-
-          {/* Search */}
-          <div style={{ margin: '10px 0 8px' }}>
-            <input
-              className="input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="🔍 Search providers..."
-              style={{ fontSize: 12, padding: '6px 10px' }}
-            />
-          </div>
-
-          {/* Filter tabs */}
-          <div style={{ display: 'flex', gap: 3, marginBottom: 8, flexWrap: 'wrap' }}>
-            {(['all', 'free', 'local', 'image_video', 'paid'] as Category[]).map((cat) => (
-              <button
-                key={cat}
-                className={`btn btn-sm ${filter === cat ? 'btn-primary' : ''}`}
-                onClick={() => setFilter(cat)}
-                style={{ fontSize: 11, padding: '3px 8px' }}
-              >
-                {CATEGORY_LABELS[cat].icon} {CATEGORY_LABELS[cat].label} ({counts[cat]})
-              </button>
-            ))}
-          </div>
-
-          {/* Provider list */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            {filteredProviders.map((provider) => {
-              const cat = getProviderCategory(provider)
-              const catInfo = CATEGORY_LABELS[cat]
-              return (
-                <div
-                  key={provider.id}
-                  onClick={() => { selectProvider(provider.id); setEditing(provider); setApiKeyInput(getProviderCategory(provider) === 'local' ? provider.apiKey : ''); setRefreshMessage(''); setInstalledModels([]); setPullConsent(false); setLocalModelMessage('') }}
-                  style={{
-                    padding: '8px 10px',
-                    borderRadius: 'var(--radius)',
-                    cursor: 'pointer',
-                    border: `1px solid ${settings.activeProvider === provider.id ? 'var(--accent)' : 'var(--border)'}`,
-                    background: settings.activeProvider === provider.id ? 'var(--accent-soft)' : 'var(--bg-secondary)',
-                    transition: 'all 0.15s',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>{provider.name}</div>
-                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                      {provider.freeTier && (
-                        <span style={{
-                          padding: '1px 6px', borderRadius: 8, fontSize: 10, fontWeight: 600,
-                          background: catInfo.soft,
-                          color: catInfo.color,
-                        }}>
-                          {cat === 'local' ? 'LOCAL' : cat === 'image_video' ? 'MEDIA' : 'FREE'}
-                        </span>
-                      )}
-                      <span style={{ fontSize: 12, color: settings.activeProvider === provider.id ? 'var(--accent)' : 'var(--text-muted)' }}>
-                        {settings.activeProvider === provider.id ? '●' : '○'}
-                      </span>
-                    </div>
-                  </div>
-                   <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                     {providerIsConfigured(provider) ? `${cat === 'local' && !localProviderHasHealthEvidence(provider) ? '⚠' : '✓'} ${providerStatusLabel(provider)} · ${provider.model}${provider.models?.length ? ` · ${provider.models.length} live models` : ''}` :
-                       provider.notes?.slice(0, 80) + (provider.notes && provider.notes.length > 80 ? '...' : '') || `Model: ${provider.model}`}
-                   </div>
-                  {provider.performance && (
-                    <div style={{ fontSize: 11, marginTop: 3, color: (provider.performance.cooldownUntil || 0) > Date.now() ? 'var(--error)' : 'var(--text-muted)' }}>
-                      {(provider.performance.cooldownUntil || 0) > Date.now()
-                        ? `Cooling down until ${new Date(provider.performance.cooldownUntil!).toLocaleTimeString()}`
-                        : `${provider.performance.successes} successful · ${provider.performance.failures} failed`}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Right: Edit provider */}
-      <div style={{ flex: 1, overflowY: 'auto' }}>
-        {appearanceOpen ? (
-          <section className="vd-appearance-page" aria-labelledby="vd-appearance-title">
-            <header className="vd-appearance-header">
-              <div>
-                <p className="vd-appearance-eyebrow">Settings</p>
-                <h2 id="vd-appearance-title">Appearance</h2>
-                <p>Choose how PIT Agent looks. PIT Brand is the default and follows your operating system; System uses its standard palette.</p>
-              </div>
-              <button className="btn" type="button" onClick={() => setAppearanceOpen(false)}>Back to providers</button>
-            </header>
-            <fieldset className="vd-theme-options">
-              <legend>Theme</legend>
-              <div className="vd-theme-grid" role="radiogroup" aria-label="Appearance theme">
-                {THEME_PREFERENCES.map((theme) => {
-                  const selectedTheme = normalizeThemePreference(settings.theme)
-                  const preview = theme
-                  return (
-                    <label className="vd-theme-choice" key={theme}>
-                      <input
-                        type="radio"
-                        name="pit-agent-theme"
-                        value={theme}
-                        checked={selectedTheme === theme}
-                        onChange={() => void savePreference({ theme })}
-                      />
-                      <span className="vd-theme-card">
-                        <span className={`vd-theme-preview vd-theme-preview-${preview}`} aria-hidden="true">
-                          <span className="vd-theme-preview-sidebar" />
-                          <span className="vd-theme-preview-content"><span /><span /></span>
-                          <span className="vd-theme-preview-accent" />
-                        </span>
-                        <span className="vd-theme-choice-label">{THEME_LABELS[theme]}</span>
-                        <span className="vd-theme-choice-description">{THEME_DESCRIPTIONS[theme]}</span>
-                      </span>
-                    </label>
-                  )
-                })}
-              </div>
-              <p className="vd-appearance-note" role="status">Changes apply immediately and are saved with your settings.</p>
-            </fieldset>
-          </section>
-        ) : editing ? (
-          <div style={{ padding: 24, maxWidth: 640 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-              <div style={{ fontSize: 18, fontWeight: 600 }}>{editing.name}</div>
-              {editing.freeTier && (
-                <span style={{
-                  padding: '2px 10px', borderRadius: 10, fontSize: 12, fontWeight: 700,
-                  background: getProviderCategory(editing) === 'paid' ? 'var(--category-paid-soft)' : 'var(--category-free-soft)',
-                  color: getProviderCategory(editing) === 'paid' ? 'var(--category-paid)' : 'var(--category-free)',
-                }}>
-                  {getProviderCategory(editing) === 'local' ? '🏠 LOCAL' :
-                   getProviderCategory(editing) === 'image_video' ? '🎨 MEDIA' :
-                   getProviderCategory(editing) === 'paid' ? '💰 PAID' : '🆓 FREE TIER'}
-                </span>
-              )}
-            </div>
-
-            {editing.notes && (
-              <div style={{
-                padding: '12px 14px', marginBottom: 16, borderRadius: 'var(--radius)',
-                background: 'var(--accent-soft)',
-                border: '1px solid var(--accent-border)',
-                fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6,
-              }}>
-                ℹ️ {editing.notes}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {editing.id.startsWith('custom_') && (
-                <>
-                  <div className="input-group">
-                    <label className="input-label">Provider name</label>
-                    <input className="input" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} placeholder="Provider name" />
-                  </div>
-                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
-                    <input type="checkbox" checked={!!editing.freeTier} onChange={(e) => setEditing({ ...editing, freeTier: e.target.checked })} />
-                    Free tier (eligible as a free-provider fallback)
-                  </label>
-                </>
-              )}
-              {getProviderCategory(editing) !== 'local' && (
-                <div className="input-group">
-                  <label className="input-label">API Key</label>
-                  <input
-                    type="password"
-                    className="input"
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder={editing.hasKey ? 'A key is saved. Paste a new one to replace it.' : 'Enter your API key...'}
-                  />
-                  {editing.hasKey && (
-                    <button type="button" className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => saveProvider(editing, true)}>
-                      Remove saved key
-                    </button>
-                  )}
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    🔒 Saved only when secure OS key storage is available, and sent only to this provider's base URL.
-                  </div>
-                </div>
-              )}
-
-              <div className="input-group">
-                <label className="input-label">Base URL</label>
-                <input
-                  className="input"
-                  value={editing.baseUrl}
-                  onChange={(e) => setEditing({ ...editing, baseUrl: e.target.value })}
-                />
-              </div>
-
-               <div className="input-group">
-                 <label className="input-label">Model</label>
-                <input
-                  className="input"
-                  value={editing.model}
-                  onChange={(e) => setEditing({ ...editing, model: e.target.value })}
-                />
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Fallback model. Refreshing live models makes {APP_NAME} drop stale IDs and use the best accessible chat model for your budget.
-                 </div>
-               </div>
-
-              {getProviderCategory(editing) === 'local' && (
-                <div
-                  role="note"
-                  style={{
-                    padding: '10px 12px', borderRadius: 'var(--radius)',
-                    background: 'var(--warning-soft)',
-                    border: '1px solid var(--warning-border)',
-                    fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.5,
-                  }}
-                >
-                  <strong>Configured is not verified.</strong> This entry stores the local URL and model name only. Ollama, its runtime, and the selected model must be installed separately. A successful request is recorded as evidence; saving changes does not check whether the server or model is available.
-                </div>
-              )}
-
-              {editing.id === 'ollama' && (
-                <div className="input-group">
-                  <button className="btn" type="button" onClick={() => void detectOllama()}>Detect installed models</button>
-                  {installedModels.length > 0 && <div>Installed models: {installedModels.map((model) => <button className="btn btn-sm" type="button" key={model} onClick={() => setEditing({ ...editing, model })}>{model}</button>)}</div>}
-                  <div role="status">{localModelMessage}</div>
-                  <label style={{ display: 'flex', gap: 8, fontSize: 12 }}>
-                    <input type="checkbox" checked={pullConsent} onChange={(event) => setPullConsent(event.target.checked)} />
-                    I agree to download {SMALL_OLLAMA_MODEL} ({SMALL_OLLAMA_SIZE}; network and disk use) from my local Ollama server
-                  </label>
-                  <button className="btn" type="button" disabled={!pullConsent || pulling} onClick={() => void pullSmallModel()}>
-                    {pulling ? 'Downloading…' : `Pull small model (${SMALL_OLLAMA_SIZE})`}
-                  </button>
-                </div>
-              )}
-
-               {editing.models?.length ? (
-                <div className="input-group">
-                  <label className="input-label">Live Models</label>
-                  <select
-                    className="input"
-                    value={editing.model}
-                    onChange={(e) => setEditing({ ...editing, model: e.target.value })}
-                  >
-                    {editing.models.map((id) => <option key={id} value={id}>{id}</option>)}
-                  </select>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    Auto mode tries these in ranked order and switches when a model expires, rate-limits, or is unavailable. Last refreshed {editing.modelsUpdatedAt ? new Date(editing.modelsUpdatedAt).toLocaleString() : 'during this session'}.
-                  </div>
-                </div>
-              ) : null}
-
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button className="btn" onClick={refreshModels} disabled={refreshingModels || editing.id === 'anthropic'}>
-                  {refreshingModels ? 'Refreshing...' : 'Refresh Live Models'}
-                </button>
-                {refreshMessage && (
-                  <span style={{ fontSize: 11, color: refreshMessage.startsWith('Refresh failed') ? 'var(--error)' : 'var(--text-muted)' }}>
-                    {refreshMessage}
-                  </span>
-                )}
-              </div>
-
-              {editing.signupUrl && (
-                <a
-                  href={editing.signupUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-primary"
-                  style={{ textDecoration: 'none', justifyContent: 'center' }}
-                >
-                  {getProviderCategory(editing) === 'local' ? '📦 Download & Install' : '🔑 Get API Key'} → {editing.signupUrl.replace('https://', '').split('/')[0]}
-                </a>
-              )}
-
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className="btn btn-primary" onClick={() => saveProvider(editing)}>
-                  💾 Save Changes
-                </button>
-                <button className="btn" onClick={() => setEditing(null)}>Cancel</button>
-                {editing.id.startsWith('custom_') && editing.id !== 'custom_openai' && settings.providers.some((p) => p.id === editing.id) && (
-                  <button className="btn" onClick={() => void removeCustomProvider(editing)}>Remove</button>
-                )}
-              </div>
-              {refreshMessage && <div role="status" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{refreshMessage}</div>}
-            </div>
-          </div>
-        ) : advanced ? (
-          <div style={{ padding: 24, maxWidth: 680, display: 'grid', gap: 16 }}>
-            <h2>Advanced</h2>
-            <p>All optional capabilities start off. Existing provider entries and custom OpenAI-compatible endpoints are available in the list on the left.</p>
-            <button className="btn" onClick={() => { const provider = settings.providers.find((p) => p.id === settings.activeProvider); if (provider) setEditing(provider) }}>Edit active model and provider</button>
-            {([
-              ['autocompleteEnabled', 'Autocomplete'],
-              ['ocrToolEnabled', 'Offline OCR'],
-              ['indexingEnabled', 'Automatic indexing'],
-              ['telemetryEnabled', 'Telemetry'],
-              ['autoUpdate', 'Check for verified release updates after launch'],
-            ] as const).map(([key, label]) => (
-              <label key={key} style={{ display: 'flex', gap: 8 }}>
-                <input type="checkbox" checked={settings[key] === true} onChange={(event) => void savePreference({ [key]: event.target.checked })} />{label}
-              </label>
-            ))}
-            <label>Update channel
-              <select className="input" aria-label="Update channel" value={settings.updateChannel === 'beta' ? 'beta' : 'stable'} onChange={(event) => void savePreference({ updateChannel: event.target.value as 'stable' | 'beta' })}>
-                <option value="stable">Stable</option><option value="beta">Beta</option>
-              </select>
-            </label>
-            <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Update checks remain off until enabled above. Telemetry is not transmitted by this build.</p>
-            {refreshMessage && <div role="status">{refreshMessage}</div>}
-            <button className="btn" onClick={() => setAdvanced(false)}>Back to Settings</button>
-          </div>
-        ) : (
-          <div style={{ padding: 24, maxWidth: 680 }}>
-            <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>
-              AI Provider Settings
-            </div>
-            <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.7, marginBottom: 20 }}>
-              Configure API keys for <strong style={{ color: 'var(--text-primary)' }}>{settings.providers.length} providers</strong>.
-              Free tiers from official providers or a local model are enough to use the agent; free-tier limits are set by each provider and change often.
-              If the active provider fails with a rate limit or unavailable model, {APP_NAME} tries other official free providers that have keys.
-              An invalid key stops the request so you can fix it.
-            </div>
-
-            {/* Category summaries */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 20 }}>
-              {([
-                { cat: 'free', title: '🆓 Free Official', color: 'var(--category-free)', soft: 'var(--category-free-soft)', border: 'var(--category-free-border)', note: 'Used for automatic fallback when they have a key.' },
-                { cat: 'local', title: '🏠 Local', color: 'var(--category-local)', soft: 'var(--category-local-soft)', border: 'var(--category-local-border)', note: 'Ollama, LM Studio, llama.cpp, or another OpenAI-compatible server.' },
-                { cat: 'image_video', title: '🎨 Image/Video', color: 'var(--category-media)', soft: 'var(--category-media-soft)', border: 'var(--category-media-border)', note: 'Official media APIs. Not used for chat.' },
-                { cat: 'paid', title: '💰 Paid', color: 'var(--category-paid)', soft: 'var(--category-paid-soft)', border: 'var(--category-paid-border)', note: 'Billed by the provider.' },
-              ] as const).map(({ cat, title, color, soft, border, note }) => (
-                <div key={cat} style={{ padding: 12, borderRadius: 'var(--radius)', background: soft, border: `1px solid ${border}` }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color, marginBottom: 4 }}>{title} ({counts[cat]})</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    {settings.providers.filter((p) => getProviderCategory(p) === cat).map((p) => stripEmoji(p.name)).join(', ')}
-                    <div style={{ marginTop: 4 }}>{note}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-             {/* Quick start */}
-             <div className="card" style={{ marginBottom: 16, padding: 16 }}>
-               <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>🚀 Quick Start</div>
-                <ol style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 2, paddingLeft: 20 }}>
-                  <li>Choose <strong>Local</strong> for Ollama (private, no API key) or an API provider (requires a key)</li>
-                  <li>For Ollama, install the runtime, start the local server, and download the model separately; for an API provider, click "Get API Key"</li>
-                  <li>Open the provider here and confirm its local URL or paste the API key</li>
-                  <li>Save changes, then open the <strong>🤖 Agent</strong> panel and send a message</li>
-                  <li>Configured official free providers are tried automatically if the active provider is unavailable</li>
-                </ol>
-             </div>
-
-             <div
-               className="card"
-               aria-label="Bundled support and external prerequisites"
-               style={{ marginBottom: 16, padding: 16 }}
-             >
-               <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>📦 Bundled support vs separate installs</div>
-               <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                 These prerequisites are separate on Windows, macOS, and Linux. {APP_NAME} bundles integration support; it does not install the external applications or local model files for you.
-                 <ul style={{ margin: '8px 0 0', paddingLeft: 20 }}>
-                   <li><strong>VS Code:</strong> the {APP_NAME} Bridge VSIX and bridge support are bundled in packaged builds. Install the VS Code application separately, then use the <strong>VS Code Bridge</strong> panel to load the bridge and open your workspace.</li>
-                   <li><strong>Ollama:</strong> the provider entry and OpenAI-compatible support are bundled. Install the Ollama runtime separately, start it, and pull the model named in Settings. A placeholder key means configured, not verified.</li>
-                 </ul>
-               </div>
-             </div>
-
-            <button
-              className="btn btn-primary"
-              onClick={() => {
-                const active = settings.providers.find((p) => p.id === settings.activeProvider)
-                if (active) {
-                  setEditing(active)
-                  setApiKeyInput(getProviderCategory(active) === 'local' ? active.apiKey : '')
-                }
-              }}
-            >
-              ✏️ Edit Active Provider ({settings.providers.find((p) => p.id === settings.activeProvider)?.name})
-            </button>
-
-            {/* Custom Rules */}
-            <div style={{ marginTop: 24 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>📝 Custom Rules</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.6 }}>
-                Custom instructions appended to every system prompt.
-                Use this to tell the agent how to behave — coding style, conventions, preferences.
-              </div>
-              <textarea
-                className="input"
-                value={settings.customRules || ''}
-                onChange={(e) => {
-                  const newSettings = { ...settings, customRules: e.target.value }
-                  setSettings(newSettings)
-                  window.api.saveSettings(newSettings)
-                }}
-                placeholder={`Examples:\n- Always use TypeScript strict mode\n- Use functional components, never class components\n- Prefer named exports over default exports\n- Write tests for all new functions\n- Use conventional commits (feat:, fix:, etc.)`}
-                rows={6}
-                style={{ fontSize: 12, fontFamily: 'monospace', resize: 'vertical' }}
-              />
-            </div>
-
-            {/* Plan Mode */}
-            <div style={{ marginTop: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 600 }}>📋 Plan Mode</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    When enabled, the agent plans changes before executing them
-                  </div>
-                </div>
-                <button
-                  className={`btn btn-sm ${settings.planMode ? 'btn-success' : ''}`}
-                  onClick={() => {
-                    const newSettings = { ...settings, planMode: !settings.planMode }
-                    setSettings(newSettings)
-                    window.api.saveSettings(newSettings)
-                  }}
-                >
-                  {settings.planMode ? 'ON' : 'OFF'}
-                </button>
-              </div>
-            </div>
-
-            <div style={{ marginTop: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 600 }}>Agent Environment</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    Normal uses one executor. Smart chooses the team for substantial work. Agentic runs planner, worker, reviewer, repair, and verifier for every chat query.
-                  </div>
-                </div>
-                <select
-                  className="input"
-                  value={settings.teamMode || 'auto'}
-                  onChange={(event) => {
-                    const teamMode = event.target.value as 'off' | 'auto' | 'always'
-                    const next = { ...settings, teamMode }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                  aria-label="Agent environment"
-                  style={{ width: 120, flex: '0 0 120px' }}
-                >
-                  <option value="off">Normal</option>
-                  <option value="auto">Smart</option>
-                  <option value="always">Agentic</option>
-                </select>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 12 }}>
-                <div>
-                  <label className="input-label">Team preset</label>
-                  <select
-                    className="input"
-                    value={settings.teamPreset || 'default'}
-                    onChange={(event) => {
-                      const teamPreset = event.target.value as TeamPreset
-                      const next = { ...settings, teamPreset }
-                      setSettings(next)
-                      void window.api.saveSettings(next)
-                    }}
-                    aria-label="Team preset"
-                  >
-                    {(Object.keys(TEAM_PRESET_LABELS) as TeamPreset[]).map((preset) => (
-                      <option key={preset} value={preset}>{TEAM_PRESET_LABELS[preset]}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="input-label">Token budget</label>
-                  <select
-                    className="input"
-                    value={settings.teamTokenBudget || 'balanced'}
-                    onChange={(event) => {
-                      const teamTokenBudget = event.target.value as TeamTokenBudget
-                      const next = { ...settings, teamTokenBudget }
-                      setSettings(next)
-                      void window.api.saveSettings(next)
-                    }}
-                    aria-label="Agentic token budget"
-                  >
-                    <option value="cheap">Cheap</option>
-                    <option value="balanced">Balanced</option>
-                    <option value="strong">Strong</option>
-                  </select>
-                </div>
-              </div>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.allowPaidModels === true}
-                  onChange={(event) => {
-                    const next = { ...settings, allowPaidModels: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                />
-                Allow paid model IDs alongside tagged free models in Auto
-              </label>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.dynamicTeam !== false}
-                  onChange={(event) => {
-                    const next = { ...settings, dynamicTeam: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                />
-                Let {APP_NAME} add read-only specialist agents when the task calls for them
-              </label>
-              <div style={{ marginTop: 12, padding: 12, borderRadius: 'var(--radius)', border: '1px solid var(--border)', background: 'var(--bg-secondary)' }}>
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Custom agent roles</div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: 10 }}>
-                  Optional. Presets fill the baseline roles; custom text overrides only the role you edit. Tool isolation, token limits, and evidence checks still stay enforced.
-                </div>
-                {([
-                  ['analyst', 'Prompt analyst', 'How should the first agent improve and frame the user request?'],
-                  ['executor', 'Worker', 'How should the tool-enabled worker approach execution?'],
-                  ['reviewer', 'Reviewer', 'What should the reviewer be strict about before approving?'],
-                  ['verifier', 'Final verifier', 'How should the final response be shaped for the user?'],
-                ] as const).map(([role, label, placeholder]) => (
-                  <div key={role} style={{ marginTop: 8 }}>
-                    <label className="input-label">{label}</label>
-                    <textarea
-                      className="input"
-                      value={settings.teamProfile?.[role] || ''}
-                      onChange={(event) => saveTeamProfile(role, event.target.value)}
-                      placeholder={placeholder}
-                      rows={2}
-                      style={{ fontSize: 12, resize: 'vertical' }}
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Usage estimates</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: 8 }}>
-                Token and cost values are local estimates only. Edit the table below; no pricing service or network call is used.
-              </div>
-              <textarea className="input" aria-label="Local pricing table" value={pricingText} onChange={(event) => setPricingText(event.target.value)} rows={7} style={{ width: '100%', fontFamily: 'monospace', fontSize: 11, resize: 'vertical' }} />
-              <button className="btn btn-sm" style={{ marginTop: 7 }} onClick={() => { void savePricingTable() }}>Save local pricing</button>
-              {pricingMessage && <div role="status" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>{pricingMessage}</div>}
-            </div>
-
-            <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 600 }}>Action audit log</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>Append-only, redacted local evidence of tool approvals, blocks, and outcomes. Rotates automatically.</div>
-                </div>
-                <button className="btn btn-sm" onClick={async () => { const result = await window.api.exportAuditLog(); setDiagnosticsMessage('error' in result && result.error ? `Audit export failed: ${result.error}` : result.cancelled ? 'Audit export cancelled.' : 'Audit log exported.') }}>Export audit</button>
-              </div>
-              <div style={{ marginTop: 8, maxHeight: 150, overflow: 'auto', fontSize: 11 }} aria-label="Recent action audit events">
-                {auditEvents.length === 0 ? <div style={{ color: 'var(--text-muted)' }}>No action events recorded yet.</div> : auditEvents.map((event, index) => <div key={`${event.timestamp}-${index}`} style={{ padding: '4px 0', borderBottom: '1px solid var(--border)' }}><strong>{event.outcome}</strong> · {event.tool || event.action} · {new Date(event.timestamp).toLocaleString()}</div>)}
-              </div>
-            </div>
-
-            <div style={{ marginTop: 18, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Tool permissions</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
-                Enforced by the desktop process. Writes outside the open workspace are always blocked.
-              </div>
-              <select
-                className="input"
-                value={settings.permissionMode || 'ask-risky'}
-                onChange={(event) => {
-                  const permissionMode = event.target.value as NonNullable<typeof settings.permissionMode>
-                  const next = { ...settings, permissionMode }
-                  setSettings(next)
-                  void window.api.saveSettings(next)
-                }}
-              >
-                 <option value="always">Always ask with exact previews</option>
-                 <option value="ask-risky">Ask for risky commands and changes</option>
-                 <option value="auto">Auto-approve safe actions; always ask risky actions</option>
-              </select>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.restrictedCommandMode === true}
-                  onChange={(event) => {
-                    const next = { ...settings, restrictedCommandMode: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                />
-                <span><strong>Restricted command mode</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt in to workspace-only command cwd and block shell escape/redirection, network access, and package installs. This is a command policy, not OS sandboxing.</span></span>
-              </label>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.strictGrounding === true}
-                  onChange={(event) => {
-                    const next = { ...settings, strictGrounding: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                />
-                <span><strong>Strict grounding</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt in to evidence-only claims. The agent cites files and reports commands or tests as not checked unless this chat has a tool result.</span></span>
-              </label>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.browserToolEnabled === true}
-                  onChange={(event) => {
-                    const next = { ...settings, browserToolEnabled: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                />
-                <span>
-                  <strong>Enable browser tool (off by default)</strong><br />
-                  <span style={{ color: 'var(--text-muted)' }}>
-                    Allows the agent to open http/https pages in an isolated hidden Electron window, send page text (including hidden DOM text) to your AI provider, and save viewport screenshots under .vd-agent/browser-screenshots in the workspace. Pages are untrusted. Browser actions use the dangerous-tool approval policy; Trusted mode skips dialogs only after this setting is enabled. Turning it off closes all browser pages.
-                  </span>
-                </span>
-              </label>
-              <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-                <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12 }}>
-                  <input type="checkbox" checked={settings.mcp?.enabled === true} onChange={(event) => {
-                    void savePreference({ mcp: normalizeMcpSettings({ enabled: event.target.checked, servers: settings.mcp?.servers }) })
-                  }} />
-                  <span><strong>Enable MCP servers (off by default)</strong><br /><span style={{ color: 'var(--text-muted)' }}>Connect only to servers you configure below. Tool calls require the existing dangerous-action approval. Credentials are not accepted in server definitions or URLs.</span></span>
-                </label>
-                <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
-                  {(settings.mcp?.servers || []).map((server) => (
-                    <div key={server.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 8, border: '1px solid var(--border)', borderRadius: 6 }}>
-                      <input type="checkbox" aria-label={`Enable MCP server ${server.name}`} checked={server.enabled !== false} onChange={(event) => saveMcpServers((settings.mcp?.servers || []).map((item) => item.id === server.id ? { ...item, enabled: event.target.checked } : item))} />
-                      <span style={{ flex: 1, minWidth: 0 }}><strong>{server.name}</strong><br /><span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url}</span></span>
-                      <button className="btn btn-sm" type="button" onClick={() => saveMcpServers((settings.mcp?.servers || []).filter((item) => item.id !== server.id))}>Remove</button>
-                    </div>
-                  ))}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
-                    <input className="input" aria-label="MCP server name" placeholder="Server name" value={mcpName} onChange={(event) => setMcpName(event.target.value)} />
-                    <select className="input" aria-label="MCP transport" value={mcpTransport} onChange={(event) => setMcpTransport(event.target.value as 'stdio' | 'http')}>
-                      <option value="stdio">stdio</option><option value="http">HTTP</option>
-                    </select>
-                  </div>
-                  {mcpTransport === 'stdio' ? <>
-                    <input className="input" aria-label="MCP command" placeholder="Command, e.g. node" value={mcpCommand} onChange={(event) => setMcpCommand(event.target.value)} />
-                    <input className="input" aria-label="MCP arguments" placeholder="Arguments, space separated" value={mcpArgs} onChange={(event) => setMcpArgs(event.target.value)} />
-                  </> : <input className="input" aria-label="MCP URL" placeholder="http://127.0.0.1:port/mcp" value={mcpUrl} onChange={(event) => setMcpUrl(event.target.value)} />}
-                  <button className="btn btn-sm" type="button" onClick={addMcpServer}>Add MCP server</button>
-                  {mcpMessage && <span role="status" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{mcpMessage}</span>}
-                </div>
-              </div>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.hunkReviewEnabled === true}
-                  onChange={(event) => {
-                    const next = { ...settings, hunkReviewEnabled: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                />
-                <span><strong>Review agent patches per hunk</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt in to accept or reject individual file hunks before an agent change is written.</span></span>
-              </label>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.autoVerifyFix === true}
-                  onChange={(event) => {
-                    const next = { ...settings, autoVerifyFix: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                />
-                <span><strong>Auto-run lint/tests and repair</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt in to at most 3 verification attempts after edits. The loop stops and shows the failure if repair does not succeed.</span></span>
-              </label>
-            </div>
-
-            <div style={{ marginTop: 18, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Data tools — off by default</div>
-              {DATA_TOOL_SETTINGS.map(({ key, label, detail }) => (
-                <label key={key} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
-                  <input type="checkbox" checked={settings[key] === true} onChange={(event) => {
-                    const next = { ...settings, [key]: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }} />
-                  <span><strong>{label}</strong><br /><span style={{ color: 'var(--text-muted)' }}>{detail} Uses the dangerous-tool approval policy.</span></span>
-                </label>
-              ))}
-            </div>
-
-            <div style={{ marginTop: 18, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.autoUpdate === true}
-                  onChange={(event) => {
-                    const next = { ...settings, autoUpdate: event.target.checked }
-                    setSettings(next)
-                    void window.api.saveSettings(next)
-                  }}
-                />
-                Check for verified release updates after launch
-              </label>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 600 }}>Application updates</div>
-                  <div style={{ fontSize: 12, color: updateStatus?.state === 'error' ? 'var(--error)' : 'var(--text-muted)', marginTop: 4 }}>
-                    {updateStatus?.message || 'Updates have not been checked.'}
-                  </div>
-                </div>
-                {updateStatus?.state === 'downloaded' ? (
-                  <button className="btn btn-sm btn-primary" onClick={() => { void window.api.installUpdate() }}>Restart and install</button>
-                ) : (
-                  <button className="btn btn-sm" disabled={updateStatus?.state === 'checking' || updateStatus?.state === 'downloading'} onClick={() => { void window.api.checkForUpdates().then(setUpdateStatus) }}>
-                    Check now
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Private diagnostics</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
-                Export app, provider-health, and storage metadata for troubleshooting. Chat text, code, filenames, workspace paths, and API keys are excluded.
-              </div>
-              <button
-                className="btn btn-sm"
-                onClick={async () => {
-                  setDiagnosticsMessage('Preparing report...')
-                  const result = await window.api.exportDiagnostics()
-                  if ('error' in result && result.error) setDiagnosticsMessage(`Export failed: ${result.error}`)
-                  else if (result.cancelled) setDiagnosticsMessage('Export cancelled.')
-                  else setDiagnosticsMessage('Diagnostics report saved.')
-                }}
-              >
-                Export diagnostics
-              </button>
-              {diagnosticsMessage && (
-                <div style={{ fontSize: 11, color: diagnosticsMessage.startsWith('Export failed') ? 'var(--error)' : 'var(--text-muted)', marginTop: 6 }}>
-                  {diagnosticsMessage}
-                </div>
-              )}
-            </div>
-
-            {/* Import / Export Settings */}
-            <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>💾 Import / Export Settings</div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    const blob = new Blob([JSON.stringify(withoutApiKeys(settings), null, 2)], { type: 'application/json' })
-                    const url = URL.createObjectURL(blob)
-                    const a = document.createElement('a')
-                    a.href = url
-                    a.download = 'vd-settings.json'
-                    a.click()
-                    URL.revokeObjectURL(url)
-                  }}
-                >
-                  📤 Export
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    const input = document.createElement('input')
-                    input.type = 'file'
-                    input.accept = '.json'
-                    input.onchange = async (e) => {
-                      const file = (e.target as HTMLInputElement).files?.[0]
-                      if (!file) return
-                      const text = await file.text()
-                      try {
-                        const imported = JSON.parse(text)
-                        if (!imported || !Array.isArray(imported.providers)) throw new Error('missing providers')
-                        const merged = mergeImportedSettings(settings, imported)
-                        await window.api.saveSettings(merged)
-                        setSettings({ ...merged, providers: merged.providers.map((provider) => maskProviderForRenderer(provider)) })
-                      } catch {
-                        alert('Invalid settings file')
-                      }
-                    }
-                    input.click()
-                  }}
-                >
-                  📥 Import
-                </button>
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
-                Export saves provider configs and preferences without API keys. Import keeps the keys already stored on this machine.
-              </div>
-            </div>
-
-            {/* About */}
-            <div className="card" style={{ marginTop: 20, padding: 16 }} aria-label={`About ${APP_NAME}`}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>ℹ️ About {APP_NAME} v{APP_VERSION}</div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>Build commit: {APP_COMMIT}</div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 10 }}>
-                Built by <strong style={{ color: 'var(--text-primary)' }}>{AUTHOR_NAME}</strong>. {COPYRIGHT}
-                <br />
-                Free to download and use under the PIT Agent License. Please keep the credit when you share it, and star the repository if it helps you.
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <a className="btn btn-sm" href={AUTHOR_URL} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  🌐 virender.in
-                </a>
-                <a className="btn btn-sm btn-primary" href={REPO_URL} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  ⭐ Star on GitHub
-                </a>
-                <a className="btn btn-sm" href={LICENSE_URL} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                  📄 License
-                </a>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  )
+      </Card>}
+      {query && results.length === 0 && <p>No settings found.</p>}
+      {message && <p className="pit-settings-message" role="status">{message}</p>}
+    </main>
+  </div>
 }

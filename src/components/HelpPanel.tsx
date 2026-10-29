@@ -1,79 +1,33 @@
 import { useCallback, useEffect, useState } from 'react'
+import { APP_VERSION, LICENSE_URL, REPO_URL } from '../lib/brand'
+import { SETTINGS_GUIDE } from '../lib/settingsNavigation'
 
 type DiagnosticsPayload = Awaited<ReturnType<typeof window.api.readDiagnostics>>
+const topics = [
+  ['Getting started', 'Choose a repository, pick a model, and send your first prompt. Everything runs locally unless you enable a provider.'],
+  ['Keyboard shortcuts', 'Ctrl+K opens the command palette; Ctrl+Shift+/ opens this help and keyboard shortcut reference.'],
+  ['Settings guide', 'Use the generated settings reference below to find every setting without leaving the app.'],
+  ['MCP setup', 'Open Settings → MCP to add, enable, test, and inspect a redacted MCP server.'],
+  ['Approvals and safety', 'Tools & Approvals controls run mode, allowlists, never-run commands, deletion protection, and workspace boundaries.'],
+  ['Updates', 'Version 1.2.0 users should install version 1.3.0 once manually; later checks are in Settings → Updates.'],
+  ['Troubleshooting', 'Refresh diagnostics and copy the redacted report for support. No telemetry or tracking is used.'],
+  ['Report an issue', `Use the repository issue tracker: ${REPO_URL}/issues`],
+  ['About', `PIT Agent ${APP_VERSION} · licence and update status are available in Settings → Help/Docs.`],
+] as const
 
 export default function HelpPanel() {
+  const [tab, setTab] = useState<'guide' | 'shortcuts' | 'diagnostics'>('guide')
   const [payload, setPayload] = useState<DiagnosticsPayload | null>(null)
-  const [message, setMessage] = useState('Loading diagnostics…')
-
-  const loadDiagnostics = useCallback(async () => {
-    setMessage('Loading diagnostics…')
-    try {
-      const next = await window.api.readDiagnostics()
-      setPayload(next)
-      setMessage('')
-    } catch (error: any) {
-      setPayload(null)
-      setMessage(`Diagnostics unavailable: ${error?.message || String(error)}`)
-    }
-  }, [])
-
+  const [message, setMessage] = useState('')
+  const loadDiagnostics = useCallback(async () => { try { setPayload(await window.api.readDiagnostics()); setMessage('') } catch (error: any) { setMessage(`Diagnostics unavailable: ${error?.message || String(error)}`) } }, [])
   useEffect(() => { void loadDiagnostics() }, [loadDiagnostics])
-
-  const copyDiagnostics = async () => {
-    if (!payload) return
-    try {
-      const result = await window.api.copyDiagnostics(payload.reportText)
-      if (!result.success) throw new Error(result.error || 'Clipboard is unavailable.')
-      setMessage('Diagnostics copied to the clipboard.')
-    } catch (error: any) {
-      setMessage(`Copy failed: ${error?.message || String(error)}`)
-    }
-  }
-
+  const copyDiagnostics = async () => { if (!payload) return; const result = await window.api.copyDiagnostics(payload.reportText); setMessage(result.success ? 'Diagnostics copied to the clipboard.' : result.error || 'Copy failed.') }
   const lines = (payload?.lines || []).slice(-200)
-  const application = payload?.report.application
-  const settings = payload?.report.settings
-
-  return (
-    <section aria-label="Help > Diagnostics" style={{ flex: 1, overflow: 'auto', padding: 24 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
-        <div>
-          <h1 style={{ fontSize: 20, margin: 0 }}>Help</h1>
-          <div style={{ fontSize: 14, color: 'var(--text-muted)', marginTop: 4 }}>Diagnostics</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn btn-sm" onClick={() => { void loadDiagnostics() }}>Refresh</button>
-          <button className="btn btn-sm btn-primary" disabled={!payload} onClick={() => { void copyDiagnostics() }}>Copy diagnostics</button>
-        </div>
-      </div>
-
-      {application && (
-        <div className="card" style={{ padding: 12, marginBottom: 16, fontSize: 12 }}>
-          <strong>{application.name} {application.version}</strong>
-          <span style={{ color: 'var(--text-muted)', marginLeft: 10 }}>
-            {application.platform} · {application.osRelease} · {application.architecture}
-          </span>
-        </div>
-      )}
-
-      {payload && (
-        <details open style={{ marginBottom: 16 }}>
-          <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>Non-secret settings</summary>
-          <pre style={{ margin: '8px 0 0', padding: 12, border: '1px solid var(--border)', borderRadius: 8, whiteSpace: 'pre-wrap', fontSize: 11 }}>
-            {JSON.stringify(settings || {}, null, 2)}
-          </pre>
-        </details>
-      )}
-
-      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
-        Last {lines.length} redacted log line{lines.length === 1 ? '' : 's'} (maximum 200). Credentials, headers, cookies, and provider keys are excluded.
-      </div>
-      <pre
-        aria-label="Diagnostics log"
-        style={{ minHeight: 240, maxHeight: 560, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0, padding: 14, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-alt)', fontFamily: 'monospace', fontSize: 11 }}
-      >{lines.length ? lines.join('\n') : 'No diagnostic events recorded.'}</pre>
-      {message && <div role="status" style={{ marginTop: 10, fontSize: 12, color: message.includes('failed') || message.includes('unavailable') ? 'var(--error)' : 'var(--text-muted)' }}>{message}</div>}
-    </section>
-  )
+  return <section className="vd-help-page" aria-label="Help">
+    <header className="vd-help-header"><div><h1>Help &amp; Docs</h1><p>Offline guidance, settings reference, and redacted diagnostics.</p></div><button className="btn" onClick={() => void loadDiagnostics()}>Refresh diagnostics</button></header>
+    <nav className="vd-help-tabs" aria-label="Help sections"><button className={tab === 'guide' ? 'active' : ''} onClick={() => setTab('guide')}>Getting started</button><button className={tab === 'shortcuts' ? 'active' : ''} onClick={() => setTab('shortcuts')}>Keyboard shortcuts</button><button className={tab === 'diagnostics' ? 'active' : ''} onClick={() => setTab('diagnostics')}>Troubleshooting</button></nav>
+    {tab === 'guide' && <><div className="vd-help-grid">{topics.map(([title, description]) => <article className="vd-help-card" key={title}><h2>{title}</h2><p>{description}</p>{title === 'About' && <a href={LICENSE_URL} target="_blank" rel="noreferrer">View licence</a>}</article>)}</div><section className="vd-help-settings"><h2>Settings guide</h2><p>Generated from the settings definition inventory; one line per settings page.</p>{SETTINGS_GUIDE.map((item) => <div className="vd-help-setting-row" key={item.page}><strong>{item.title}</strong><span>{item.description}</span></div>)}</section><section className="vd-help-settings"><h2>Diagnostics</h2><button className="btn btn-primary" disabled={!payload} onClick={() => void copyDiagnostics()}>Copy diagnostics</button><pre aria-label="Diagnostics log">{lines.length ? lines.join('\n') : 'No diagnostic events recorded.'}</pre>{payload?.report.settings && <pre>{JSON.stringify(payload.report.settings)}</pre>}{message && <div role="status">{message}</div>}</section></>}
+    {tab === 'shortcuts' && <section className="vd-help-settings"><h2>Keyboard shortcuts</h2>{[['Ctrl+K','Command palette'],['Ctrl+Shift+/','Help and shortcuts'],['Ctrl+,','Settings'],['Ctrl+N','New Agent'],['Ctrl+O','Open Folder'],['Ctrl+J','Terminal'],['Ctrl+E','Changes'],['Ctrl+G','Files']].map(([key, label]) => <div className="vd-help-setting-row" key={key}><kbd>{key}</kbd><span>{label}</span></div>)}</section>}
+    {tab === 'diagnostics' && <section className="vd-help-settings"><h2>Troubleshooting</h2><p>Diagnostics are local and redacted; credentials, headers, cookies, and provider keys are excluded.</p><button className="btn btn-primary" disabled={!payload} onClick={() => void copyDiagnostics()}>Copy diagnostics</button><pre aria-label="Diagnostics log">{lines.length ? lines.join('\n') : 'No diagnostic events recorded.'}</pre>{message && <div role="status">{message}</div>}</section>}
+  </section>
 }

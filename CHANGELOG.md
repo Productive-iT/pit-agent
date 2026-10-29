@@ -28,6 +28,9 @@ All notable changes to PIT Agent are documented here.
 
 ## [Unreleased]
 
+### Settings
+- Reorganized desktop settings into searchable pages with grouped controls for appearance, agents, models, MCP, approvals, context, source control, updates, privacy, and help. Existing opt-in defaults and secure API-key handling remain unchanged.
+
 ### VS Code bridge
 - Bumped the bundled bridge to 0.4.5. Patch previews now reject stale baselines instead of overwriting newer editor edits, and per-hunk rejection handles shifted lines and CRLF files correctly. Workspace index refreshes reuse unchanged files, and OpenAI-compatible `/v1` URLs work without duplication.
 - Bumped the bundled bridge to 0.4.6. Native VS Code ghost-text autocomplete now registers explicitly for file-backed editors, and live QA verifies an Ollama completion can be shown and accepted with `Tab`.

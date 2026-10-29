@@ -28,6 +28,14 @@ describe('tool policy', () => {
     expect(assessToolPolicy('run_command', { command: 'npm test', cwd: workspace }, workspace, 'auto').needsApproval).toBe(true)
   })
 
+  it('applies optional command allowlist and never-run prefixes only when configured', () => {
+    const workspace = path.resolve('C:/workspace')
+    expect(assessToolPolicy('run_command', { command: 'npm test', cwd: workspace }, workspace, 'auto', false, false, 'build', { commandAllowlist: ['npm test'] }).commandAllowlistBlocked).toBe(false)
+    expect(assessToolPolicy('run_command', { command: 'npm run build', cwd: workspace }, workspace, 'auto', false, false, 'build', { commandAllowlist: ['npm test'] }).commandAllowlistBlocked).toBe(true)
+    expect(assessToolPolicy('run_command', { command: 'git push --force origin main', cwd: workspace }, workspace, 'auto', false, false, 'build', { neverRunCommands: ['git push --force'] }).neverRunBlocked).toBe(true)
+    expect(assessToolPolicy('run_command', { command: 'npm test', cwd: workspace }, workspace).commandAllowlistBlocked).toBe(false)
+  })
+
   it.each(['plan', 'ask', 'review'] as const)('marks %s mode as write-blocked', (workingMode) => {
     expect(assessToolPolicy('write_file', { path: path.join(workspace, 'a.ts') }, workspace, 'auto', false, false, workingMode))
       .toMatchObject({ workingModeBlocked: true, needsApproval: false, risk: 'write' })

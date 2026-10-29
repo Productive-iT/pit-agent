@@ -27,6 +27,15 @@ function basename(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() || path
 }
 
+function relativeTime(value?: number): string {
+  if (!value) return ''
+  const seconds = Math.max(0, Math.round((Date.now() - value) / 1000))
+  if (seconds < 60) return 'now'
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`
+  return `${Math.round(seconds / 86400)}d`
+}
+
 export default function WorkspaceSidebar({ collapsed, onToggle, onSettings, onHelp, onShortcuts }: WorkspaceSidebarProps) {
   const {
     activePanel, setActivePanel, workspacePath, files, selectedFile, setSelectedFile, addOpenFile,
@@ -34,6 +43,7 @@ export default function WorkspaceSidebar({ collapsed, onToggle, onSettings, onHe
   } = useStore()
   const [projectsOpen, setProjectsOpen] = useState(true)
   const [filesOpen, setFilesOpen] = useState(true)
+  const [search, setSearch] = useState('')
 
   const projectGroups = useMemo(() => {
     const groups = new Map<string, typeof sessions>()
@@ -41,8 +51,9 @@ export default function WorkspaceSidebar({ collapsed, onToggle, onSettings, onHe
       const key = session.resume?.workspacePath ? basename(session.resume.workspacePath) : 'Personal'
       groups.set(key, [...(groups.get(key) || []), session])
     })
-    return [...groups.entries()]
-  }, [sessions])
+    const needle = search.trim().toLocaleLowerCase()
+    return [...groups.entries()].map(([name, items]) => [name, needle ? items.filter((item) => item.title.toLocaleLowerCase().includes(needle)) : items] as const).filter(([, items]) => items.length > 0)
+  }, [sessions, search])
 
   if (collapsed) {
     return (
@@ -65,11 +76,14 @@ export default function WorkspaceSidebar({ collapsed, onToggle, onSettings, onHe
         <button className="vd-icon-button" aria-label="Collapse workspace sidebar" title="Collapse sidebar" onClick={onToggle}>‹</button>
       </div>
 
+      <label className="vd-sidebar-search"><span aria-hidden="true">⌕</span><input aria-label="Search workspace" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+
       <button className="vd-new-chat" onClick={() => { void newChat(); setActivePanel('chat') }}>
         <span>＋</span><span>New chat</span><kbd>Ctrl+N</kbd>
       </button>
 
       <div className="vd-sidebar-section">
+        <button className="vd-sidebar-link" onClick={() => setActivePanel('tasks')}>◷ <span>Automations</span></button>
         <button className="vd-section-toggle" onClick={() => setProjectsOpen((value) => !value)} aria-expanded={projectsOpen}>
           <span>{projectsOpen ? '⌄' : '›'} Projects</span><span className="vd-count">{projectGroups.length}</span>
         </button>
@@ -80,7 +94,7 @@ export default function WorkspaceSidebar({ collapsed, onToggle, onSettings, onHe
             <div className="vd-project-name"><span>▸</span><span>{project}</span><span className="vd-count">{projectSessions.length}</span></div>
             {projectSessions.slice(0, 4).map((session) => (
               <button key={session.id} className={`vd-session-row ${useStore.getState().currentSessionId === session.id ? 'active' : ''}`} onClick={() => { void loadSession(session.id); setActivePanel('chat') }} title={session.title}>
-                <span>·</span><span>{session.title}</span>
+                <span>·</span><span className="vd-session-title">{session.title}</span><time>{relativeTime(session.updatedAt || session.createdAt)}</time>
               </button>
             ))}
           </div>
@@ -91,6 +105,11 @@ export default function WorkspaceSidebar({ collapsed, onToggle, onSettings, onHe
         <button className="vd-section-toggle" onClick={() => setActivePanel('sessions')}>
           <span>▾ All chats</span><span className="vd-count">{sessions.length}</span>
         </button>
+      </div>
+
+      <div className="vd-sidebar-section" aria-label="Repositories">
+        <div className="vd-section-label">Repositories</div>
+        {workspacePath ? <button className="vd-sidebar-link active" onClick={() => setActivePanel('chat')}>▰ <span>{basename(workspacePath)}</span></button> : <div className="vd-sidebar-empty">Open a folder to add a repository.</div>}
       </div>
 
       <div className="vd-sidebar-section vd-file-tree-section">

@@ -463,7 +463,7 @@ export default function AgentChat() {
     messages, addMessage, updateMessage,
     chatLoading, setChatLoading,
     getActiveProvider, settings,
-    workspacePath, selectedFile, fileContent,
+    workspacePath, setWorkspacePath, selectedFile, fileContent,
     addTerminalEntry,
     addTask, updateTask, addStepToTask,
     streamingContent, setStreamingContent, appendStreamingContent,
@@ -553,7 +553,15 @@ export default function AgentChat() {
   const [showProjectNotes, setShowProjectNotes] = useState(false)
   const [notesDraft, setNotesDraft] = useState(projectNotes)
   useEffect(() => setNotesDraft(projectNotes), [projectNotes])
-  const composerItems = getComposerMenuItems(AGENT_TOOLS.map((tool) => tool.name))
+  const composerItems: ComposerMenuItem[] = [
+    ...getComposerMenuItems(AGENT_TOOLS.map((tool) => tool.name)),
+    ...(appSettings.mcp?.servers || []).map((server) => ({
+      id: `mcp:${server.id}`, section: 'tools' as const, label: `MCP · ${server.name}`,
+      description: server.enabled === false ? 'Disabled server' : 'Toggle server for this chat', icon: '⚙️',
+    })),
+    { id: 'mcp-output', section: 'tools', label: 'MCP · Show output', description: 'Inspect the latest MCP connection output', icon: '▤' },
+    { id: 'mcp-manage', section: 'tools', label: 'MCP · Manage servers', description: 'Open Settings → MCP', icon: '↗' },
+  ]
   const contextMenuItems: ComposerMenuItem[] = buildContextMentionItems(allFiles, workspacePath, addMenuQuery)
     .map((file) => ({
       id: `context:${file.path}`,
@@ -648,11 +656,31 @@ export default function AgentChat() {
       closeAddMenu()
       return
     }
+    if (item.id === 'mcp-manage') {
+      useStore.getState().requestSettingsPage('MCP')
+      setActivePanel('settings')
+      closeAddMenu()
+      return
+    }
+    if (item.id === 'mcp-output') {
+      setVoiceStatus('MCP output is shown in Settings → MCP after testing a server.')
+      closeAddMenu()
+      return
+    }
+    if (item.id.startsWith('mcp:')) {
+      const id = item.id.slice(4)
+      const servers = (appSettings.mcp?.servers || []).map((server) => server.id === id ? { ...server, enabled: server.enabled === false } : server)
+      const next = { ...appSettings, mcp: { ...appSettings.mcp, enabled: appSettings.mcp?.enabled === true, servers } }
+      setAppSettings(next)
+      void window.api.saveSettings(next)
+      closeAddMenu()
+      return
+    }
     if (item.hint) {
       setInput((value) => `${value.trim()}${value.trim() ? '\n' : ''}${item.hint}`)
       closeAddMenu()
     }
-  }, [appSettings.composerGoal, appSettings.workspaceRulesEnabled, closeAddMenu, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
+  }, [appSettings, appSettings.composerGoal, appSettings.workspaceRulesEnabled, closeAddMenu, setActivePanel, setAppSettings, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
 
   const syncQueryQueue = useCallback((updater: (jobs: QueuedQuery[]) => QueuedQuery[]) => {
     const next = updater(queryQueueRef.current)
@@ -1607,6 +1635,7 @@ export default function AgentChat() {
 
   return (
     <div
+      className={`vd-agent-chat ${messages.length === 0 ? 'vd-agent-chat-empty' : ''}`}
       style={{ display: 'flex', flexDirection: 'column', height: '100%', position: 'relative' }}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -1708,7 +1737,7 @@ export default function AgentChat() {
               </div>
             )}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 12, width: '100%', maxWidth: 480 }}>
-              {quickActions.map((qa) => (
+              {quickActions.slice(0, 4).map((qa) => (
                 <button
                   key={qa.label}
                   className="btn"
@@ -1910,6 +1939,10 @@ export default function AgentChat() {
         background: 'var(--bg-secondary)',
         position: 'relative',
       }}>
+        {messages.length === 0 && <div className="vd-empty-context-pickers">
+          <button className="vd-context-picker" onClick={async () => { const dir = await window.api.openDirectory(); if (dir) setWorkspacePath(dir) }} aria-label="Choose repository">▰ {workspacePath ? workspacePath.split(/[\\/]/).filter(Boolean).pop() : 'Choose repository'}⌄</button>
+          <button className="vd-context-picker" aria-label="Choose machine">▣ This PC⌄</button>
+        </div>}
         {goalEditorOpen && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
             <input
