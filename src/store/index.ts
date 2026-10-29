@@ -735,6 +735,8 @@ export const useStore = create<AppState>((set, get) => ({
       quick: ['groq', 'gemini', 'ollama', 'mistral', 'nvidia'],
     },
     restrictedCommandMode: false,
+    commandAllowlist: [],
+    neverRunCommands: [],
     browserToolEnabled: false,
     setupChecklistDismissed: false,
     autocompleteEnabled: false,

@@ -13,6 +13,8 @@ import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
 import { SETTINGS_PAGES, searchSettings, type SettingsPage, type SettingsSearchItem } from '../lib/settingsNavigation'
 import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
 import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
+import { mergeImportedSettings, withoutApiKeys } from '../lib/providers'
+import { maskProviderForRenderer } from '../lib/providerKeys'
 import LegacySettingsPanel from './LegacySettingsPanel'
 import './settingsPanel.css'
 
@@ -77,6 +79,7 @@ export default function SettingsPanel() {
   const select = <T extends string,>(key: keyof Settings, label: string, value: T, options: Array<[T, string]>) => <select aria-label={label} value={value} onChange={(event) => { void save({ [key]: event.target.value }) }}>
     {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
   </select>
+  const listEditor = (key: 'commandAllowlist' | 'neverRunCommands', label: string, placeholder: string) => <textarea aria-label={label} placeholder={placeholder} rows={4} value={(settings[key] || []).join('\n')} onChange={(event) => { void save({ [key]: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) }) }} />
   const addRow = (rows: Row[], pageName: SettingsPage, group: string, title: string, description: string, control: ReactNode) => rows.push({ page: pageName, group, title, description, control })
   const rows: Row[] = []
 
@@ -93,6 +96,8 @@ export default function SettingsPanel() {
   }}>Refresh</button>)
   addRow(rows, 'General', 'Workspace', 'Local project memory', 'Review the current workspace summary.', <details><summary>View</summary><pre>{projectMemory || 'No summary yet.'}</pre></details>)
   addRow(rows, 'General', 'Preferences', 'Dismiss setup checklist', 'Skip onboarding guidance on the next launch.', toggle('setupChecklistDismissed', 'Dismiss setup checklist'))
+  addRow(rows, 'General', 'Import / Export', 'Export settings', 'Save providers and preferences without API keys.', <button onClick={() => { const blob = new Blob([JSON.stringify(withoutApiKeys(settings), null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'pit-agent-settings.json'; anchor.click(); URL.revokeObjectURL(url) }}>Export</button>)
+  addRow(rows, 'General', 'Import / Export', 'Import settings', 'Merge a key-free settings file while retaining locally stored credentials.', <button onClick={() => { const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,application/json'; input.onchange = async () => { const file = input.files?.[0]; if (!file) return; try { const imported = JSON.parse(await file.text()); if (!imported || !Array.isArray(imported.providers)) throw new Error('missing providers'); const merged = mergeImportedSettings(useStore.getState().settings, imported); const result = await window.api.saveSettings(merged); if ('error' in result) throw new Error(result.error); setSettings({ ...merged, providers: merged.providers.map((provider) => maskProviderForRenderer(provider)) }); setMessage('Settings imported.') } catch { setMessage('Invalid settings file.') } }; input.click() }}>Import</button>)
 
   addRow(rows, 'Appearance', 'Theme', 'Color theme', 'PIT Brand follows the operating system by default.', <fieldset className="pit-theme-options" aria-label="Appearance theme">{THEME_PREFERENCES.map((theme) => <label key={theme} title={THEME_DESCRIPTIONS[theme]}><input type="radio" name="pit-agent-theme" value={theme} checked={normalizeThemePreference(settings.theme) === theme} onChange={() => { void save({ theme }) }} />{THEME_LABELS[theme]}</label>)}</fieldset>)
 
@@ -116,8 +121,8 @@ export default function SettingsPanel() {
 
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Run mode', 'Choose when agent tools require approval.', select('permissionMode', 'Run mode', settings.permissionMode || 'ask-risky', [['always', 'Always ask'], ['ask-risky', 'Ask for risky actions'], ['auto', 'Auto-approve safe actions']]))
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Restricted command mode', 'Opt in to workspace-only commands without network, installs, or shell chaining.', toggle('restrictedCommandMode', 'Restricted command mode'))
-  addRow(rows, 'Tools & Approvals', 'Approvals', 'Command allowlist', 'No user command allowlist is configured; commands follow the approval policy.', <span>Policy managed</span>)
-  addRow(rows, 'Tools & Approvals', 'Approvals', 'Never-run commands', 'Forced recursive deletion, disk formatting, force push, registry deletion, and destructive database DDL are blocked.', <details><summary>View list</summary><ul><li>Forced recursive deletion</li><li>Disk formatting</li><li>Git force push</li><li>Registry deletion</li><li>DROP DATABASE/TABLE and TRUNCATE TABLE</li></ul></details>)
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Command allowlist', 'One command prefix per line; when non-empty, only listed prefixes may run.', listEditor('commandAllowlist', 'Command allowlist', 'npm test\ngit status'))
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Never-run commands', 'One command prefix per line; these commands are blocked before approval.', listEditor('neverRunCommands', 'Never-run commands', 'git push --force\nrm -rf'))
   addRow(rows, 'Tools & Approvals', 'Protection', 'File-deletion protection', 'Agent file deletion requires dangerous-action approval.', <span>Always on</span>)
   addRow(rows, 'Tools & Approvals', 'Protection', 'Outside-workspace protection', 'Mutations outside the open workspace are blocked by the desktop process.', <span>Always on</span>)
   addRow(rows, 'Tools & Approvals', 'Protection', 'Review agent patches per hunk', 'Opt in to accepting or rejecting individual patch hunks.', toggle('hunkReviewEnabled', 'Review agent patches per hunk'))
@@ -149,7 +154,7 @@ export default function SettingsPanel() {
   addRow(rows, 'Privacy & Logs', 'Audit', 'Action audit log', 'Recent redacted approval and tool outcomes.', <details><summary>View log</summary><div>{auditEvents.length ? auditEvents.map((item, index) => <p key={index}>{item.outcome} · {item.tool || item.action} · {new Date(item.timestamp).toLocaleString()}</p>) : 'No action events recorded yet.'}</div></details>)
   addRow(rows, 'Privacy & Logs', 'Audit', 'Export audit log', 'Save a redacted copy of local action evidence.', <button onClick={async () => { const result = await window.api.exportAuditLog(); setMessage('error' in result && result.error ? result.error : result.cancelled ? 'Export cancelled.' : 'Audit log exported.') }}>Export</button>)
   addRow(rows, 'Privacy & Logs', 'Export', 'Export diagnostics', 'Save private app and health metadata without chat text, paths, or keys.', <button onClick={async () => { const result = await window.api.exportDiagnostics(); setMessage('error' in result && result.error ? result.error : result.cancelled ? 'Export cancelled.' : 'Diagnostics exported.') }}>Export</button>)
-  addRow(rows, 'Privacy & Logs', 'Export', 'Import and export settings', 'Open the provider catalog for key-free settings transfer.', <button onClick={() => setPage('Models')}>Open catalog</button>)
+  addRow(rows, 'Privacy & Logs', 'Export', 'Import and export settings', 'Settings transfer is available directly in General → Import / Export.', <button onClick={() => setPage('General')}>Open General</button>)
   addRow(rows, 'Privacy & Logs', 'Export', 'Export conversations', 'Save a session as JSON or Markdown from Sessions.', <button onClick={() => setActivePanel('sessions')}>Open Sessions</button>)
 
   addRow(rows, 'Beta', 'Opt-in features', 'Offline OCR', 'Use local OCR tools after explicit approval.', toggle('ocrToolEnabled', 'Offline OCR'))

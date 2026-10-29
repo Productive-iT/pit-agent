@@ -22,7 +22,21 @@ export type ToolPolicyDecision = {
   destructiveCommandReason?: string
   workingModeBlocked?: boolean
   browserToolBlocked?: boolean
+  commandAllowlistBlocked?: boolean
+  commandAllowlistReason?: string
+  neverRunBlocked?: boolean
+  neverRunReason?: string
   previewRequired?: boolean
+}
+
+export type CommandPolicyOptions = { commandAllowlist?: string[]; neverRunCommands?: string[] }
+
+function commandMatchesPrefix(command: string, entries: string[] = []): string | undefined {
+  const normalized = command.trim().toLocaleLowerCase()
+  return entries.find((entry) => {
+    const prefix = entry.trim().toLocaleLowerCase()
+    return prefix && (normalized === prefix || normalized.startsWith(prefix + ' '))
+  })
 }
 
 const RESTRICTED_COMMAND_PATTERNS: Array<[RegExp, string]> = [
@@ -129,7 +143,8 @@ export function assessToolPolicy(
   mode: PermissionMode = 'ask-risky',
   restrictedCommandMode = false,
   browserToolEnabled: unknown = false,
-  workingMode: WorkingMode = 'build'
+  workingMode: WorkingMode = 'build',
+  commandPolicy: CommandPolicyOptions = {},
 ): ToolPolicyDecision {
   const targets = toolTargets(name, args)
   const outsideWorkspace = workspace ? targets.filter((target) => !isPathInsideWorkspace(workspace, target)) : []
@@ -151,6 +166,10 @@ export function assessToolPolicy(
   const destructive = name === 'run_command'
     ? assessDestructiveCommand(args.command)
     : { blocked: false }
+  const command = name === 'run_command' && typeof args.command === 'string' ? args.command : ''
+  const neverRun = commandMatchesPrefix(command, commandPolicy.neverRunCommands)
+  const allowlist = Array.isArray(commandPolicy.commandAllowlist) ? commandPolicy.commandAllowlist.filter((item) => typeof item === 'string' && item.trim()) : []
+  const allowlistMiss = allowlist.length > 0 && !commandMatchesPrefix(command, allowlist)
 
   if ((workingMode === 'plan' || workingMode === 'ask' || workingMode === 'review') && risk !== 'read') {
     return { risk, needsApproval: false, workingModeBlocked: true, reason: workingMode[0].toUpperCase() + workingMode.slice(1) + ' mode is read-only and cannot run ' + risk + '-risk tools.', targets, outsideWorkspace, previewRequired, destructiveCommandBlocked: destructive.blocked, destructiveCommandReason: destructive.reason }
@@ -177,6 +196,10 @@ export function assessToolPolicy(
     destructiveCommandBlocked: destructive.blocked,
     destructiveCommandReason: destructive.reason,
     browserToolBlocked: name === 'browser' && browserToolEnabled !== true,
+    commandAllowlistBlocked: name === 'run_command' && allowlistMiss,
+    commandAllowlistReason: allowlistMiss ? 'the command is not in the configured allowlist' : undefined,
+    neverRunBlocked: name === 'run_command' && Boolean(neverRun),
+    neverRunReason: neverRun ? `matched never-run entry "${neverRun}"` : undefined,
     previewRequired,
   }
 }

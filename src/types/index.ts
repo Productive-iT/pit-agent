@@ -116,6 +116,10 @@ export interface Settings extends DataToolSettings {
   dynamicTeam?: boolean
   teamProfile?: TeamRoleProfile
   permissionMode?: 'always' | 'ask-risky' | 'auto' | 'ask-all-writes' | 'trusted'
+  /** Optional command prefixes permitted by automatic command runs. Empty means no additional allowlist. */
+  commandAllowlist?: string[]
+  /** Optional command prefixes denied before approval. Empty means only built-in safety deny rules. */
+  neverRunCommands?: string[]
   /** Opt-in command policy; this is policy filtering, not an OS sandbox. */
   restrictedCommandMode?: boolean
   /** Explicit opt-in for the hidden Electron browser tool. */

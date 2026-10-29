@@ -22,7 +22,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { useStore } from '../store'
 import type { McpServerConfig, ProviderConfig, TeamPreset, TeamRoleProfile, TeamTokenBudget } from '../types'
-import { getProviderCategory, mergeImportedSettings, providerIsConfigured, providerPrefersFreeModels, refreshProviderModelCatalog, withoutApiKeys } from '../lib/providers'
+import { getProviderCategory, providerIsConfigured, providerPrefersFreeModels, refreshProviderModelCatalog } from '../lib/providers'
 import { maskProviderForRenderer } from '../lib/providerKeys'
 import { APP_COMMIT, APP_NAME, APP_VERSION, AUTHOR_NAME, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL } from '../lib/brand'
 import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
@@ -1161,55 +1161,6 @@ export default function SettingsPanel() {
                   {diagnosticsMessage}
                 </div>
               )}
-            </div>
-
-            {/* Import / Export Settings */}
-            <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>💾 Import / Export Settings</div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    const blob = new Blob([JSON.stringify(withoutApiKeys(settings), null, 2)], { type: 'application/json' })
-                    const url = URL.createObjectURL(blob)
-                    const a = document.createElement('a')
-                    a.href = url
-                    a.download = 'vd-settings.json'
-                    a.click()
-                    URL.revokeObjectURL(url)
-                  }}
-                >
-                  📤 Export
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    const input = document.createElement('input')
-                    input.type = 'file'
-                    input.accept = '.json'
-                    input.onchange = async (e) => {
-                      const file = (e.target as HTMLInputElement).files?.[0]
-                      if (!file) return
-                      const text = await file.text()
-                      try {
-                        const imported = JSON.parse(text)
-                        if (!imported || !Array.isArray(imported.providers)) throw new Error('missing providers')
-                        const merged = mergeImportedSettings(settings, imported)
-                        await window.api.saveSettings(merged)
-                        setSettings({ ...merged, providers: merged.providers.map((provider) => maskProviderForRenderer(provider)) })
-                      } catch {
-                        alert('Invalid settings file')
-                      }
-                    }
-                    input.click()
-                  }}
-                >
-                  📥 Import
-                </button>
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
-                Export saves provider configs and preferences without API keys. Import keeps the keys already stored on this machine.
-              </div>
             </div>
 
             {/* About */}

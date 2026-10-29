@@ -188,6 +188,8 @@ export async function loadRuntimeSettings(): Promise<any> {
       parsed.providers = withEnvProviderKeys(DEFAULT_PROVIDERS)
     }
     parsed.permissionMode ??= 'ask-risky'
+    parsed.commandAllowlist = Array.isArray(parsed.commandAllowlist) ? parsed.commandAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : []
+    parsed.neverRunCommands = Array.isArray(parsed.neverRunCommands) ? parsed.neverRunCommands.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : []
     if (parsed.permissionMode === 'ask-all-writes') parsed.permissionMode = 'always'
     if (parsed.permissionMode === 'trusted') parsed.permissionMode = 'auto'
     parsed.restrictedCommandMode ??= false
@@ -216,6 +218,8 @@ export async function loadRuntimeSettings(): Promise<any> {
       activeProvider: 'groq',
       workspacePath: '',
       permissionMode: 'ask-risky',
+      commandAllowlist: [],
+      neverRunCommands: [],
       restrictedCommandMode: false,
       browserToolEnabled: false,
       ...normalizeDataToolSettings(),
@@ -292,6 +296,8 @@ export function registerSettingsHandlers() {
         ...normalizeDataToolSettings(settings),
         ...normalizeAdvancedSettings(settings),
         permissionMode: settings.permissionMode === 'ask-all-writes' ? 'always' : settings.permissionMode === 'trusted' ? 'auto' : settings.permissionMode,
+        commandAllowlist: Array.isArray(settings.commandAllowlist) ? settings.commandAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
+        neverRunCommands: Array.isArray(settings.neverRunCommands) ? settings.neverRunCommands.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
         browserToolEnabled: settings.browserToolEnabled === true,
         setupChecklistDismissed: settings.setupChecklistDismissed === true,
         workspaceRulesEnabled: settings.workspaceRulesEnabled === true,

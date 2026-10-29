@@ -54,4 +54,14 @@ describe('Settings navigation and persistence', () => {
     await waitFor(() => expect(useStore.getState().settings.mcp?.servers).toMatchObject([{ id: 'local-test', url: 'http://127.0.0.1:4312/mcp' }]))
     expect(useStore.getState().settings.mcp?.enabled).toBe(false)
   })
+
+  it('persists editable command allowlist and never-run rows', async () => {
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Tools & Approvals' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Command allowlist' }), { target: { value: 'npm test\ngit status' } })
+    await waitFor(() => expect(useStore.getState().settings.commandAllowlist).toEqual(['npm test', 'git status']))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Never-run commands' }), { target: { value: 'git push --force\nrm -rf' } })
+    await waitFor(() => expect(useStore.getState().settings.neverRunCommands).toEqual(['git push --force', 'rm -rf']))
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ commandAllowlist: ['npm test', 'git status'], neverRunCommands: ['git push --force', 'rm -rf'] }))
+  })
 })
