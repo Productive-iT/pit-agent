@@ -1,5 +1,7 @@
 import type { RightPanelTab } from '../lib/layoutPersistence'
 import FileBrowser from './FileBrowser'
+import CodeEditor from './CodeEditor'
+import { useStore } from '../store'
 import GitPanel from './GitPanel'
 import MultiTerminal from './MultiTerminal'
 import SearchResults from './SearchResults'
@@ -23,16 +25,17 @@ const tabs: Array<{ id: RightPanelTab; label: string; shortLabel: string }> = [
   { id: 'tasks', label: 'Tasks', shortLabel: 'Tasks' },
 ]
 
-function contentFor(tab: RightPanelTab) {
+function contentFor(tab: RightPanelTab, selectedFile: string | null) {
   if (tab === 'browser') return <SearchResults />
   if (tab === 'terminal') return <MultiTerminal />
-  if (tab === 'files') return <FileBrowser />
+  if (tab === 'files') return <div className="vd-right-files-view"><FileBrowser />{selectedFile && <CodeEditor />}</div>
   if (tab === 'changes') return <GitPanel />
   if (tab === 'vscode') return <VsCodeBridgePanel />
   return <TaskPanel />
 }
 
 export default function RightToolPanel({ tab, onTab, onCollapse, width, onResizeStart }: RightToolPanelProps) {
+  const selectedFile = useStore((state) => state.selectedFile)
   const current = tabs.find((item) => item.id === tab) || tabs[0]
   return (
     <aside className="vd-right-tools" style={{ width }} aria-label="Right tools area">
@@ -49,7 +52,7 @@ export default function RightToolPanel({ tab, onTab, onCollapse, width, onResize
             </button>
           ))}
         </div>
-        <div className="vd-right-panel-content">{contentFor(tab)}</div>
+        <div className="vd-right-panel-content">{contentFor(tab, selectedFile)}</div>
       </section>
     </aside>
   )

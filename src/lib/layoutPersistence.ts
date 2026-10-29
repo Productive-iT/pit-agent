@@ -19,8 +19,8 @@ export interface LayoutPreferences {
 }
 
 export const DEFAULT_LAYOUT_PREFERENCES: LayoutPreferences = {
-  version: 1, leftRailCollapsed: false, sidebarCollapsed: false, historyCollapsed: true, launcherCollapsed: false, terminalCollapsed: false,
-  sidebarWidth: 260, historyWidth: 240, launcherWidth: 52, rightPanelWidth: 340, rightPanelTab: 'terminal', terminalHeight: 220, workingMode: 'build', surface: 'agent',
+  version: 1, leftRailCollapsed: false, sidebarCollapsed: false, historyCollapsed: true, launcherCollapsed: true, terminalCollapsed: false,
+  sidebarWidth: 240, historyWidth: 240, launcherWidth: 52, rightPanelWidth: 340, rightPanelTab: 'terminal', terminalHeight: 220, workingMode: 'build', surface: 'agent',
 }
 
 const clamp = (value: unknown, min: number, max: number, fallback: number) => {
@@ -32,7 +32,7 @@ export function normalizeLayoutPreferences(input: unknown): LayoutPreferences {
   const value = input && typeof input === 'object' ? input as Partial<LayoutPreferences> : {}
   const modes: WorkingMode[] = ['plan', 'build', 'multitask', 'ask', 'review', 'debug']
   const rightTabs: RightPanelTab[] = ['browser', 'terminal', 'files', 'changes', 'vscode', 'tasks']
-  return { ...DEFAULT_LAYOUT_PREFERENCES, leftRailCollapsed: value.leftRailCollapsed === true, sidebarCollapsed: value.sidebarCollapsed === true, historyCollapsed: value.historyCollapsed === undefined ? DEFAULT_LAYOUT_PREFERENCES.historyCollapsed : value.historyCollapsed === true, launcherCollapsed: value.launcherCollapsed === true, terminalCollapsed: value.terminalCollapsed === true, sidebarWidth: clamp(value.sidebarWidth, 180, 420, DEFAULT_LAYOUT_PREFERENCES.sidebarWidth), historyWidth: clamp(value.historyWidth, 220, 460, DEFAULT_LAYOUT_PREFERENCES.historyWidth), launcherWidth: clamp(value.launcherWidth, 44, 180, DEFAULT_LAYOUT_PREFERENCES.launcherWidth), rightPanelWidth: clamp(value.rightPanelWidth, 260, 560, DEFAULT_LAYOUT_PREFERENCES.rightPanelWidth), rightPanelTab: rightTabs.includes(value.rightPanelTab as RightPanelTab) ? value.rightPanelTab as RightPanelTab : 'terminal', terminalHeight: clamp(value.terminalHeight, 120, 480, DEFAULT_LAYOUT_PREFERENCES.terminalHeight), workingMode: modes.includes(value.workingMode as WorkingMode) ? value.workingMode as WorkingMode : 'build', surface: value.surface === 'code' ? 'code' : 'agent' }
+  return { ...DEFAULT_LAYOUT_PREFERENCES, leftRailCollapsed: value.leftRailCollapsed === true, sidebarCollapsed: value.sidebarCollapsed === true, historyCollapsed: value.historyCollapsed === undefined ? DEFAULT_LAYOUT_PREFERENCES.historyCollapsed : value.historyCollapsed === true, launcherCollapsed: value.launcherCollapsed === undefined ? DEFAULT_LAYOUT_PREFERENCES.launcherCollapsed : value.launcherCollapsed === true, terminalCollapsed: value.terminalCollapsed === true, sidebarWidth: clamp(value.sidebarWidth, 180, 420, DEFAULT_LAYOUT_PREFERENCES.sidebarWidth), historyWidth: clamp(value.historyWidth, 220, 460, DEFAULT_LAYOUT_PREFERENCES.historyWidth), launcherWidth: clamp(value.launcherWidth, 44, 180, DEFAULT_LAYOUT_PREFERENCES.launcherWidth), rightPanelWidth: clamp(value.rightPanelWidth, 260, 560, DEFAULT_LAYOUT_PREFERENCES.rightPanelWidth), rightPanelTab: rightTabs.includes(value.rightPanelTab as RightPanelTab) ? value.rightPanelTab as RightPanelTab : 'terminal', terminalHeight: clamp(value.terminalHeight, 120, 480, DEFAULT_LAYOUT_PREFERENCES.terminalHeight), workingMode: modes.includes(value.workingMode as WorkingMode) ? value.workingMode as WorkingMode : 'build', surface: value.surface === 'code' ? 'code' : 'agent' }
 }
 
 export function mergeLayoutPreferences(current: unknown, patch: Partial<LayoutPreferences>): LayoutPreferences {

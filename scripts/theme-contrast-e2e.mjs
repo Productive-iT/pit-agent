@@ -176,12 +176,12 @@ try {
   app = await launch()
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await page.getByRole('button', { name: 'Settings', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
+  await page.getByRole('button', { name: 'Customize / Settings', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
   await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' })
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'pit-brand')
   const skip = page.getByRole('button', { name: /Skip use defaults|Continue to PIT Agent/i })
   if (await skip.count()) await skip.first().click()
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Customize / Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Appearance', exact: true }).click()
   const radios = page.locator('input[name="pit-agent-theme"]')
   await radios.first().waitFor({ state: 'attached' })
@@ -197,7 +197,7 @@ try {
     await waitForTerminalTheme()
     await audit(testCase.id, 'settings-appearance')
     if (testCase.id.startsWith('pit-brand-')) await page.screenshot({ path: path.join(output, `${testCase.id}-appearance.png`) })
-    await page.getByRole('button', { name: 'Home', exact: true }).click()
+    await page.locator('.pit-settings-back').click()
     await page.waitForTimeout(150)
     if (index === 0) await verifyLoadedLogos()
     await page.screenshot({ path: path.join(output, `${testCase.id}-agent.png`) })
@@ -225,7 +225,7 @@ try {
       await page.keyboard.press('Escape')
     }
 
-    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Customize / Settings', exact: true }).click()
     await audit(testCase.id, 'settings')
     await page.getByRole('button', { name: 'Appearance', exact: true }).click()
   }

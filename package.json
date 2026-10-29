@@ -87,7 +87,8 @@
     "vm:create": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/create-clean-vm.ps1",
     "vscode:package": "node scripts/package-vscode-extension.mjs",
     "electron:dev": "vite --config vite.config.ts",
-    "electron:build": "npm run vscode:package && vite build && electron-builder"
+    "electron:build": "npm run vscode:package && vite build && electron-builder",
+    "postinstall": "node scripts/ensure-node-pty-helper.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
@@ -156,6 +157,11 @@
       "dist-electron/**/*",
       "node_modules/typescript/**/*"
     ],
+    "asarUnpack": [
+      "node_modules/node-pty/prebuilds/**/spawn-helper",
+      "node_modules/node-pty/prebuilds/**/pty.node"
+    ],
+    "afterPack": "scripts/after-pack.mjs",
     "extraFiles": [
       {
         "from": "LICENSE",
