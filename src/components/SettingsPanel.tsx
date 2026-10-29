@@ -31,6 +31,7 @@ import BrandLogo from './BrandLogo'
 import { SMALL_OLLAMA_MODEL, SMALL_OLLAMA_SIZE } from '../../electron/ollamaModels'
 import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
+import { DEFAULT_PRICING_TABLE, normalizePricingTable } from '../lib/costTable'
 
 type Category = 'all' | 'free' | 'local' | 'community' | 'image_video' | 'paid'
 
@@ -69,6 +70,9 @@ export default function SettingsPanel() {
   const [refreshMessage, setRefreshMessage] = useState('')
   const [updateStatus, setUpdateStatus] = useState<Awaited<ReturnType<typeof window.api.updateStatus>> | null>(null)
   const [diagnosticsMessage, setDiagnosticsMessage] = useState('')
+  const [auditEvents, setAuditEvents] = useState<Array<{ action: string; outcome: string; tool?: string; timestamp: string }>>([])
+  const [pricingText, setPricingText] = useState(() => JSON.stringify(settings.pricingTable || DEFAULT_PRICING_TABLE, null, 2))
+  const [pricingMessage, setPricingMessage] = useState('')
   const [advanced, setAdvanced] = useState(false)
   const [appearanceOpen, setAppearanceOpen] = useState(false)
   const [installedModels, setInstalledModels] = useState<string[]>([])
@@ -90,6 +94,10 @@ export default function SettingsPanel() {
     requestAdvancedSettings(false)
   }, [advancedSettingsRequested, requestAdvancedSettings])
 
+  useEffect(() => {
+    void window.api.readAuditLog().then((events) => setAuditEvents(Array.isArray(events) ? events.slice(-20).reverse() : []))
+  }, [])
+
   const savePreference = useCallback(async (change: Partial<typeof settings>) => {
     const next = { ...settings, ...change }
     try {
@@ -99,6 +107,16 @@ export default function SettingsPanel() {
       setRefreshMessage('Settings saved.')
     } catch { setRefreshMessage('Could not save settings.') }
   }, [settings, setSettings])
+
+  const savePricingTable = async () => {
+    try {
+      const parsed = JSON.parse(pricingText)
+      const table = normalizePricingTable(parsed)
+      await savePreference({ pricingTable: table })
+      setPricingText(JSON.stringify(table, null, 2))
+      setPricingMessage('Local pricing table saved. All values are estimates.')
+    } catch { setPricingMessage('Pricing table must be valid JSON with inputPerMillion and outputPerMillion numbers.') }
+  }
 
   const saveMcpServers = useCallback((servers: McpServerConfig[]) => {
     const next = { ...settings, mcp: normalizeMcpSettings({ enabled: settings.mcp?.enabled === true, servers }) }
@@ -936,6 +954,29 @@ export default function SettingsPanel() {
                     />
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
+              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Usage estimates</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: 8 }}>
+                Token and cost values are local estimates only. Edit the table below; no pricing service or network call is used.
+              </div>
+              <textarea className="input" aria-label="Local pricing table" value={pricingText} onChange={(event) => setPricingText(event.target.value)} rows={7} style={{ width: '100%', fontFamily: 'monospace', fontSize: 11, resize: 'vertical' }} />
+              <button className="btn btn-sm" style={{ marginTop: 7 }} onClick={() => { void savePricingTable() }}>Save local pricing</button>
+              {pricingMessage && <div role="status" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>{pricingMessage}</div>}
+            </div>
+
+            <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>Action audit log</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>Append-only, redacted local evidence of tool approvals, blocks, and outcomes. Rotates automatically.</div>
+                </div>
+                <button className="btn btn-sm" onClick={async () => { const result = await window.api.exportAuditLog(); setDiagnosticsMessage('error' in result && result.error ? `Audit export failed: ${result.error}` : result.cancelled ? 'Audit export cancelled.' : 'Audit log exported.') }}>Export audit</button>
+              </div>
+              <div style={{ marginTop: 8, maxHeight: 150, overflow: 'auto', fontSize: 11 }} aria-label="Recent action audit events">
+                {auditEvents.length === 0 ? <div style={{ color: 'var(--text-muted)' }}>No action events recorded yet.</div> : auditEvents.map((event, index) => <div key={`${event.timestamp}-${index}`} style={{ padding: '4px 0', borderBottom: '1px solid var(--border)' }}><strong>{event.outcome}</strong> · {event.tool || event.action} · {new Date(event.timestamp).toLocaleString()}</div>)}
               </div>
             </div>
 

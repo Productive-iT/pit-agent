@@ -179,6 +179,8 @@ contextBridge.exposeInMainWorld('api', {
   readDiagnostics: () => invokeWithTimeout('diagnostics:read') as Promise<DiagnosticsViewerPayload>,
   copyDiagnostics: (text: string) => invokeWithTimeout('diagnostics:copy', text),
   recordDiagnostics: (event: { source: 'renderer' | 'unhandled'; severity: 'debug' | 'info' | 'warn' | 'error'; message: string; stack?: string }) => invokeWithTimeout('diagnostics:record', event),
+  readAuditLog: () => invokeWithTimeout('audit:read'),
+  exportAuditLog: () => invokeWithTimeout('audit:export'),
 
   // TypeScript/JavaScript language service.
   lspDiagnostics: (root: string, file: string) => invokeWithTimeout('lsp:diagnostics', root, file),
@@ -381,6 +383,8 @@ export type ElectronAPI = {
   readDiagnostics: () => Promise<DiagnosticsViewerPayload>
   copyDiagnostics: (text: string) => Promise<{ success: boolean; error?: string }>
   recordDiagnostics: (event: { source: 'renderer' | 'unhandled'; severity: 'debug' | 'info' | 'warn' | 'error'; message: string; stack?: string }) => Promise<{ success: boolean; error?: string }>
+  readAuditLog: () => Promise<Array<{ action: string; outcome: string; tool?: string; risk?: string; reasonCode?: string; targetCount?: number; timestamp: string }>>
+  exportAuditLog: () => Promise<{ success?: boolean; cancelled?: boolean; path?: string; error?: string }>
   lspDiagnostics: (root: string, file: string) => Promise<LspDiagnostic[] | { error: string }>
   lspDefinition: (root: string, file: string, line: number, column: number) => Promise<LspLocation | null | { error: string }>
   lspReferences: (root: string, file: string, line: number, column: number) => Promise<LspLocation[] | { error: string }>

@@ -42,4 +42,23 @@ describe('action audit log', () => {
     expect(events.length).toBeLessThanOrEqual(MAX_AUDIT_ENTRIES)
     expect(events[events.length - 1]?.action).toBe(`tool.${MAX_AUDIT_ENTRIES + 24}`)
   })
+
+  it('rotates by byte size while preserving the newest redacted record', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vd-audit-bytes-'))
+    roots.push(root)
+    for (let index = 0; index < 300; index += 1) {
+      appendAuditEvent(root, {
+        action: `tool.${index}`,
+        outcome: 'finished',
+        tool: 'run_command',
+        reasonCode: `secret=should-not-persist-${index}-${'x'.repeat(400)}`,
+        targetCount: index,
+      })
+    }
+    const file = path.join(root, AUDIT_DIRECTORY, AUDIT_FILE)
+    expect(fs.statSync(file).size).toBeLessThanOrEqual(1_000_000)
+    const events = await readAuditEvents(root)
+    expect(events[events.length - 1]?.action).toBe('tool.299')
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('should-not-persist')
+  })
 })

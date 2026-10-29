@@ -130,6 +130,8 @@ export interface Settings extends DataToolSettings {
   layout?: LayoutPreferences
   telemetryEnabled?: boolean
   updateChannel?: 'stable' | 'beta'
+  /** User-editable local-only input/output prices per million tokens. */
+  pricingTable?: Record<string, { inputPerMillion: number; outputPerMillion: number }>
   /** Opt-in evidence-only response rules. */
   strictGrounding?: boolean
   /** Opt-in bounded npm lint/test verification and repair loop. */
@@ -237,6 +239,7 @@ export interface SessionResumeState {
   parentSessionId?: string
   forkedFromMessageId?: string
   git?: { branch?: string; head?: string; dirty?: boolean }
+  usage?: { inputTokens: number; outputTokens: number; estimatedCost: number; providerUsed: string; toolsExecuted: number }
 }
 
 export interface ToolCall {

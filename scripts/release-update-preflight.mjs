@@ -31,6 +31,17 @@ if (/app\.isPackaged/.test(updateHandler) && /checkForUpdates\(\)/.test(updateHa
 } else {
   fail('packaged update guard', 'Update handler must guard checkForUpdates with app.isPackaged')
 }
+const feedModule = text('electron/updateFeed.ts')
+if (/https:\/\/productiveit\.in\/downloads\/pit-agent\//.test(feedModule) && /VD_AGENT_UPDATE_URL/.test(updateHandler)) {
+  pass('public update feed fallback', 'Productive IT public feed is the default; VD_AGENT_UPDATE_URL remains an explicit override')
+} else {
+  fail('public update feed fallback', 'The updater must have a public default feed and a documented private override')
+}
+if (/latest-mac\.yml/.test(feedModule) && /latest-linux\.yml/.test(feedModule)) {
+  pass('cross-platform update metadata', 'latest.yml, latest-mac.yml and latest-linux.yml are supported')
+} else {
+  fail('cross-platform update metadata', 'All platform metadata names must be supported')
+}
 const workflow = text('.github/workflows/release.yml')
 if (/release\/\*/.test(workflow) && /--publish never/.test(workflow)) {
   pass('release metadata upload', 'electron-builder metadata is retained and uploaded')

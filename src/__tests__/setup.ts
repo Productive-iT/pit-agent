@@ -104,6 +104,8 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     readDiagnostics: vi.fn(),
     copyDiagnostics: vi.fn().mockResolvedValue({ success: true }),
      recordDiagnostics: vi.fn().mockResolvedValue({ success: true }),
+     readAuditLog: vi.fn().mockResolvedValue([]),
+     exportAuditLog: vi.fn().mockResolvedValue({ success: true }),
      lspDiagnostics: vi.fn().mockResolvedValue([]),
     lspDefinition: vi.fn().mockResolvedValue(null),
     lspReferences: vi.fn().mockResolvedValue([]),

@@ -21,6 +21,7 @@ import { normalizeDataToolSettings } from '../../src/lib/dataToolSettings'
 import { normalizeAdvancedSettings } from '../../src/lib/advancedSettings'
 import { listLocalOllamaModels, pullSmallOllamaModel } from '../ollamaModels'
 import { normalizeMcpSettings } from '../../src/lib/mcpSettings'
+import { normalizePricingTable } from '../../src/lib/costTable'
 
 /** Resolve settings after app.setPath('userData') has been applied by the launcher. */
 export function settingsPath(): string { return path.join(app.getPath('userData'), 'settings.json') }
@@ -199,6 +200,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.hunkReviewEnabled = parsed.hunkReviewEnabled === true
     parsed.workspaceRulesEnabled = parsed.workspaceRulesEnabled === true
     parsed.mcp = normalizeMcpSettings(parsed.mcp)
+    parsed.pricingTable = normalizePricingTable(parsed.pricingTable)
     parsed.teamMode ??= 'auto'
     parsed.teamPreset ??= 'default'
     parsed.teamTokenBudget ??= 'balanced'
@@ -224,6 +226,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       hunkReviewEnabled: false,
       workspaceRulesEnabled: false,
       mcp: normalizeMcpSettings({}),
+      pricingTable: normalizePricingTable({}),
       teamMode: 'auto',
       teamPreset: 'default',
       teamTokenBudget: 'balanced',
@@ -293,6 +296,7 @@ export function registerSettingsHandlers() {
         setupChecklistDismissed: settings.setupChecklistDismissed === true,
         workspaceRulesEnabled: settings.workspaceRulesEnabled === true,
         mcp: normalizeMcpSettings(settings.mcp),
+        pricingTable: normalizePricingTable(settings.pricingTable),
         providers: settings.providers?.map((provider: any) => {
           const { hasKey: _hasKey, clearKey: _clearKey, ...rest } = provider
           return {
