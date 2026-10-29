@@ -4,6 +4,7 @@ import electronUpdater from 'electron-updater'
 import fs from 'fs'
 import path from 'path'
 import { APP_NAME } from '../../shared/brand'
+import { resolveUpdateFeedUrl } from '../updateFeed'
 
 export type UpdateStatus = {
   state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'current' | 'error' | 'unavailable'
@@ -27,18 +28,8 @@ function updater() {
 }
 
 function configureUpdateFeed() {
-  const configured = process.env.VD_AGENT_UPDATE_URL?.trim()
-  if (!configured) return
-  let url: URL
-  try {
-    url = new URL(configured)
-  } catch {
-    throw new Error('VD_AGENT_UPDATE_URL must be an absolute http(s) URL')
-  }
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error('VD_AGENT_UPDATE_URL must use http or https')
-  }
-  updater().setFeedURL({ provider: 'generic', url: url.toString().replace(/\/?$/, '/') })
+  const url = resolveUpdateFeedUrl(process.env.VD_AGENT_UPDATE_URL)
+  updater().setFeedURL({ provider: 'generic', url })
 }
 
 export function registerUpdateHandlers(getWindows: () => BrowserWindow[]) {

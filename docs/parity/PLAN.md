@@ -73,3 +73,19 @@ Tests: cost estimates by provider, updater feed/hash/signature checks, clean-pro
 Risks: inaccurate cost data and false update trust. Label estimates, require signed/hashed metadata, and keep unsigned builds clearly marked.
 
 Acceptance: users can understand resource use and update provenance, with reproducible release evidence and no unexplained trust gaps.
+
+## Phase 6 completion
+
+- Durable redacted action audit: implemented in `electron/auditLog.ts`, exposed in
+  Settings with JSONL export, bounded to 2,000 entries/1 MB, and covered by
+  persistence, redaction and rotation tests.
+- Token and cost estimates: implemented with the editable local pricing table in
+  `src/lib/costTable.ts`; session usage is persisted and the UI labels values as
+  estimates. No network pricing lookup is performed.
+- Updates: the default is the public Productive IT feed at
+  `https://productiveit.in/downloads/pit-agent/`; `VD_AGENT_UPDATE_URL` remains
+  an explicit override. A loopback fixture verifies `1.2.0` metadata moving to
+  `1.2.1-test` for Windows, macOS and Linux metadata names.
+- Signing: still MISSING by design. `docs/parity/SIGNING.md` and the existing
+  preflight document the environment hooks, but no certificate or notarization
+  account is supplied and unsigned builds remain the default.

@@ -3,6 +3,7 @@ import fs from 'fs'
 import { appendDiagnosticsLog, buildDiagnosticsReport, formatDiagnosticsReport, readDiagnosticsLines, type DiagnosticsLogEvent, type DiagnosticsViewerPayload } from '../diagnostics'
 import { settingsPath } from './settings'
 import { APP_NAME } from '../../shared/brand'
+import { readAuditEvents } from '../auditLog'
 
 async function loadDiagnosticsSettings(): Promise<any> {
   try { return JSON.parse(await fs.promises.readFile(settingsPath(), 'utf8')) } catch { return {} }
@@ -23,6 +24,22 @@ function validLogEvent(value: unknown): DiagnosticsLogEvent | null {
 }
 
 export function registerDiagnosticsHandlers() {
+  ipcMain.handle('audit:read', async () => readAuditEvents(app.getPath('userData')))
+
+  ipcMain.handle('audit:export', async () => {
+    try {
+      const chosen = await dialog.showSaveDialog({
+        title: `Export ${APP_NAME} action audit`,
+        defaultPath: `pit-agent-action-audit-${new Date().toISOString().slice(0, 10)}.jsonl`,
+        filters: [{ name: 'JSON Lines', extensions: ['jsonl'] }],
+      })
+      if (chosen.canceled || !chosen.filePath) return { cancelled: true }
+      const events = await readAuditEvents(app.getPath('userData'))
+      await fs.promises.writeFile(chosen.filePath, events.map((event) => JSON.stringify(event)).join('\n') + (events.length ? '\n' : ''), { encoding: 'utf8', mode: 0o600 })
+      return { success: true, path: chosen.filePath }
+    } catch (err: any) { return { error: err?.message || String(err) } }
+  })
+
   ipcMain.handle('diagnostics:copy', async (_event, value: unknown) => {
     if (typeof value !== 'string' || value.length > 2 * 1024 * 1024) return { success: false, error: 'Diagnostics text is invalid or too large.' }
     clipboard.writeText(value)

@@ -227,6 +227,7 @@ function sanitizeResume(value: unknown, secrets: string[]): Record<string, unkno
       'toolExecutions', 'providerId', 'model', 'projectMemory', 'conversationSummary',
       'checkpoint', 'lastVerification', 'git', 'checklistState',
       'pinnedSummary', 'parentSessionId', 'forkedFromMessageId',
+      'usage',
     ]
     const safe = Object.fromEntries(allowed.filter((key) => key in input).map((key) => [key, stripSensitiveResumeFields(input[key])]))
     const json = JSON.stringify(safe)

@@ -24,6 +24,7 @@
  * - Settings: providers, API keys, workspace, custom rules
  */
 import { create } from 'zustand'
+import { estimateCost, normalizePricingTable } from '../lib/costTable'
 import { normalizeDataToolSettings } from '../lib/dataToolSettings'
 import type {
   FileEntry, GitStatus, GitLogEntry, GitBranchInfo, ChatMessage, ChatSession, TerminalEntry, TerminalTab,
@@ -505,6 +506,7 @@ export const useStore = create<AppState>((set, get) => ({
           branch: state.gitStatus.branch,
           dirty: !state.gitStatus.isClean,
         } : undefined,
+        usage: state.sessionStats,
       },
     }
     set({
@@ -572,6 +574,7 @@ export const useStore = create<AppState>((set, get) => ({
         projectMemory: resume?.projectMemory || '',
         latestCheckpoint: resume?.checkpoint,
         lastVerification: resume?.lastVerification,
+        sessionStats: resume?.usage || { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
         settings: {
           ...get().settings,
           ...(resume?.checklistState?.setupChecklistDismissed !== undefined
@@ -620,6 +623,7 @@ export const useStore = create<AppState>((set, get) => ({
     set({
       messages: [], currentSessionId: null, streamingContent: '', tasks: [], toolExecutions: [],
       latestCheckpoint: undefined, lastVerification: undefined,
+      sessionStats: { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
       earlierMessages: [], pinnedSummary: '', parentSessionId: undefined, forkedFromMessageId: undefined,
     })
   },
@@ -681,6 +685,7 @@ export const useStore = create<AppState>((set, get) => ({
         forkedFromMessageId: restore.forkedFromMessageId || resume?.forkedFromMessageId,
         latestCheckpoint: resume?.checkpoint,
         lastVerification: resume?.lastVerification,
+        sessionStats: resume?.usage || { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
        settings: restoredSettings,
       } : {}),
     })
@@ -746,21 +751,7 @@ export const useStore = create<AppState>((set, get) => ({
   sessionStats: { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
   addTokens: (input, output) => set((s) => {
     const provider = s.settings.providers.find(p => p.id === s.settings.activeProvider)
-    // Rough cost estimates per 1M tokens
-    const costs: Record<string, { input: number; output: number }> = {
-      groq: { input: 0.05, output: 0.08 },
-      cerebras: { input: 0.1, output: 0.1 },
-      deepseek: { input: 0.14, output: 0.28 },
-      gemini: { input: 0.075, output: 0.3 },
-      mistral: { input: 0.25, output: 0.25 },
-      together: { input: 0.1, output: 0.1 },
-      fireworks: { input: 0.2, output: 0.2 },
-      deepinfra: { input: 0.07, output: 0.07 },
-      openai: { input: 2.5, output: 10 },
-      anthropic: { input: 3, output: 15 },
-    }
-    const rate = costs[s.settings.activeProvider] || costs.groq
-    const cost = (input / 1_000_000) * rate.input + (output / 1_000_000) * rate.output
+    const cost = estimateCost(normalizePricingTable(s.settings.pricingTable), s.settings.activeProvider, provider?.model, input, output)
     return {
       sessionStats: {
         ...s.sessionStats,

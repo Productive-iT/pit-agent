@@ -1992,8 +1992,8 @@ export default function AgentChat() {
             )}
             {sessionStats.inputTokens > 0 && (
               <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>
-                {((sessionStats.inputTokens + sessionStats.outputTokens) / 1000).toFixed(1)}K tokens
-                {sessionStats.estimatedCost > 0 && ` · $${sessionStats.estimatedCost.toFixed(4)}`}
+                {((sessionStats.inputTokens + sessionStats.outputTokens) / 1000).toFixed(1)}K tokens (estimate)
+                {sessionStats.estimatedCost > 0 && ` · $${sessionStats.estimatedCost.toFixed(4)} estimated`}
               </span>
             )}
             {queryQueue.some((job) => job.status === 'queued' || job.status === 'running') && (
