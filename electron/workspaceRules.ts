@@ -24,6 +24,10 @@ function isInside(root: string, file: string): boolean {
 
 async function findRuleFiles(workspace: string): Promise<string[]> {
   const root = path.resolve(workspace)
+  // macOS commonly exposes temporary directories through a symlink such as
+  // /var -> /private/var. Compare real paths for containment while retaining
+  // the logical workspace path for user-facing rule names.
+  const realRoot = await fs.promises.realpath(root).catch(() => root)
   const result: string[] = []
   async function walk(dir: string, depth: number): Promise<void> {
     if (result.length >= MAX_RULE_FILES || depth > 8) return
@@ -37,7 +41,7 @@ async function findRuleFiles(workspace: string): Promise<string[]> {
       if (entry.isFile() && entry.name.toLocaleLowerCase() === 'agents.md') {
         const candidate = path.join(dir, entry.name)
         const real = await fs.promises.realpath(candidate).catch(() => '')
-        if (real && isInside(root, real)) result.push(candidate)
+        if (real && isInside(realRoot, real)) result.push(candidate)
       }
     }
   }
