@@ -42,6 +42,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest run --pool=threads --no-file-parallelism --maxWorkers=1 --silent",
     "test:watch": "vitest",
@@ -53,6 +54,7 @@
     "test:agent-activity-e2e": "node tests/human/live-agent-activity.mjs",
     "test:parity-safety": "node tests/human/parity-safety.mjs",
     "test:parity-core-e2e": "node tests/human/parity-core-loop.mjs",
+    "test:parity-context-e2e": "node tests/human/parity-context.mjs",
     "test:theme-e2e": "node scripts/theme-electron-smoke.mjs",
     "test:theme-contrast": "node scripts/theme-contrast-e2e.mjs",
     "agent:evals": "node scripts/agent-evals.mjs",

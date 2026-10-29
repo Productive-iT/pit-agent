@@ -2,6 +2,7 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { redactWorkspaceContext } from './workspaceRules'
 
 export type ProjectMemory = {
   version: 1
@@ -53,7 +54,7 @@ export async function saveProjectNotes(baseDir: string, workspace: string, conte
 }
 
 async function readText(file: string, max = 3000) {
-  try { return (await fs.promises.readFile(file, 'utf-8')).slice(0, max) } catch { return '' }
+  try { return redactWorkspaceContext((await fs.promises.readFile(file, 'utf-8')).slice(0, max)) } catch { return '' }
 }
 
 async function fingerprint(workspace: string) {

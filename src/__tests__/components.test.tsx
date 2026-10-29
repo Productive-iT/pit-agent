@@ -106,6 +106,18 @@ describe('Store — Setters work correctly', () => {
 })
 
 describe('SettingsPanel — provider onboarding', () => {
+  it('keeps AGENTS.md injection off by default and saves the opt-in toggle', async () => {
+    useStore.getState().setSettings({ ...useStore.getState().settings, workspaceRulesEnabled: undefined })
+    vi.mocked(window.api.saveSettings).mockResolvedValueOnce({ success: true })
+    render(<SettingsPanel />)
+    const toggle = screen.getByRole('checkbox', { name: /Load AGENTS\.md rules into chat context/ })
+    expect(toggle).not.toBeChecked()
+    await act(async () => fireEvent.click(toggle))
+    await waitFor(() => expect(useStore.getState().settings.workspaceRulesEnabled).toBe(true))
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ workspaceRulesEnabled: true }))
+    useStore.getState().setSettings({ ...useStore.getState().settings, workspaceRulesEnabled: false })
+  })
+
   it('shows all six Appearance choices and keeps an explicit System selection', async () => {
     useStore.getState().setSettings({ ...useStore.getState().settings, theme: 'system' })
     vi.mocked(window.api.saveSettings).mockResolvedValueOnce({ success: true })

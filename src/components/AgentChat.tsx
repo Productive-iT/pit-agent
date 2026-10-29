@@ -60,6 +60,7 @@ import {
   contextHint, filterComposerItems, getComposerMenuItems, isAllowedContextPath, isProtectedContextPath,
   type ComposerMenuItem,
 } from '../lib/composerAddMenu'
+import { buildContextMentionItems } from '../lib/contextMentions'
 import { commandsFromPackageJson, runBoundedVerificationLoop } from '../lib/verificationLoop'
 
 type ChatOutcome =
@@ -542,7 +543,7 @@ export default function AgentChat() {
   }, [])
 
   const { allFiles, newChat, currentSessionId, setActivePanel,
-    planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested } = useStore()
+    planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules, setWorkspaceRules } = useStore()
   const activeProvider = settings.providers.find((p) => p.id === settings.activeProvider)
   const selectedModel = modelOverride || activeProvider?.model
   const contextTokens = estimateTokens([...messages, ...(input ? [{ content: input }] : [])])
@@ -553,20 +554,18 @@ export default function AgentChat() {
   const [notesDraft, setNotesDraft] = useState(projectNotes)
   useEffect(() => setNotesDraft(projectNotes), [projectNotes])
   const composerItems = getComposerMenuItems(AGENT_TOOLS.map((tool) => tool.name))
-  const contextMenuItems: ComposerMenuItem[] = allFiles
-    .filter((file) => workspacePath && isAllowedContextPath(file.path, workspacePath) && !isProtectedContextPath(file.path))
-    .slice(0, 30)
+  const contextMenuItems: ComposerMenuItem[] = buildContextMentionItems(allFiles, workspacePath, addMenuQuery)
     .map((file) => ({
       id: `context:${file.path}`,
       section: 'add',
-      label: file.name,
-      description: file.path,
-      icon: file.isDirectory ? '📂' : '📄',
+      label: file.relativePath,
+      description: file.kind === 'rules' ? 'Workspace rules (AGENTS.md)' : file.isDirectory ? 'Workspace folder' : file.kind === 'document' ? 'Workspace document' : file.path,
+      icon: file.kind === 'rules' ? '🛡️' : file.isDirectory ? '📂' : '📄',
       hint: file.path,
     }))
   const visibleComposerItems = filterComposerItems(
     addMenuTrigger === 'at' ? contextMenuItems : composerItems,
-    addMenuQuery,
+    addMenuTrigger === 'at' ? '' : addMenuQuery,
   )
 
   const closeAddMenu = useCallback(() => {
@@ -612,7 +611,13 @@ export default function AgentChat() {
   const selectComposerItem = useCallback(async (item: ComposerMenuItem) => {
     if (item.id.startsWith('context:')) {
       const path = item.id.slice('context:'.length)
-      if (isAllowedContextPath(path, workspacePath)) setContextPaths((paths) => [...new Set([...paths, path])])
+      if (isAllowedContextPath(path, workspacePath)) {
+        setContextPaths((paths) => [...new Set([...paths, path])])
+        if (workspacePath && appSettings.workspaceRulesEnabled === true) {
+          const rules = await window.api.workspaceRulesLoad(workspacePath, [path])
+          if (!('error' in rules)) setWorkspaceRules(rules.content)
+        }
+      }
       closeAddMenu()
       return
     }
@@ -647,7 +652,7 @@ export default function AgentChat() {
       setInput((value) => `${value.trim()}${value.trim() ? '\n' : ''}${item.hint}`)
       closeAddMenu()
     }
-  }, [appSettings.composerGoal, closeAddMenu, togglePlanMode, workspacePath, setVoiceStatus])
+  }, [appSettings.composerGoal, appSettings.workspaceRulesEnabled, closeAddMenu, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
 
   const syncQueryQueue = useCallback((updater: (jobs: QueuedQuery[]) => QueuedQuery[]) => {
     const next = updater(queryQueueRef.current)
@@ -1001,7 +1006,8 @@ export default function AgentChat() {
       openFiles,
       workspaceFiles: allFiles,
       recentEdits: fileEditHistory,
-      projectMemory,
+    projectMemory,
+    projectRules: workspaceRules,
       pinnedNotes: projectNotes,
       conversationSummary: [buildConversationSummary(historyMessages), pinnedSummary].filter(Boolean).join('\n\n'),
       resumeNote: [
@@ -1364,7 +1370,7 @@ export default function AgentChat() {
       if (!outcome) return
       addTokens(0, Math.ceil(outcome.content.length / 4))
     }
-  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
+  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
 
   const pumpQueryQueue = useCallback(() => {
     if (pumpingQueueRef.current) return
@@ -1644,7 +1650,10 @@ export default function AgentChat() {
         <div className="vd-pinned-notes-editor">
           <label htmlFor="vd-pinned-notes">Pinned project notes</label>
           <textarea id="vd-pinned-notes" value={notesDraft} onChange={(event) => setNotesDraft(event.target.value.slice(0, 12_000))} rows={4} placeholder="User-maintained constraints or decisions for this project" />
-          <div><button className="btn btn-sm btn-primary" onClick={async () => { setProjectNotes(notesDraft); if (workspacePath) await window.api.projectNotesSave(workspacePath, notesDraft); setShowProjectNotes(false) }}>Save notes</button></div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className="btn btn-sm btn-primary" onClick={async () => { setProjectNotes(notesDraft); if (workspacePath) await window.api.projectNotesSave(workspacePath, notesDraft); setShowProjectNotes(false) }}>Save notes</button>
+            <button className="btn btn-sm" onClick={async () => { setNotesDraft(''); setProjectNotes(''); if (workspacePath) await window.api.projectNotesSave(workspacePath, ''); setShowProjectNotes(false) }}>Clear notes</button>
+          </div>
         </div>
       )}
 

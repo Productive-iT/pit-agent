@@ -59,7 +59,7 @@ function providerStatusLabel(provider: ProviderConfig): string {
 }
 
 export default function SettingsPanel() {
-  const { settings, setSettings, workspacePath, setWorkspacePath, setCurrentDirectory, projectMemory, setProjectMemory } = useStore()
+  const { settings, setSettings, workspacePath, setWorkspacePath, setCurrentDirectory, projectMemory, setProjectMemory, workspaceRules } = useStore()
   const [editing, setEditing] = useState<ProviderConfig | null>(null)
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [filter, setFilter] = useState<Category>('all')
@@ -319,7 +319,22 @@ export default function SettingsPanel() {
                 </button>
               )}
             </div>
-            {projectMemory && <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 5 }}>Local project context ready ({projectMemory.length.toLocaleString()} characters)</div>}
+            {projectMemory && <details style={{ marginTop: 7 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 10, color: 'var(--text-muted)' }}>View local project memory ({projectMemory.length.toLocaleString()} characters)</summary>
+              <pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 10, color: 'var(--text-secondary)', background: 'var(--bg-primary)', padding: 8, borderRadius: 6 }}>{projectMemory}</pre>
+            </details>}
+            {workspaceRules && <details style={{ marginTop: 7 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 10, color: 'var(--text-muted)' }}>View workspace rules (AGENTS.md)</summary>
+              <pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 10, color: 'var(--text-secondary)', background: 'var(--bg-primary)', padding: 8, borderRadius: 6 }}>{workspaceRules}</pre>
+            </details>}
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 9, fontSize: 11, color: 'var(--text-secondary)' }}>
+              <input
+                type="checkbox"
+                checked={settings.workspaceRulesEnabled === true}
+                onChange={(event) => { void savePreference({ workspaceRulesEnabled: event.target.checked }) }}
+              />
+              <span><strong>Load AGENTS.md rules into chat context</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt-in. Rules stay local and are bounded/redacted before model requests.</span></span>
+            </label>
           </div>
 
             <div className="divider" />

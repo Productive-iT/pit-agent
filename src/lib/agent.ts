@@ -124,6 +124,7 @@ export type ContextInput = {
   workspaceFiles?: Array<{ name: string; path: string; isDirectory: boolean }>
   recentEdits?: Array<{ path: string; before: string; after: string; timestamp: number }>
   projectMemory?: string
+  projectRules?: string
   pinnedNotes?: string
   conversationSummary?: string
   resumeNote?: string
@@ -157,7 +158,7 @@ function summarizeEdit(before: string, after: string): string {
 }
 
 export function buildContext({
-  workspacePath, selectedFile, fileContent = '', openFiles = [], workspaceFiles = [], recentEdits = [], projectMemory = '', pinnedNotes = '', conversationSummary = '', resumeNote = '',
+  workspacePath, selectedFile, fileContent = '', openFiles = [], workspaceFiles = [], recentEdits = [], projectMemory = '', projectRules = '', pinnedNotes = '', conversationSummary = '', resumeNote = '',
 }: ContextInput): string {
   const parts: string[] = []
   if (workspacePath) {
@@ -188,6 +189,7 @@ export function buildContext({
     ].join('\n'))
   }
   if (projectMemory.trim()) parts.push(`Local project memory (refresh if files disagree):\n${projectMemory.slice(0, 12_000)}`)
+  if (projectRules.trim()) parts.push(`Workspace rules (AGENTS.md; follow the most specific applicable rule and verify against files):\n${projectRules.slice(0, 12_000)}`)
   if (conversationSummary.trim()) parts.push(conversationSummary.slice(0, 8_000))
   if (resumeNote.trim()) parts.push(`Recovered session state:\n${resumeNote.slice(0, 4_000)}`)
   return parts.join('\n\n')

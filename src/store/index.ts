@@ -175,6 +175,8 @@ interface AppState {
   setLastVerification: (verification: VerificationSummary | undefined) => void
   projectMemory: string
   setProjectMemory: (memory: string) => void
+  workspaceRules: string
+  setWorkspaceRules: (rules: string) => void
   projectNotes: string
   setProjectNotes: (notes: string) => void
   earlierMessages: ChatMessage[]
@@ -244,7 +246,7 @@ interface AppState {
 export const useStore = create<AppState>((set, get) => ({
   // Workspace
   workspacePath: '',
-  setWorkspacePath: (path) => set({ workspacePath: path, currentDirectory: path, projectMemory: '', projectNotes: '' }),
+  setWorkspacePath: (path) => set({ workspacePath: path, currentDirectory: path, projectMemory: '', workspaceRules: '', projectNotes: '' }),
 
   // Navigation
   activePanel: 'chat',
@@ -358,6 +360,8 @@ export const useStore = create<AppState>((set, get) => ({
   setLastVerification: (verification) => { set({ lastVerification: verification }); get().scheduleSessionSave() },
   projectMemory: '',
   setProjectMemory: (memory) => { set({ projectMemory: memory }); get().scheduleSessionSave() },
+  workspaceRules: '',
+  setWorkspaceRules: (rules) => set({ workspaceRules: rules.slice(0, 12_000) }),
   projectNotes: '',
   setProjectNotes: (notes) => set({ projectNotes: notes.slice(0, 12_000) }),
   earlierMessages: [],

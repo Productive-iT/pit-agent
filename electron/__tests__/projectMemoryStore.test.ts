@@ -37,4 +37,11 @@ describe('project memory', () => {
     await saveProjectNotes(store, root, 'x'.repeat(20_000))
     expect((await loadProjectNotes(store, root)).content).toHaveLength(12_000)
   })
+
+  it('redacts key-shaped values before memory can reach a model context', async () => {
+    fs.writeFileSync(path.join(root, 'AGENTS.md'), 'API_KEY=hidden-memory-value')
+    const memory = await loadProjectMemory(store, root, true)
+    expect(memory.content).toContain('API_KEY: [redacted]')
+    expect(memory.content).not.toContain('hidden-memory-value')
+  })
 })
