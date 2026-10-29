@@ -543,7 +543,7 @@ export default function AgentChat() {
   }, [])
 
   const { allFiles, newChat, currentSessionId, setActivePanel,
-    planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules } = useStore()
+    planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules, setWorkspaceRules } = useStore()
   const activeProvider = settings.providers.find((p) => p.id === settings.activeProvider)
   const selectedModel = modelOverride || activeProvider?.model
   const contextTokens = estimateTokens([...messages, ...(input ? [{ content: input }] : [])])
@@ -611,7 +611,13 @@ export default function AgentChat() {
   const selectComposerItem = useCallback(async (item: ComposerMenuItem) => {
     if (item.id.startsWith('context:')) {
       const path = item.id.slice('context:'.length)
-      if (isAllowedContextPath(path, workspacePath)) setContextPaths((paths) => [...new Set([...paths, path])])
+      if (isAllowedContextPath(path, workspacePath)) {
+        setContextPaths((paths) => [...new Set([...paths, path])])
+        if (workspacePath) {
+          const rules = await window.api.workspaceRulesLoad(workspacePath, [path])
+          if (!('error' in rules)) setWorkspaceRules(rules.content)
+        }
+      }
       closeAddMenu()
       return
     }
@@ -646,7 +652,7 @@ export default function AgentChat() {
       setInput((value) => `${value.trim()}${value.trim() ? '\n' : ''}${item.hint}`)
       closeAddMenu()
     }
-  }, [appSettings.composerGoal, closeAddMenu, togglePlanMode, workspacePath, setVoiceStatus])
+  }, [appSettings.composerGoal, closeAddMenu, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
 
   const syncQueryQueue = useCallback((updater: (jobs: QueuedQuery[]) => QueuedQuery[]) => {
     const next = updater(queryQueueRef.current)
