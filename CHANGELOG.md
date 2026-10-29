@@ -11,6 +11,13 @@
 
 All notable changes to PIT Agent are documented here.
 
+## [1.3.0] - 2026-10-29
+
+### Parity and release
+- Added opt-in safety controls, hunk review, visible plans, context indexing, project rules, memory, model/MCP support, Git workflow, background agents, durable audit history, local usage estimates and verified update-feed checks.
+- Behavior changes remain opt-in unless explicitly described in Settings; existing IDs, storage locations and saved data are preserved.
+- 1.2.0 users: install 1.3.0 manually once; auto-update works from 1.3.0.
+
 ## [1.2.0] - 2026-10-27
 
 ### Product identity and release quality
