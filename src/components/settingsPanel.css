@@ -10,7 +10,7 @@
 .pit-settings-shell input:not([type=checkbox]):not([type=radio]),.pit-settings-shell textarea,.pit-settings-shell select{font:inherit;color:var(--text-primary);background:var(--bg-primary);border:1px solid var(--border);border-radius:6px;padding:7px 9px}
 .pit-settings-shell input[type=checkbox],.pit-settings-shell input[type=radio]{accent-color:var(--accent);width:16px;height:16px;cursor:pointer}
 .pit-settings-shell button:not(.pit-settings-nav button){font:inherit;color:var(--text-primary);background:var(--bg-tertiary);border:1px solid var(--border);border-radius:6px;padding:6px 10px;cursor:pointer}
-.pit-settings-shell button:disabled{opacity:.5;cursor:default}
+.pit-settings-shell button:disabled{opacity:1;cursor:default;color:var(--text-secondary);border-color:var(--border)}
 .pit-settings-main{overflow:auto;padding:30px clamp(18px,5vw,72px) 60px;min-width:0}
 .pit-settings-main>header{margin-bottom:28px}.pit-settings-main h2{font-size:22px;margin:0 0 4px}.pit-settings-main>header p{color:var(--text-muted);margin:0}
 .pit-settings-group{max-width:880px;margin:0 0 28px}.pit-settings-group h3{font-size:13px;font-weight:500;color:var(--text-secondary);margin:0 0 9px 7px}

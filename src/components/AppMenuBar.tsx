@@ -38,7 +38,12 @@ export default function AppMenuBar(props: AppMenuBarProps) {
       { label: 'Reset Zoom', action: () => props.onZoom?.('reset'), shortcut: 'Ctrl+0' },
       { label: 'Open IDE window', action: props.onOpenIde }, { label: 'Toggle sidebar', action: props.onToggleSidebar },
     ],
-    Help: [{ label: 'Documentation & diagnostics', action: props.onHelp }, { label: 'Settings', action: props.onSettings, shortcut: 'Ctrl+,' }],
+    Help: [
+      { label: 'Getting started', action: props.onHelp }, { label: 'Keyboard shortcuts', action: props.onHelp, shortcut: 'Ctrl+Shift+/' },
+      { label: 'Settings guide', action: props.onHelp }, { label: 'MCP setup', action: props.onHelp }, { label: 'Approvals and safety', action: props.onHelp },
+      { label: 'Updates', action: props.onHelp }, { label: 'Troubleshooting', action: props.onHelp }, { label: 'Report an issue', action: props.onHelp }, { label: 'About', action: props.onHelp },
+      { label: 'Settings', action: props.onSettings, shortcut: 'Ctrl+,' },
+    ],
   }
 
   useEffect(() => {

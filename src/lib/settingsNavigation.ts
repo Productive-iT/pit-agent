@@ -28,6 +28,23 @@ export const SETTINGS_COMMANDS = [
   label: String(title), description: String(description), category: `Settings · ${String(page)}`, icon: '⚙️',
 }))
 
+/** Offline Help > Settings guide, kept alongside the settings definition inventory. */
+export const SETTINGS_GUIDE: SettingsSearchItem[] = [
+  ['General', 'Account, layout, notifications, startup and data sharing'],
+  ['Appearance', 'Theme, density, zoom and editor layout'],
+  ['Agents', 'Submission, model defaults, approvals and verification'],
+  ['Models', 'Providers, API keys, model catalog and Ollama'],
+  ['MCP', 'MCP enablement, server lifecycle, testing and output'],
+  ['Tools & Approvals', 'Run mode, allowlist, never-run and file protections'],
+  ['Context & Rules', 'AGENTS.md, indexing, ignore files and workspace rules'],
+  ['Source Control', 'Git, branches, worktrees, pull requests and checkpoints'],
+  ['Browser & Network', 'Browser automation, network compatibility and diagnostics'],
+  ['Updates', 'Update channel, release feed and update checks'],
+  ['Privacy & Logs', 'Redaction, audit log, diagnostics and exports'],
+  ['Beta', 'Opt-in experimental features'],
+  ['Help/Docs', 'Offline help, diagnostics and documentation links'],
+].map(([page, description]) => ({ page: page as SettingsPage, title: page, description }))
+
 export function searchSettings<T extends SettingsSearchItem>(items: T[], query: string): T[] {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
   if (terms.length === 0) return items
