@@ -31,10 +31,12 @@ describe('action audit log', () => {
   it('keeps only the bounded recent entries and survives malformed lines', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vd-audit-cap-'))
     roots.push(root)
-    for (let index = 0; index < MAX_AUDIT_ENTRIES + 25; index += 1) {
-      appendAuditEvent(root, { action: `tool.${index}`, outcome: 'finished', tool: 'read_file' })
-    }
     const file = path.join(root, AUDIT_DIRECTORY, AUDIT_FILE)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, Array.from({ length: MAX_AUDIT_ENTRIES + 24 }, (_, index) => JSON.stringify({
+      action: `tool.${index}`, outcome: 'finished', tool: 'read_file', timestamp: new Date().toISOString(),
+    })).join('\n') + '\n')
+    appendAuditEvent(root, { action: `tool.${MAX_AUDIT_ENTRIES + 24}`, outcome: 'finished', tool: 'read_file' })
     fs.appendFileSync(file, '{malformed}\n')
     const events = await readAuditEvents(root)
     expect(events.length).toBeLessThanOrEqual(MAX_AUDIT_ENTRIES)
