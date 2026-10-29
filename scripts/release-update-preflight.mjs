@@ -37,7 +37,7 @@ if (/https:\/\/productiveit\.in\/downloads\/pit-agent\//.test(feedModule) && /VD
 } else {
   fail('public update feed fallback', 'The updater must have a public default feed and a documented private override')
 }
-if (/latest-mac\.yml/.test(feedModule) && /latest-linux\.yml/.test(feedModule)) {
+if (/latest\(\?:-mac\|-linux\)\?/.test(feedModule)) {
   pass('cross-platform update metadata', 'latest.yml, latest-mac.yml and latest-linux.yml are supported')
 } else {
   fail('cross-platform update metadata', 'All platform metadata names must be supported')
