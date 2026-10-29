@@ -118,6 +118,21 @@ describe('SettingsPanel — provider onboarding', () => {
     useStore.getState().setSettings({ ...useStore.getState().settings, workspaceRulesEnabled: false })
   })
 
+  it('keeps MCP disabled by default and saves a validated HTTP server', async () => {
+    useStore.getState().setSettings({ ...useStore.getState().settings, mcp: undefined })
+    vi.mocked(window.api.saveSettings).mockResolvedValue({ success: true })
+    render(<SettingsPanel />)
+    const toggle = screen.getByRole('checkbox', { name: /Enable MCP servers/ })
+    expect(toggle).not.toBeChecked()
+    await act(async () => fireEvent.click(toggle))
+    await waitFor(() => expect(useStore.getState().settings.mcp?.enabled).toBe(true))
+    fireEvent.change(screen.getByRole('textbox', { name: 'MCP server name' }), { target: { value: 'Fixture' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'MCP transport' }), { target: { value: 'http' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'MCP URL' }), { target: { value: 'http://127.0.0.1:4312/mcp' } })
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' })))
+    expect(useStore.getState().settings.mcp?.servers).toMatchObject([{ id: 'fixture', transport: 'http', url: 'http://127.0.0.1:4312/mcp' }])
+  })
+
   it('shows all six Appearance choices and keeps an explicit System selection', async () => {
     useStore.getState().setSettings({ ...useStore.getState().settings, theme: 'system' })
     vi.mocked(window.api.saveSettings).mockResolvedValueOnce({ success: true })

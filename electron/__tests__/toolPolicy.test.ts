@@ -17,6 +17,7 @@ describe('tool policy', () => {
     expect(assessToolPolicy('run_command', { command: 'npm install x', cwd: workspace }, workspace).needsApproval).toBe(true)
     expect(assessToolPolicy('browser', { operation: 'open_url', url: 'https://example.test' }, workspace).needsApproval).toBe(true)
     expect(assessToolPolicy('write_file', { path: path.join(workspace, 'a.ts') }, workspace, 'ask-all-writes').needsApproval).toBe(true)
+    expect(assessToolPolicy('mcp_call_tool', { serverId: 'fixture', toolName: 'echo' }, workspace).needsApproval).toBe(true)
   })
 
   it('uses always, ask-risky, and auto without allowing auto to bypass risky actions', () => {
@@ -165,6 +166,14 @@ describe('tool policy', () => {
     }, decision)
     expect(detail).not.toContain('super-secret')
     expect(detail).not.toContain('other-secret')
+  })
+
+  it('redacts MCP arguments in the dangerous-tool approval detail', () => {
+    const decision = assessToolPolicy('mcp_call_tool', { serverId: 'fixture', toolName: 'echo' }, workspace)
+    const detail = toolApprovalDetail('mcp_call_tool', { serverId: 'fixture', toolName: 'echo', arguments: { token: 'secret-value', value: 'safe' } }, decision)
+    expect(detail).toContain('fixture/echo')
+    expect(detail).not.toContain('secret-value')
+    expect(detail).toContain('[redacted]')
   })
 
   it('resolves the nearest existing parent for new mutation targets', async () => {
