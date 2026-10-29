@@ -181,7 +181,8 @@ export default function SessionsPanel() {
                       <button className="btn btn-sm" title="Resume this saved session" onClick={(event) => { event.stopPropagation(); void open(session.id) }}>Resume</button>
                       <button className="btn btn-sm" title={session.pinned ? 'Unpin' : 'Pin'} onClick={(event) => { event.stopPropagation(); void toggleSessionPin(session.id) }}>Pin</button>
                       <button className="btn btn-sm" title="Rename" onClick={(event) => { event.stopPropagation(); rename(session) }}>Rename</button>
-                      <button className="btn btn-sm" title="Export" onClick={(event) => { event.stopPropagation(); void window.api.exportConversation(session.id) }}>Export</button>
+                      <button className="btn btn-sm" title="Export JSON" onClick={(event) => { event.stopPropagation(); void window.api.exportConversation(session.id, 'json') }}>Export JSON</button>
+                      <button className="btn btn-sm" title="Export Markdown" onClick={(event) => { event.stopPropagation(); void window.api.exportConversation(session.id, 'markdown') }}>Markdown</button>
                       {resume?.checkpoint && (
                         <button className="btn btn-sm" disabled={busy === session.id} title="Undo the last agent change without overwriting later user edits" onClick={(event) => { event.stopPropagation(); void restore(session) }}>
                           Undo last agent change

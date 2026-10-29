@@ -12,6 +12,12 @@ import { ipcMain } from 'electron'
 import { simpleGit, SimpleGit } from 'simple-git'
 import { spawn } from 'child_process'
 import path from 'path'
+import fs from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { defaultWorktreePath, parseWorktreePorcelain, validateBranchName, validateDraftPr, validateWorktreePath } from '../workflow'
+
+const execFileAsync = promisify(execFile)
 
 /** Cache of SimpleGit instances per working directory */
 const gitInstances: Map<string, SimpleGit> = new Map()
@@ -260,6 +266,49 @@ export function registerGitHandlers() {
       return { success: true }
     } catch (err: any) {
       return { error: err.message }
+    }
+  })
+
+  ipcMain.handle('git:worktrees', async (_event, repoPath: string) => {
+    try {
+      const text = await getGit(repoPath).raw(['worktree', 'list', '--porcelain'])
+      return parseWorktreePorcelain(text)
+    } catch (err: any) { return { error: err.message } }
+  })
+
+  ipcMain.handle('git:createWorktree', async (_event, repoPath: string, branch: string, startPoint?: string) => {
+    try {
+      const safeBranch = validateBranchName(branch)
+      const target = defaultWorktreePath(repoPath, safeBranch)
+      await fs.mkdir(path.dirname(target), { recursive: true })
+      const git = getGit(repoPath)
+      await git.raw(['worktree', 'add', '--no-checkout', target, '-b', safeBranch, startPoint || 'HEAD'])
+      return { success: true, path: target, branch: safeBranch }
+    } catch (err: any) { return { error: err.message } }
+  })
+
+  ipcMain.handle('git:removeWorktree', async (_event, repoPath: string, worktreePath: string) => {
+    try {
+      const target = validateWorktreePath(repoPath, worktreePath)
+      if (path.resolve(target) === path.resolve(repoPath)) throw new Error('The main worktree cannot be removed')
+      await getGit(repoPath).raw(['worktree', 'remove', target])
+      return { success: true }
+    } catch (err: any) { return { error: err.message } }
+  })
+
+  ipcMain.handle('git:createDraftPr', async (_event, request: { repoPath: string; branch: string; base: string; title: string; body: string }) => {
+    try {
+      validateDraftPr(request)
+      const result = await execFileAsync('gh', ['pr', 'create', '--draft', '--head', request.branch, '--base', request.base, '--title', request.title, '--body', request.body], {
+        cwd: request.repoPath,
+        windowsHide: true,
+        timeout: 60_000,
+        maxBuffer: 256 * 1024,
+      })
+      return { success: true, url: String(result.stdout || '').trim() }
+    } catch (err: any) {
+      const detail = [err.stdout, err.stderr, err.message].filter(Boolean).join('\n').slice(0, 4000)
+      return { error: detail || 'Draft PR creation failed' }
     }
   })
 }

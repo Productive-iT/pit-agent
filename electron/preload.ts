@@ -86,6 +86,10 @@ contextBridge.exposeInMainWorld('api', {
   gitStashPop: (repoPath: string) => invokeWithTimeout('git:stashPop', repoPath),
   gitStage: (repoPath: string, files: string[]) => invokeWithTimeout('git:stage', repoPath, files),
   gitUnstage: (repoPath: string, files: string[]) => invokeWithTimeout('git:unstage', repoPath, files),
+  gitWorktrees: (repoPath: string) => invokeWithTimeout('git:worktrees', repoPath),
+  gitCreateWorktree: (repoPath: string, branch: string, startPoint?: string) => invokeWithTimeout('git:createWorktree', repoPath, branch, startPoint),
+  gitRemoveWorktree: (repoPath: string, worktreePath: string) => invokeWithTimeout('git:removeWorktree', repoPath, worktreePath),
+  gitCreateDraftPr: (request: { repoPath: string; branch: string; base: string; title: string; body: string }) => invokeWithTimeout('git:createDraftPr', request),
 
   // ═══ Terminal ══════════════════════════════════════════════════════════════════
   // Real shell terminals via node-pty (PowerShell/bash)
@@ -167,7 +171,7 @@ contextBridge.exposeInMainWorld('api', {
   listConversations: () => invokeWithTimeout('conversations:list'),
   deleteConversation: (id: string) => invokeWithTimeout('conversations:delete', id),
   updateConversation: (id: string, patch: { title?: string; pinned?: boolean }) => invokeWithTimeout('conversations:update', id, patch),
-  exportConversation: (id: string) => invokeWithTimeout('conversations:export', id),
+  exportConversation: (id: string, format?: 'json' | 'markdown') => invokeWithTimeout('conversations:export', id, format),
   importConversations: () => invokeWithTimeout('conversations:import'),
 
   // Privacy-redacted support metadata; excludes chats, code, filenames, paths, and API keys.
@@ -332,6 +336,10 @@ export type ElectronAPI = {
   gitStashPop: (repoPath: string) => Promise<{ success: boolean } | { error: string }>
   gitStage: (repoPath: string, files: string[]) => Promise<{ success: boolean } | { error: string }>
   gitUnstage: (repoPath: string, files: string[]) => Promise<{ success: boolean } | { error: string }>
+  gitWorktrees: (repoPath: string) => Promise<Array<{ path: string; branch?: string; head?: string; detached?: boolean }> | { error: string }>
+  gitCreateWorktree: (repoPath: string, branch: string, startPoint?: string) => Promise<{ success: boolean; path?: string; branch?: string } | { error: string }>
+  gitRemoveWorktree: (repoPath: string, worktreePath: string) => Promise<{ success: boolean } | { error: string }>
+  gitCreateDraftPr: (request: { repoPath: string; branch: string; base: string; title: string; body: string }) => Promise<{ success: boolean; url?: string } | { error: string }>
   terminalCreate: (termId: string, cwd: string) => Promise<{ success: boolean } | { error: string }>
   terminalWrite: (termId: string, data: string) => Promise<void>
   terminalResize: (termId: string, cols: number, rows: number) => Promise<void>
@@ -367,7 +375,7 @@ export type ElectronAPI = {
   listConversations: () => Promise<ConversationRecord[] | { error: string }>
   deleteConversation: (id: string) => Promise<{ success: boolean } | { error: string }>
   updateConversation: (id: string, patch: { title?: string; pinned?: boolean }) => Promise<ConversationRecord | { error: string }>
-  exportConversation: (id: string) => Promise<{ success?: boolean; cancelled?: boolean; path?: string; error?: string }>
+  exportConversation: (id: string, format?: 'json' | 'markdown') => Promise<{ success?: boolean; cancelled?: boolean; path?: string; error?: string }>
   importConversations: () => Promise<ConversationRecord[] | { error: string }>
   exportDiagnostics: () => Promise<{ success?: boolean; cancelled?: boolean; path?: string; error?: string }>
   readDiagnostics: () => Promise<DiagnosticsViewerPayload>

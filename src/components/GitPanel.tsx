@@ -31,6 +31,11 @@ export default function GitPanel() {
   const [loading, setLoading] = useState(false)
   const [diffFile, setDiffFile] = useState<string | null>(null)
   const [diffViewMode, setDiffViewMode] = useState<'unified' | 'split'>('unified')
+  const [worktrees, setWorktrees] = useState<Array<{ path: string; branch?: string; head?: string }>>([])
+  const [worktreeBranch, setWorktreeBranch] = useState('feature/work')
+  const [prTitle, setPrTitle] = useState('')
+  const [prBase, setPrBase] = useState('main')
+  const [prMessage, setPrMessage] = useState('')
 
   const refresh = useCallback(async () => {
     if (!workspacePath) return
@@ -49,6 +54,14 @@ export default function GitPanel() {
   }, [workspacePath])
 
   useEffect(() => { refresh() }, [refresh])
+
+  const refreshWorktrees = useCallback(async () => {
+    if (!workspacePath) return
+    const result = await window.api.gitWorktrees(workspacePath)
+    if (Array.isArray(result)) setWorktrees(result)
+  }, [workspacePath])
+
+  useEffect(() => { void refreshWorktrees() }, [refreshWorktrees])
 
   const handleCommit = useCallback(async () => {
     if (!commitMsg.trim() || !workspacePath) return
@@ -72,6 +85,10 @@ export default function GitPanel() {
 
   const handlePush = useCallback(async () => {
     if (!workspacePath) return
+    if (/^(?:main|master|trunk)$/i.test(gitStatus?.branch || '')) {
+      addTerminalEntry({ id: Date.now().toString(), type: 'error', content: 'Push blocked on the default branch. Create or switch to a feature branch first.', timestamp: Date.now() })
+      return
+    }
     setLoading(true)
     addTerminalEntry({ id: Date.now().toString(), type: 'command', content: 'git push', timestamp: Date.now() })
 
@@ -88,6 +105,23 @@ export default function GitPanel() {
     await refresh()
     setLoading(false)
   }, [workspacePath, refresh])
+
+  const createWorktree = useCallback(async () => {
+    if (!workspacePath || !worktreeBranch.trim()) return
+    setLoading(true)
+    const result = await window.api.gitCreateWorktree(workspacePath, worktreeBranch.trim())
+    setPrMessage('error' in result ? result.error : `Worktree ready at ${result.path}`)
+    if (!('error' in result)) { setWorktreeBranch(''); await refreshWorktrees() }
+    setLoading(false)
+  }, [workspacePath, worktreeBranch, refreshWorktrees])
+
+  const createDraftPr = useCallback(async () => {
+    if (!workspacePath || !gitStatus?.branch || !prTitle.trim()) return
+    setLoading(true)
+    const result = await window.api.gitCreateDraftPr({ repoPath: workspacePath, branch: gitStatus.branch, base: prBase, title: prTitle.trim(), body: prMessage })
+    setPrMessage('error' in result ? result.error : `Draft PR created: ${result.url || 'URL unavailable'}`)
+    setLoading(false)
+  }, [workspacePath, gitStatus?.branch, prTitle, prBase, prMessage])
 
   const handlePull = useCallback(async () => {
     if (!workspacePath) return
@@ -213,6 +247,21 @@ export default function GitPanel() {
         </div>
       </div>
 
+      <div className="card" style={{ margin: '10px 14px 0' }} aria-label="Workflow controls">
+        <strong style={{ fontSize: 12 }}>Workflow</strong>
+        <div style={{ display: 'flex', gap: 5, marginTop: 7 }}>
+          <input className="input" aria-label="New worktree branch" value={worktreeBranch} onChange={(event) => setWorktreeBranch(event.target.value)} placeholder="feature/branch" />
+          <button className="btn btn-sm" onClick={() => { void createWorktree() }} disabled={loading || !isRepo || !worktreeBranch.trim()}>Worktree</button>
+        </div>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 5 }}>{worktrees.length} registered worktree{worktrees.length === 1 ? '' : 's'} · never push default branch</div>
+        <div style={{ display: 'flex', gap: 5, marginTop: 7 }}>
+          <input className="input" aria-label="Draft PR title" value={prTitle} onChange={(event) => setPrTitle(event.target.value)} placeholder="Draft PR title" />
+          <button className="btn btn-sm" onClick={() => { void createDraftPr() }} disabled={loading || !prTitle.trim() || !gitStatus?.branch}>Draft PR</button>
+        </div>
+        {prTitle && <textarea className="input" aria-label="Draft PR body" value={prMessage} onChange={(event) => setPrMessage(event.target.value)} placeholder="Draft PR body (optional)" rows={2} style={{ marginTop: 5, resize: 'vertical' }} />}
+        {prMessage && !prTitle && <div role="status" style={{ marginTop: 5, fontSize: 10, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>{prMessage}</div>}
+      </div>
+
       {!isRepo ? (
         <div className="empty-state" style={{ flex: 1 }}>
           <div className="empty-state-icon">📁</div>
@@ -257,7 +306,7 @@ export default function GitPanel() {
                 />
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button className="btn btn-sm btn-success" onClick={handleCommit} disabled={loading || !commitMsg.trim()}>✓ Commit</button>
-                  <button className="btn btn-sm btn-primary" onClick={handlePush} disabled={loading}>⬆ Push</button>
+                  <button className="btn btn-sm btn-primary" onClick={handlePush} disabled={loading || /^(?:main|master|trunk)$/i.test(gitStatus?.branch || '')} title={/^(?:main|master|trunk)$/i.test(gitStatus?.branch || '') ? 'Push is disabled on the default branch' : 'Push current feature branch'}>⬆ Push</button>
                   <button className="btn btn-sm btn-warning" onClick={handlePull} disabled={loading}>⬇ Pull</button>
                 </div>
                 <button className="btn btn-sm" onClick={showReviewBundle} disabled={loading} title="Show status, unstaged diff, and staged diff together">

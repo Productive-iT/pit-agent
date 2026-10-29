@@ -292,7 +292,7 @@ export type RepoIndexStatus = { state: 'idle' | 'indexing' | 'failed'; root: str
 export type WorkspaceRule = { path: string; content: string }
 export type WorkspaceRules = { version: 1; workspace: string; updatedAt: number; fingerprint: string; rules: WorkspaceRule[]; content: string }
 
-export type Panel = 'chat' | 'files' | 'git' | 'terminal' | 'settings' | 'tasks' | 'branches' | 'sessions' | 'search' | 'vscode' | 'help'
+export type Panel = 'chat' | 'files' | 'git' | 'terminal' | 'settings' | 'tasks' | 'branches' | 'sessions' | 'search' | 'vscode' | 'agents' | 'help'
 
 export type McpServerTransport = 'stdio' | 'http'
 

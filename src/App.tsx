@@ -25,6 +25,7 @@ import SearchResults from './components/SearchResults'
 import CommandPalette from './components/CommandPalette'
 import PrerequisiteSetup from './components/PrerequisiteSetup'
 import HelpPanel from './components/HelpPanel'
+import BackgroundAgentsPanel from './components/BackgroundAgentsPanel'
 import SurfaceSwitch from './components/SurfaceSwitch'
 import AppMenuBar from './components/AppMenuBar'
 import CodeWorkspace from './components/CodeWorkspace'
@@ -291,6 +292,7 @@ export default function App() {
     if (activePanel === 'tasks') return <TaskPanel />
     if (activePanel === 'sessions') return <SessionsPanel />
     if (activePanel === 'vscode') return <VsCodeBridgePanel />
+    if (activePanel === 'agents') return <BackgroundAgentsPanel />
     if (activePanel === 'terminal') return <MultiTerminal />
     if (activePanel === 'settings') return <SettingsPanel />
     if (activePanel === 'search') return <SearchResults />
