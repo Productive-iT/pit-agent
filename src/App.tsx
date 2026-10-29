@@ -238,7 +238,8 @@ export default function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === 'p' && !event.shiftKey) { event.preventDefault(); toggleCommandPalette() }
+      if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || (event.key === 'p' && !event.shiftKey))) { event.preventDefault(); toggleCommandPalette() }
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === '/') { event.preventDefault(); setActivePanel('help') }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'P') { event.preventDefault(); toggleCommandPalette() }
       if (isTerminalPanelShortcut(event)) { event.preventDefault(); persistTerminalToggle() }
       if ((event.metaKey || event.ctrlKey) && event.key === 'g') { event.preventDefault(); setActivePanel('git') }
@@ -334,6 +335,13 @@ export default function App() {
             onSettings={() => setActivePanel('settings')}
             onHelp={() => setActivePanel('help')}
             onOpenIde={() => { void window.api.openIdeWindow() }}
+            onSetPanel={setActivePanel}
+            onToggleStatusBar={() => { document.body.classList.toggle('vd-hide-status-bar') }}
+            onZoom={(direction) => {
+              const current = Number.parseFloat(document.documentElement.style.zoom || '1') || 1
+              document.documentElement.style.zoom = direction === 'reset' ? '1' : String(Math.max(0.75, Math.min(1.5, current + (direction === 'in' ? 0.1 : -0.1))))
+            }}
+            onExit={() => window.close()}
           />}
           {!codeMode && <div className="vd-top-tabs" role="tablist" aria-label="Open work surfaces">
             <button className={activePanel === 'chat' ? 'active' : ''} role="tab" aria-selected={activePanel === 'chat'} onClick={() => setActivePanel('chat')}>Agent output</button>

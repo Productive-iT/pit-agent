@@ -322,6 +322,8 @@ kbd {
 .vd-app-menu { position: relative; }
 .vd-app-menu-popup { position: absolute; z-index: 90; top: calc(100% + 3px); left: 0; min-width: 170px; padding: 5px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-secondary); box-shadow: 0 10px 30px rgba(0,0,0,.3); }
 .vd-app-menu-popup button { width: 100%; display: block; text-align: left; border-radius: 5px; color: var(--text-secondary); font-size: 11px; }
+.vd-app-menu-popup button { display: flex; align-items: center; justify-content: space-between; gap: 22px; }
+.vd-app-menu-popup kbd { color: var(--text-muted); font-size: 10px; white-space: nowrap; }
 .surface-switch-wrap { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 0 auto; min-width: 0; }
 .surface-status { position: absolute; z-index: 100; top: calc(100% + 4px); right: 0; width: max-content; max-width: min(360px, 70vw); display: flex; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 5px; font-size: 10px; background: var(--bg-tertiary); color: var(--text-secondary); box-shadow: 0 6px 18px rgba(0,0,0,.25); }
 .surface-status.success { color: var(--success); }
@@ -376,6 +378,12 @@ kbd {
 .vd-session-row, .vd-file-row, .vd-tool-row { width: 100%; display: flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 7px; border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 11px; text-align: left; }
 .vd-session-row span:nth-child(2), .vd-file-row span:last-child, .vd-tool-row span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vd-session-row:hover, .vd-session-row.active, .vd-file-row:hover, .vd-file-row.active, .vd-tool-row:hover, .vd-tool-row.active { background: var(--bg-tertiary); color: var(--text-primary); }
+.vd-sidebar-search { display: flex; align-items: center; gap: 6px; margin: 4px 8px 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-secondary); color: var(--text-muted); }
+.vd-sidebar-search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 11px; }
+.vd-sidebar-link { width: 100%; display: flex; align-items: center; gap: 7px; padding: 6px 7px; border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); text-align: left; font-size: 11px; cursor: pointer; }
+.vd-sidebar-link:hover, .vd-sidebar-link.active { background: var(--bg-tertiary); color: var(--text-primary); }
+.vd-session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vd-session-row time { color: var(--text-muted); font-size: 10px; }
 .vd-sidebar-empty { padding: 6px 8px 8px; color: var(--text-muted); font-size: 10px; line-height: 1.4; }
 .vd-mini-action { padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-tertiary); color: var(--text-secondary); cursor: pointer; font-size: 9px; }
 .vd-file-tree-section { flex: 1; min-height: 100px; overflow: hidden; }
@@ -439,6 +447,10 @@ kbd {
 .vd-goal-banner button { width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 16px; }
 .vd-goal-banner button:hover { color: var(--text-primary); background: var(--bg-tertiary); }
 .vd-composer-surface { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.vd-agent-chat-empty .vd-composer-surface { max-width: 760px; width: min(760px, calc(100% - 32px)); align-self: center; border: 1px solid var(--border); border-radius: 12px; margin: 0 auto 18px; }
+.vd-empty-context-pickers { display: flex; justify-content: center; gap: 8px; margin-bottom: 8px; }
+.vd-context-picker { border: 1px solid var(--border); border-radius: 999px; background: var(--bg-tertiary); color: var(--text-secondary); padding: 5px 10px; font-size: 11px; cursor: pointer; }
+.vd-context-picker:hover { color: var(--text-primary); border-color: var(--accent); }
 .vd-composer-toolbar { order: 2; display: flex; align-items: center; gap: 6px; min-height: 30px; margin-top: 6px; flex-wrap: wrap; overflow: visible; }
 .vd-composer-controls { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; }
 .vd-composer-status { order: 3; }
