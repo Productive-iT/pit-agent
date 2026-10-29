@@ -47,7 +47,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const baseUrl = `http://127.0.0.1:${server.address().port}/v1`
 await fs.writeFile(path.join(userData, 'settings.json'), JSON.stringify({
   providers: [{ id: 'custom_openai', name: 'Context fixture', apiKey: 'test-only', baseUrl, model: 'parity-context-model', models: ['parity-context-model'], hasKey: true }],
-  activeProvider: 'custom_openai', workspacePath: workspace, teamMode: 'off', setupChecklistDismissed: true,
+  activeProvider: 'custom_openai', workspacePath: workspace, teamMode: 'off', setupChecklistDismissed: true, workspaceRulesEnabled: true,
 }, null, 2))
 
 let app

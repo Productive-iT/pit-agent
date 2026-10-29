@@ -613,7 +613,7 @@ export default function AgentChat() {
       const path = item.id.slice('context:'.length)
       if (isAllowedContextPath(path, workspacePath)) {
         setContextPaths((paths) => [...new Set([...paths, path])])
-        if (workspacePath) {
+        if (workspacePath && appSettings.workspaceRulesEnabled === true) {
           const rules = await window.api.workspaceRulesLoad(workspacePath, [path])
           if (!('error' in rules)) setWorkspaceRules(rules.content)
         }
@@ -652,7 +652,7 @@ export default function AgentChat() {
       setInput((value) => `${value.trim()}${value.trim() ? '\n' : ''}${item.hint}`)
       closeAddMenu()
     }
-  }, [appSettings.composerGoal, closeAddMenu, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
+  }, [appSettings.composerGoal, appSettings.workspaceRulesEnabled, closeAddMenu, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
 
   const syncQueryQueue = useCallback((updater: (jobs: QueuedQuery[]) => QueuedQuery[]) => {
     const next = updater(queryQueueRef.current)

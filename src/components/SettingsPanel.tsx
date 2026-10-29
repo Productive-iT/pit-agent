@@ -327,6 +327,14 @@ export default function SettingsPanel() {
               <summary style={{ cursor: 'pointer', fontSize: 10, color: 'var(--text-muted)' }}>View workspace rules (AGENTS.md)</summary>
               <pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 10, color: 'var(--text-secondary)', background: 'var(--bg-primary)', padding: 8, borderRadius: 6 }}>{workspaceRules}</pre>
             </details>}
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 9, fontSize: 11, color: 'var(--text-secondary)' }}>
+              <input
+                type="checkbox"
+                checked={settings.workspaceRulesEnabled === true}
+                onChange={(event) => { void savePreference({ workspaceRulesEnabled: event.target.checked }) }}
+              />
+              <span><strong>Load AGENTS.md rules into chat context</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt-in. Rules stay local and are bounded/redacted before model requests.</span></span>
+            </label>
           </div>
 
             <div className="divider" />

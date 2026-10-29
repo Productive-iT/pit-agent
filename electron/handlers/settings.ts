@@ -202,6 +202,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.autoUpdate ??= false
     parsed.autoVerifyFix = parsed.autoVerifyFix === true
     parsed.hunkReviewEnabled = parsed.hunkReviewEnabled === true
+    parsed.workspaceRulesEnabled = parsed.workspaceRulesEnabled === true
     parsed.teamMode ??= 'auto'
     parsed.teamPreset ??= 'default'
     parsed.teamTokenBudget ??= 'balanced'
@@ -225,6 +226,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       autoUpdate: false,
       autoVerifyFix: false,
       hunkReviewEnabled: false,
+      workspaceRulesEnabled: false,
       teamMode: 'auto',
       teamPreset: 'default',
       teamTokenBudget: 'balanced',
@@ -292,6 +294,7 @@ export function registerSettingsHandlers() {
         permissionMode: settings.permissionMode === 'ask-all-writes' ? 'always' : settings.permissionMode === 'trusted' ? 'auto' : settings.permissionMode,
         browserToolEnabled: settings.browserToolEnabled === true,
         setupChecklistDismissed: settings.setupChecklistDismissed === true,
+        workspaceRulesEnabled: settings.workspaceRulesEnabled === true,
         providers: settings.providers?.map((provider: any) => {
           const { hasKey: _hasKey, clearKey: _clearKey, ...rest } = provider
           return {

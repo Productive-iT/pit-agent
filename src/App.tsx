@@ -122,7 +122,7 @@ export default function App() {
 
   useEffect(() => {
     let current = true
-    if (!workspacePath) {
+    if (!workspacePath || settings.workspaceRulesEnabled !== true) {
       setWorkspaceRules('')
       return () => { current = false }
     }
@@ -130,7 +130,7 @@ export default function App() {
       if (current && !('error' in rules)) setWorkspaceRules(rules.content)
     }).catch(() => {})
     return () => { current = false }
-  }, [workspacePath, setWorkspaceRules])
+  }, [workspacePath, settings.workspaceRulesEnabled, setWorkspaceRules])
 
   useEffect(() => {
     const initialize = async () => {
