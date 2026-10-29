@@ -274,7 +274,9 @@ async function validateZipProject(root) {
   const test = files.find((file) => /test/i.test(path.basename(file)) && /\.(py|js|mjs|ts)$/i.test(file))
   const zip = files.find((file) => file.toLowerCase().endsWith('.zip'))
   if (!readme || !script || !test || !zip) return { ok: false, reason: 'README, script, tests, or ZIP missing', evidence: { readme, script, test, zip } }
-  const tests = /\.py$/i.test(test) ? await runPythonTests(root) : await runCommand('node', [test], { cwd: root })
+  const python = /\.py$/i.test(test) ? await resolvePythonCommand() : null
+  if (/\.py$/i.test(test) && !python) return { ok: false, reason: 'No Python interpreter is available for independent validation', evidence: { readme, script, test, zip } }
+  const tests = python ? await runPythonTests(root, python) : await runCommand('node', [test], { cwd: root })
   const entries = await readZipEntries(path.join(root, zip)).catch(() => [])
   const names = entries.map((entry) => entry.fileName.replaceAll('\\', '/'))
   const containsExpected = [readme, script, test].every((expected) => names.some((name) => name.endsWith(expected.replaceAll('\\', '/'))))
