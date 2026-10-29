@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
-import { assessRestrictedCommand, assessToolPolicy, checkpointTargets, isPathInsideWorkspace, resolvesInsideWorkspace, toolApprovalDetail } from '../toolPolicy'
+import { assessDestructiveCommand, assessRestrictedCommand, assessToolPolicy, checkpointTargets, isPathInsideWorkspace, resolvesInsideWorkspace, toolApprovalDetail } from '../toolPolicy'
 
 const workspace = path.resolve('C:/work/project')
 
@@ -109,6 +109,33 @@ describe('tool policy', () => {
     expect(assessRestrictedCommand('curl https://example.com', workspace, workspace).reason).toMatch(/network/)
     expect(assessRestrictedCommand('npm test', workspace, path.resolve(workspace, '..')).reason).toMatch(/cwd/)
     expect(assessToolPolicy('run_command', { command: 'npm test', cwd: workspace }, workspace, 'ask-risky', true).restrictedCommandBlocked).toBe(false)
+  })
+
+  it.each([
+    'rm -rf ./build',
+    'r"m" -r -f ./build',
+    'rm --recursive --force ./build',
+    'rm -Recurse -Force ./build',
+    'rmdir -r -f ./build',
+    'del /s /q ./build',
+    'Remove-Item -Recurse -Force .\\build',
+    'git push --force origin feature',
+    'reg.exe delete HKCU\\Software\\Example',
+    'DROP DATABASE example',
+  ])('blocks destructive command variant: %s', (command) => {
+    expect(assessDestructiveCommand(command)).toMatchObject({ blocked: true })
+    expect(assessToolPolicy('run_command', { command, cwd: workspace }, workspace).destructiveCommandBlocked).toBe(true)
+  })
+
+  it('does not let a quoted or chained destructive command bypass the denylist', () => {
+    const decision = assessToolPolicy('run_command', { command: 'echo safe; r`m` --recursive --force ./data', cwd: workspace }, workspace)
+    expect(decision.destructiveCommandBlocked).toBe(true)
+    expect(decision.destructiveCommandReason).toMatch(/deletion/)
+  })
+
+  it('keeps edited approvals subject to the selected working mode', () => {
+    const decision = assessToolPolicy('run_command', { command: 'npm test', cwd: workspace }, workspace, 'trusted', false, false, 'plan')
+    expect(decision).toMatchObject({ workingModeBlocked: true, needsApproval: false })
   })
 
   it('treats archive inspection as read-only and extraction as a workspace write', () => {

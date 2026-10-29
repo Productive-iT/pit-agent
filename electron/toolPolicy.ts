@@ -18,6 +18,8 @@ export type ToolPolicyDecision = {
   outsideWorkspace: string[]
   restrictedCommandBlocked?: boolean
   restrictedCommandReason?: string
+  destructiveCommandBlocked?: boolean
+  destructiveCommandReason?: string
   workingModeBlocked?: boolean
   browserToolBlocked?: boolean
   previewRequired?: boolean
@@ -29,6 +31,27 @@ const RESTRICTED_COMMAND_PATTERNS: Array<[RegExp, string]> = [
   [/(?:^|[;&|\n])\s*(?:cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh|bash|sh|zsh|fish)\s+(?:\/c|-c|\/k|-Command)\b|\bsudo\b|\b(?:start|explorer)\s+/i, 'nested shells and privilege/process escape are blocked'],
   [/[;&|<>`\n]|\$\(|\$\{|\*\*\//, 'shell chaining, expansion, or redirection is blocked'],
 ]
+
+const DESTRUCTIVE_COMMAND_PATTERNS: Array<[RegExp, string]> = [
+  [/\brm\s+(?:(?:-r\s+-f|-f\s+-r|-rf|-fr|--recursive\s+--force|--force\s+--recursive)\b)/i, 'recursive forced deletion is blocked'],
+  [/(?:^|[\s;&|])(?:rm|rmdir|rd)\s+(?=[^\r\n;|&]*(?:-recurse|--recursive|-r)(?:\s|$))(?=[^\r\n;|&]*(?:-force|--force|-f)(?:\s|$))/i, 'recursive forced deletion is blocked'],
+  [/(?:^|[\s;&|])(?:del|erase)\s+(?=[^\r\n;|&]*(?:\/s|\/q)(?:\s|$))/i, 'recursive Windows deletion is blocked'],
+  [/\bremove-item\s+(?=[^\r\n;|&]*-recurse(?:\s|$))/i, 'recursive PowerShell deletion is blocked'],
+  [/(?:^|[\s;&|])format(?:\.com)?(?:\s|$)/i, 'disk formatting is blocked'],
+  [/\bgit\s+push\s+(?=[^\r\n;|&]*(?:--force|-f)(?:\s|$))/i, 'force-pushing Git history is blocked'],
+  [/\breg(?:\.exe)?\s+delete(?:\s|$)/i, 'registry deletion is blocked'],
+  [/\b(?:drop\s+(?:database|table)|truncate\s+table)\b/i, 'destructive database DDL is blocked'],
+]
+
+/** Destructive commands are denied even when restricted-command mode is off. */
+export function assessDestructiveCommand(command: unknown): { blocked: boolean; reason?: string } {
+  if (typeof command !== 'string' || !command.trim()) return { blocked: false }
+  // Remove quoting around command fragments before matching so quoting cannot bypass
+  // the denylist. Chaining is intentionally retained for the pattern scanner.
+  const normalized = command.replace(/["'`]/g, '').replace(/\s+/g, ' ').trim()
+  const match = DESTRUCTIVE_COMMAND_PATTERNS.find(([pattern]) => pattern.test(normalized))
+  return match ? { blocked: true, reason: match[1] } : { blocked: false }
+}
 
 export function assessRestrictedCommand(command: unknown, workspace: string | undefined, cwd: unknown): { blocked: boolean; reason?: string } {
   if (typeof command !== 'string' || !command.trim()) return { blocked: true, reason: 'a non-empty command is required' }
@@ -124,9 +147,12 @@ export function assessToolPolicy(
   const restricted = name === 'run_command' && restrictedCommandMode
     ? assessRestrictedCommand(args.command, workspace, args.cwd)
     : { blocked: false }
+  const destructive = name === 'run_command'
+    ? assessDestructiveCommand(args.command)
+    : { blocked: false }
 
   if ((workingMode === 'plan' || workingMode === 'ask' || workingMode === 'review') && risk !== 'read') {
-    return { risk, needsApproval: false, workingModeBlocked: true, reason: workingMode[0].toUpperCase() + workingMode.slice(1) + ' mode is read-only and cannot run ' + risk + '-risk tools.', targets, outsideWorkspace, previewRequired }
+    return { risk, needsApproval: false, workingModeBlocked: true, reason: workingMode[0].toUpperCase() + workingMode.slice(1) + ' mode is read-only and cannot run ' + risk + '-risk tools.', targets, outsideWorkspace, previewRequired, destructiveCommandBlocked: destructive.blocked, destructiveCommandReason: destructive.reason }
   }
 
   const reason = outsideWorkspace.length > 0
@@ -145,6 +171,8 @@ export function assessToolPolicy(
     risk, needsApproval, reason, targets, outsideWorkspace,
     restrictedCommandBlocked: restricted.blocked,
     restrictedCommandReason: restricted.reason,
+    destructiveCommandBlocked: destructive.blocked,
+    destructiveCommandReason: destructive.reason,
     browserToolBlocked: name === 'browser' && browserToolEnabled !== true,
     previewRequired,
   }

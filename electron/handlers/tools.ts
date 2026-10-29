@@ -19,6 +19,7 @@ import { confirmAgentAction } from '../approvalDialog'
 import { geminiGenerateContentRequest } from '../geminiRequest'
 import { COMMAND_TIMEOUT_MS, formatCommandResult, resolveToolArgs } from '../toolSupport'
 import { assessToolPolicy, checkpointTargets, resolvesInsideWorkspace, toolApprovalDetail, type PermissionMode } from '../toolPolicy'
+import { appendAuditEvent } from '../auditLog'
 import { createCheckpoint, finalizeCheckpoint, listCheckpoints, type WorkspaceCheckpoint } from '../checkpointStore'
 import { archiveOutputPaths, extractZipArchive, inspectZipArchive, type ArchiveInspection } from '../archiveStore'
 import { buildRepoIndex, buildRepoMap, findRepoUsages, goToRepoDefinition, onRepoIndexStatus, repoIndexStats, searchCode, searchRepo, startRepoIndexWatcher } from '../repoIndex'
@@ -153,6 +154,10 @@ export function registerToolHandlers() {
         tool.args = resolveToolArgs(tool.name, tool.args, tool.workspace)
         const policySettings = await loadToolSettings()
         const permissionMode = (policySettings.permissionMode || 'ask-risky') as PermissionMode
+        const audit = (outcome: 'requested' | 'allowed' | 'blocked' | 'finished', reasonCode?: string, targetCount?: number) => appendAuditEvent(app.getPath('userData'), {
+          action: 'tool.execute', outcome, tool: tool.name, risk: undefined, reasonCode, targetCount,
+        })
+        audit('requested')
         const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode)
 
         // Capability flags are checked before an approval prompt so an opt-out
@@ -170,11 +175,20 @@ export function registerToolHandlers() {
           if (!validation.ok) return { error: validation.error }
         }
 
+        if (decision.destructiveCommandBlocked) {
+          audit('blocked', decision.destructiveCommandReason, decision.targets.length)
+          return { error: `Blocked destructive command: ${decision.destructiveCommandReason}. This command is never allowed.` }
+        }
+
         if (decision.restrictedCommandBlocked) {
+          audit('blocked', decision.restrictedCommandReason, decision.targets.length)
           return { error: `Restricted command mode blocked this command: ${decision.restrictedCommandReason}. This is a command policy, not an OS sandbox.` }
         }
 
-        if (decision.workingModeBlocked) return { error: decision.reason }
+        if (decision.workingModeBlocked) {
+          audit('blocked', 'working-mode-read-only', decision.targets.length)
+          return { error: decision.reason }
+        }
 
         if (decision.risk !== 'read' && tool.name !== 'run_command' && !tool.workspace) {
           return { error: `Blocked ${tool.name}: open a workspace before allowing agent mutations.` }
@@ -203,7 +217,8 @@ export function registerToolHandlers() {
             if (approval.payload === undefined) return { error: `User declined ${tool.name}` }
             if (tool.name === 'run_command') {
               tool.args.command = approval.payload
-              const commandCheck = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled)
+              const commandCheck = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode)
+              if (commandCheck.destructiveCommandBlocked) return { error: `Blocked destructive command: ${commandCheck.destructiveCommandReason}. This command is never allowed.` }
               if (commandCheck.restrictedCommandBlocked) return { error: `Restricted command mode blocked this edited command: ${commandCheck.restrictedCommandReason}` }
               detail = `Exact command:\n${approval.payload}`
               editable = approval.payload
@@ -230,6 +245,35 @@ export function registerToolHandlers() {
             }
           }
         }
+
+        // Approval edits are untrusted input: re-run the complete policy and real-path
+        // checks after every editable proposal, not only the original model payload.
+        const finalDecision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode)
+        if (finalDecision.destructiveCommandBlocked) {
+          audit('blocked', finalDecision.destructiveCommandReason, finalDecision.targets.length)
+          return { error: `Blocked destructive command: ${finalDecision.destructiveCommandReason}. This command is never allowed.` }
+        }
+        if (finalDecision.restrictedCommandBlocked) {
+          audit('blocked', finalDecision.restrictedCommandReason, finalDecision.targets.length)
+          return { error: `Restricted command mode blocked this edited proposal: ${finalDecision.restrictedCommandReason}` }
+        }
+        if (finalDecision.workingModeBlocked) {
+          audit('blocked', 'working-mode-read-only', finalDecision.targets.length)
+          return { error: finalDecision.reason }
+        }
+        if (finalDecision.risk !== 'read' && finalDecision.outsideWorkspace.length > 0) {
+          audit('blocked', 'outside-workspace', finalDecision.targets.length)
+          return { error: `Blocked ${tool.name}: writes must stay inside the open workspace. Outside path: ${finalDecision.outsideWorkspace[0]}` }
+        }
+        if (finalDecision.risk !== 'read' && tool.workspace) {
+          for (const target of finalDecision.targets) {
+            if (!await resolvesInsideWorkspace(tool.workspace, target)) {
+              audit('blocked', 'symlink-or-junction-escape', finalDecision.targets.length)
+              return { error: `Blocked ${tool.name}: the real destination escapes the open workspace through a symlink or junction. Path: ${target}` }
+            }
+          }
+        }
+        audit('allowed', undefined, finalDecision.targets.length)
 
         let archiveInspection: ArchiveInspection | undefined
         let targets = checkpointTargets(tool.name, tool.args)
