@@ -957,6 +957,30 @@ export default function SettingsPanel() {
                   </span>
                 </span>
               </label>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={settings.hunkReviewEnabled === true}
+                  onChange={(event) => {
+                    const next = { ...settings, hunkReviewEnabled: event.target.checked }
+                    setSettings(next)
+                    void window.api.saveSettings(next)
+                  }}
+                />
+                <span><strong>Review agent patches per hunk</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt in to accept or reject individual file hunks before an agent change is written.</span></span>
+              </label>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={settings.autoVerifyFix === true}
+                  onChange={(event) => {
+                    const next = { ...settings, autoVerifyFix: event.target.checked }
+                    setSettings(next)
+                    void window.api.saveSettings(next)
+                  }}
+                />
+                <span><strong>Auto-run lint/tests and repair</strong><br /><span style={{ color: 'var(--text-muted)' }}>Opt in to at most 3 verification attempts after edits. The loop stops and shows the failure if repair does not succeed.</span></span>
+              </label>
             </div>
 
             <div style={{ marginTop: 18, borderTop: '1px solid var(--border)', paddingTop: 16 }}>

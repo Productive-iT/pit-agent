@@ -6,11 +6,11 @@ Status meanings: HAVE means the capability is implemented in the current code; P
 
 | Area | Capability | Status | Evidence and gap |
 |---|---|---|---|
-| A Core loop | File read/edit/create with per-hunk diff accept/reject | PARTIAL | `electron/handlers/tools.ts:193-226` previews whole file proposals; `src/components/CodeEditor.tsx:662-694` accepts/rejects inline hunks and `src/components/GitPanel.tsx:455-475` stages/discards Git hunks. Agent file proposals do not have per-hunk review. |
+| A Core loop | File read/edit/create with per-hunk diff accept/reject | HAVE | Opt-in `hunkReviewEnabled` uses `electron/hunkReview.ts`, `electron/approvalPage.ts`, and the main-process approval boundary to accept/reject individual hunks with stale-content protection; existing editor/Git hunk controls remain. |
 | A Core loop | Terminal execution with approval and allow/deny policy | PARTIAL | `electron/toolPolicy.ts:23-42,105-149` and `electron/handlers/tools.ts:156-208` provide approvals and restricted mode. Destructive commands are not always blocked when restricted mode is off, and edited approvals need a second complete policy check. |
-| A Core loop | Visible live plan/todo | HAVE | `src/components/TaskPanel.tsx:81-203` renders task, verification, tool and checkpoint state; `src/lib/agent.ts:91-95` directs task planning. |
+| A Core loop | Visible live plan/todo | HAVE | `src/components/TaskPanel.tsx` renders task, verification, tool, checkpoint, and live verification-repair transitions; `src/lib/agent.ts` directs task planning. The Phase 2 Electron flow verifies visible task updates. |
 | A Core loop | Checkpoints and one-click undo | HAVE | `electron/checkpointStore.ts:57-185` creates, finalizes, validates and restores bounded snapshots; `src/components/SessionsPanel.tsx:62-81` exposes restore with confirmation. |
-| A Core loop | Automatic test/lint-and-fix loop | MISSING | `src/lib/agent.ts:91-95` requires verification guidance, but no bounded automatic test-fix loop owns retries and stopping criteria. |
+| A Core loop | Automatic test/lint-and-fix loop | HAVE | Opt-in `autoVerifyFix` discovers project `lint`/`test` scripts, runs them through the existing tool boundary, asks the agent to repair failures, and stops after three attempts in `src/lib/verificationLoop.ts` and `src/components/AgentChat.tsx`. |
 | B Context | Codebase index/search | HAVE | `electron/repoIndex.ts:1-330`, `electron/repoPlanner.ts:1-113`, and the `repo_search`/`repo_map` tools in `src/types/index.ts:325-345`. |
 | B Context | @-mention files, folders and docs | PARTIAL | `src/components/ComposerAddMenu.tsx` and `src/lib/composerAddMenu.ts:1-140` attach workspace files and filter protected names; there is no general document/rules mention resolver. |
 | B Context | Project rules file (`AGENTS.md`) | PARTIAL | `src/lib/agent.ts:42-95` accepts custom rules and asks for repo context, but no dedicated AGENTS.md discovery/injection path was found. |

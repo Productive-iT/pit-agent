@@ -60,6 +60,7 @@ import {
   contextHint, filterComposerItems, getComposerMenuItems, isAllowedContextPath, isProtectedContextPath,
   type ComposerMenuItem,
 } from '../lib/composerAddMenu'
+import { commandsFromPackageJson, runBoundedVerificationLoop } from '../lib/verificationLoop'
 
 type ChatOutcome =
   | { content: string; provider: ProviderConfig; failed: ProviderAttempt[] }
@@ -1176,10 +1177,13 @@ export default function AgentChat() {
     let stalledRetried = false
     let reviewPass = 0
     let repairAttempted = false
+    let autoVerificationDone = false
     let latestReview: TeamReview = { verdict: 'approve', score: 0, issues: [], repairInstructions: '', usable: false }
     const toolRuns: ToolRun[] = []
     while (true) {
-      const responseContent = outcome.content
+      if (!outcome) return
+      const currentOutcome = outcome
+      const responseContent = currentOutcome.content
       setStreamingContent('')
 
       if (!hasToolBlock(responseContent)) {
@@ -1217,6 +1221,59 @@ export default function AgentChat() {
           continue
         }
         const cleaned = cleanResponse(responseContent)
+        const hasWriteTool = toolRuns.some((run) => ['write_file', 'edit_file', 'create_file', 'multi_file_edit', 'vscode_apply_edit', 'delete_file'].includes(run.name) && run.ok)
+        if (!autoVerificationDone && appSettings.autoVerifyFix === true && hasWriteTool && workspacePath) {
+          autoVerificationDone = true
+          const packageFile = await window.api.readFile(`${workspacePath.replace(/[\\/]+$/, '')}/package.json`).catch(() => null)
+          const verificationCommands = packageFile && 'content' in packageFile ? commandsFromPackageJson(packageFile.content) : []
+          if (verificationCommands.length > 0) {
+            addStepToTask(taskId, { id: `${Date.now()}-verification-plan`, type: 'thought', content: `Verification plan: ${verificationCommands.join(', ')} (up to 3 attempts)`, timestamp: Date.now() })
+            let latestOutcome: Extract<ChatOutcome, { content: string }> = currentOutcome
+            const verification = await runBoundedVerificationLoop(
+              verificationCommands,
+              async (command) => {
+                const result = await executeTool('run_command', { command, cwd: workspacePath }, taskId, activityRunId)
+                const ok = Boolean(result && !result.error)
+                const output = String(result?.result || result?.error || 'No verification output')
+                addStepToTask(taskId, { id: `${Date.now()}-verification-${command}`, type: ok ? 'observation' : 'error', content: `${command}: ${ok ? 'passed' : 'failed'}\n${output.slice(-1_200)}`, timestamp: Date.now() })
+                return { ok, output }
+              },
+              async ({ attempt, checks }) => {
+                const failureSummary = checks.map((check) => `${check.command}: ${check.output.slice(-1_200)}`).join('\n')
+                addStepToTask(taskId, { id: `${Date.now()}-verification-repair-${attempt}`, type: 'error', content: `Verification attempt ${attempt} failed; asking the agent to repair.\n${failureSummary}`, timestamp: Date.now() })
+                apiMessages = [
+                  ...apiMessages,
+                  ...(latestOutcome.content.trim() ? [{ role: 'assistant', content: latestOutcome.content }] : []),
+                  { role: 'user', content: `Automatic verification attempt ${attempt} failed. Fix the first failure using tools, then let me rerun verification. Evidence:\n${failureSummary}` },
+                ]
+                const repairedOutcome = await call()
+                if (!repairedOutcome) return false
+                latestOutcome = repairedOutcome
+                if (hasToolBlock(latestOutcome.content)) {
+                  const repairResult = await processToolCalls(latestOutcome.content, taskId, activityRunId, toolRuns)
+                  if (useStore.getState().cancelRequested) return false
+                  apiMessages = [
+                    ...apiMessages,
+                    { role: 'assistant', content: latestOutcome.content },
+                    { role: 'user', content: followUpMessage(repairResult || 'No repair tool call could be read from the response.') },
+                  ]
+                  const continuedOutcome = await call()
+                  if (!continuedOutcome) return false
+                  latestOutcome = continuedOutcome
+                }
+                outcome = latestOutcome
+                return true
+              },
+            )
+            outcome = latestOutcome
+            if (!verification.ok) {
+              finish('error', `Automatic verification stopped after ${verification.attempts} attempt${verification.attempts === 1 ? '' : 's'}. The last failure is shown in Tasks.`)
+              return
+            }
+            addStepToTask(taskId, { id: `${Date.now()}-verification-passed`, type: 'observation', content: `Verification passed after ${verification.attempts} attempt${verification.attempts === 1 ? '' : 's'}.`, timestamp: Date.now() })
+            continue
+          }
+        }
         if (teamEnabled && cleaned && problems.length === 0 && claims.length === 0) {
           const evidence = describeToolEvidence(toolRuns, teamBudget)
           addStepToTask(taskId, {
@@ -1230,7 +1287,7 @@ export default function AgentChat() {
               input: traceText(analystBriefForExecutor(analyst, teamProfile, specialistBriefs, teamBudget)),
               output: traceText(cleaned),
               evidence: traceText(evidence),
-              provider: outcome.provider.name,
+              provider: currentOutcome.provider.name,
             },
           })
           reviewPass++
@@ -1279,7 +1336,7 @@ export default function AgentChat() {
         }
         if (cleaned) addMessage({ id: `${Date.now()}-a${round}`, role: 'assistant', content: cleaned, timestamp: Date.now() })
         finish('done', problems.length > 0
-          ? unusableResponseNotice(problems, outcome.provider.name)
+          ? unusableResponseNotice(problems, currentOutcome.provider.name)
           : claims.length > 0 ? unverifiedClaimsNotice(claims) : undefined)
         return
       }
@@ -1307,7 +1364,7 @@ export default function AgentChat() {
       if (!outcome) return
       addTokens(0, Math.ceil(outcome.content.length / 4))
     }
-  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.strictGrounding, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
+  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
 
   const pumpQueryQueue = useCallback(() => {
     if (pumpingQueueRef.current) return

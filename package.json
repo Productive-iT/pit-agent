@@ -52,6 +52,7 @@
     "test:composer-e2e": "node tests/human/composer-add-menu.mjs",
     "test:agent-activity-e2e": "node tests/human/live-agent-activity.mjs",
     "test:parity-safety": "node tests/human/parity-safety.mjs",
+    "test:parity-core-e2e": "node tests/human/parity-core-loop.mjs",
     "test:theme-e2e": "node scripts/theme-electron-smoke.mjs",
     "test:theme-contrast": "node scripts/theme-contrast-e2e.mjs",
     "agent:evals": "node scripts/agent-evals.mjs",
