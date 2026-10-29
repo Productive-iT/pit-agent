@@ -11,7 +11,7 @@
 import { app, dialog, ipcMain } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { deleteConversation, isValidSessionId, listConversations, normalizeConversation, readConversation, saveConversation } from '../conversationStore'
+import { deleteConversation, isValidSessionId, listConversations, normalizeConversation, readConversation, redactSecrets, saveConversation } from '../conversationStore'
 import { loadConfiguredApiKeys } from './settings'
 import { APP_NAME } from '../../shared/brand'
 
@@ -46,17 +46,35 @@ export function registerConversationHandlers() {
     }
   })
 
-  ipcMain.handle('conversations:export', async (_event, id: string) => {
+  ipcMain.handle('conversations:export', async (_event, id: string, format: 'json' | 'markdown' = 'json') => {
     try {
       const existing = await readConversation(conversationsDir(), id)
       if (!existing) throw new Error('Conversation not found')
+      const safeFormat = format === 'markdown' ? 'markdown' : 'json'
+      const extension = safeFormat === 'markdown' ? 'md' : 'json'
       const chosen = await dialog.showSaveDialog({
         title: `Export ${APP_NAME} chat`,
-        defaultPath: `${existing.title.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 50) || 'vd-chat'}.json`,
-        filters: [{ name: 'JSON', extensions: ['json'] }],
+        defaultPath: `${existing.title.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 50) || 'vd-chat'}.${extension}`,
+        filters: safeFormat === 'markdown'
+          ? [{ name: 'Markdown', extensions: ['md'] }]
+          : [{ name: 'JSON', extensions: ['json'] }],
       })
       if (chosen.canceled || !chosen.filePath) return { cancelled: true }
-      await fs.promises.writeFile(chosen.filePath, JSON.stringify(existing, null, 2), 'utf-8')
+      const content = safeFormat === 'markdown'
+        ? [
+            `# ${redactSecrets(existing.title)}`,
+            '',
+            `Exported locally on ${new Date().toISOString()}.`,
+            '',
+            ...existing.messages.flatMap((message) => [
+              `## ${message.role === 'user' ? 'User' : message.role === 'assistant' ? APP_NAME : 'System'}`,
+              '',
+              redactSecrets(message.content),
+              '',
+            ]),
+          ].join('\n')
+        : JSON.stringify(existing, null, 2)
+      await fs.promises.writeFile(chosen.filePath, content, 'utf-8')
       return { success: true, path: chosen.filePath }
     } catch (err: any) {
       return { error: err.message }

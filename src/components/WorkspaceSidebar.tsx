@@ -17,6 +17,7 @@ const toolItems: Array<{ id: Panel; label: string; icon: string }> = [
   { id: 'git', label: 'Git changes', icon: '⑂' },
   { id: 'branches', label: 'Branches', icon: '⑇' },
   { id: 'tasks', label: 'Tasks', icon: '☑' },
+  { id: 'agents', label: 'Background agents', icon: '◎' },
   { id: 'vscode', label: 'VS Code bridge', icon: '⌘' },
   { id: 'terminal', label: 'Terminal', icon: '›_' },
   { id: 'help', label: 'Help', icon: '?' },

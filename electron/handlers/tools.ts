@@ -186,11 +186,6 @@ export function registerToolHandlers() {
           return { error: `Blocked destructive command: ${decision.destructiveCommandReason}. This command is never allowed.` }
         }
 
-        if (decision.destructiveCommandBlocked) {
-          audit('blocked', decision.destructiveCommandReason, decision.targets.length)
-          return { error: `Blocked destructive command: ${decision.destructiveCommandReason}. This command is never allowed.` }
-        }
-
         if (decision.restrictedCommandBlocked) {
           audit('blocked', decision.restrictedCommandReason, decision.targets.length)
           return { error: `Restricted command mode blocked this command: ${decision.restrictedCommandReason}. This is a command policy, not an OS sandbox.` }
