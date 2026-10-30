@@ -316,6 +316,9 @@ function sanitizeSharedState(next: SharedAppState): SharedAppState {
 // ─── App Lifecycle ────────────────────────────────────────────────────────
 
 app.whenReady().then(() => {
+  if (process.platform === 'darwin' && app.dock) {
+    try { app.dock.setIcon(resolveWindowIcon()) } catch { /* packaged resources may be unavailable during early startup */ }
+  }
   // Set Content Security Policy headers
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({

@@ -295,7 +295,7 @@ function writeIco(image, sizes) {
 }
 
 function writeIcns(image) {
-  const entries = [['ic07', 128], ['ic08', 256], ['ic09', 512], ['ic10', 1024]].map(([type, size]) => [type, encodePng(size, size, resample(image, size, size).pixels)])
+  const entries = [['ic04', 16], ['ic05', 32], ['ic06', 64], ['ic07', 128], ['ic08', 256], ['ic09', 512], ['ic10', 1024]].map(([type, size]) => [type, encodePng(size, size, resample(image, size, size).pixels)])
   const length = 8 + entries.reduce((total, [, png]) => total + 8 + png.length, 0)
   const header = Buffer.alloc(8)
   header.write('icns', 0, 4, 'ascii')
@@ -339,6 +339,10 @@ function main() {
   fs.writeFileSync(path.join(srcAssets, 'pit-logo.png'), encodePng(clean.width, clean.height, clean.pixels))
   fs.writeFileSync(path.join(srcAssets, 'pit-logo-trimmed.png'), encodePng(trimmed.width, trimmed.height, trimmed.pixels))
   fs.writeFileSync(path.join(build, 'icon.png'), encodePng(1024, 1024, mark.pixels))
+  const iconSizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024]
+  const iconDir = path.join(build, 'icons')
+  fs.mkdirSync(iconDir, { recursive: true })
+  for (const size of iconSizes) fs.writeFileSync(path.join(iconDir, `${size}x${size}.png`), encodePng(size, size, resample(mark, size, size).pixels))
   const ico = writeIco(mark, [16, 24, 32, 48, 64, 128, 256])
   fs.writeFileSync(path.join(build, 'icon.ico'), ico)
   fs.writeFileSync(path.join(build, 'icon.icns'), writeIcns(mark))
@@ -346,7 +350,7 @@ function main() {
   fs.writeFileSync(path.join(publicDir, 'favicon-64.png'), encodePng(64, 64, resample(mark, 64, 64).pixels))
   fs.writeFileSync(path.join(publicDir, 'favicon.ico'), ico)
   console.log(`Generated full logo ${clean.width}x${clean.height}, trimmed logo ${trimmed.width}x${trimmed.height}, and gears mark 1024x1024`)
-  console.log('Generated build/icon.png, build/icon.ico, build/icon.icns, and public favicon PNG/ICO assets')
+  console.log('Generated build/icon.png, build/icon.ico, build/icon.icns, build/icons/*.png, and public favicon PNG/ICO assets')
 }
 
 export { removeWhiteMatte }
