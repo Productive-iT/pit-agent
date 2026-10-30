@@ -6,14 +6,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useStore } from './store'
-import LeftRail from './components/LeftRail'
 import WorkspaceSidebar from './components/WorkspaceSidebar'
-import HistoryPane from './components/HistoryPane'
-import LauncherRail from './components/LauncherRail'
 import AgentChat from './components/AgentChat'
 import FileBrowser from './components/FileBrowser'
 import GitPanel from './components/GitPanel'
-import CodeEditor from './components/CodeEditor'
 import MultiTerminal from './components/MultiTerminal'
 import RightToolPanel from './components/RightToolPanel'
 import SettingsPanel from './components/SettingsPanel'
@@ -29,7 +25,7 @@ import BackgroundAgentsPanel from './components/BackgroundAgentsPanel'
 import SurfaceSwitch from './components/SurfaceSwitch'
 import AppMenuBar from './components/AppMenuBar'
 import CodeWorkspace from './components/CodeWorkspace'
-import { isTerminalPanelShortcut, mergeLayoutPreferences, normalizeLayoutPreferences, type LayoutPreferences, type RightPanelTab } from './lib/layoutPersistence'
+import { isTerminalPanelShortcut, mergeLayoutPreferences, normalizeLayoutPreferences, type LayoutPreferences } from './lib/layoutPersistence'
 import { initialSharedStateReady } from './lib/sharedStateSync'
 import type { Panel, SharedAppState } from './types'
 import { APP_NAME } from './lib/brand'
@@ -93,14 +89,13 @@ function applySharedState(snapshot: SharedAppState): void {
 export default function App() {
   const {
     setSettings, settings, workspacePath, setWorkspacePath, setProjectMemory, setProjectNotes, setWorkspaceRules,
-    selectedFile, activePanel,
+    activePanel,
     setIsRepo, setGitStatus, setFiles, setAllFiles, setRepoIndexStatus, setActivePanel, toggleCommandPalette,
     showCommandPalette, setShowCommandPalette,
   } = useStore()
   const resizeCleanup = useRef<(() => void) | null>(null)
   const layout = normalizeLayoutPreferences(settings.layout)
   const sidebarCollapsed = layout.sidebarCollapsed
-  const historyCollapsed = layout.historyCollapsed
   const launcherCollapsed = layout.launcherCollapsed
   const isIdeWindow = window.api.windowRole === 'ide'
   const codeMode = isIdeWindow
@@ -301,7 +296,6 @@ export default function App() {
     return <AgentChat />
   }
 
-  const showEditor = Boolean(selectedFile)
   const openFolder = async () => {
     const directory = await window.api.openDirectory()
     if (!directory) return
@@ -319,11 +313,10 @@ export default function App() {
     <div className="app-layout vd-app-shell">
       <CommandPalette />
       <PrerequisiteSetup />
-      {!codeMode && <LeftRail activePanel={activePanel} collapsed={layout.leftRailCollapsed} onToggle={() => updateLayout({ sidebarCollapsed: !sidebarCollapsed }, true)} onHome={() => setActivePanel('chat')} onSettings={() => setActivePanel('settings')} />}
-      {!codeMode && <div className="vd-sidebar-slot" style={{ width: sidebarCollapsed ? 36 : layout.sidebarWidth }}>
+      {!codeMode && activePanel !== 'settings' && <div className="vd-sidebar-slot" style={{ width: sidebarCollapsed ? 36 : layout.sidebarWidth }}>
         <WorkspaceSidebar collapsed={sidebarCollapsed} onToggle={() => updateLayout({ sidebarCollapsed: !sidebarCollapsed }, true)} onSettings={() => setActivePanel('settings')} onHelp={() => setActivePanel('help')} onShortcuts={() => toggleCommandPalette()} />
       </div>}
-      {!codeMode && <div className="vd-resize-handle vd-resize-sidebar" role="separator" aria-label="Resize workspace sidebar" onPointerDown={(event) => beginResize('sidebarWidth', event)} />}
+      {!codeMode && activePanel !== 'settings' && <div className="vd-resize-handle vd-resize-sidebar" role="separator" aria-label="Resize workspace sidebar" onPointerDown={(event) => beginResize('sidebarWidth', event)} />}
       <main className="main-content vd-main-shell">
         <header className="top-bar vd-topbar">
           {!codeMode && <AppMenuBar
@@ -343,29 +336,17 @@ export default function App() {
             }}
             onExit={() => window.close()}
           />}
-          {!codeMode && <div className="vd-top-tabs" role="tablist" aria-label="Open work surfaces">
-            <button className={activePanel === 'chat' ? 'active' : ''} role="tab" aria-selected={activePanel === 'chat'} onClick={() => setActivePanel('chat')}>Agent output</button>
-            {selectedFile && <button className={activePanel !== 'chat' ? 'active' : ''} role="tab" aria-selected={activePanel !== 'chat'} onClick={() => setActivePanel('files')} title={selectedFile}>{selectedFile.split(/[\\/]/).pop()}</button>}
-          </div>}
           <SurfaceSwitch />
         </header>
 
         {codeMode ? <CodeWorkspace layout={layout} onLayout={updateLayout} onOpenFolder={openFolder} onSettings={() => setActivePanel('settings')} onHelp={() => setActivePanel('help')} onCommandPalette={toggleCommandPalette} /> : <div className="vd-workspace-grid">
-          <section className="vd-primary-pane" aria-label="Primary workspace">
+          <section className={`vd-primary-pane ${activePanel === 'settings' ? 'vd-settings-full-page' : ''}`} aria-label="Primary workspace">
             <div className="vd-primary-content">
-              {activePanel === 'chat' ? (
-                <div className="vd-chat-editor-split">
-                  <div className={`vd-chat-column ${showEditor ? 'with-editor' : ''}`}>{renderPanel()}</div>
-                  {showEditor && <div className="vd-editor-column"><CodeEditor /></div>}
-                </div>
-              ) : renderPanel()}
+              {renderPanel()}
             </div>
           </section>
-          <div className="vd-resize-handle vd-resize-history" role="separator" aria-label="Resize session history" onPointerDown={(event) => beginResize('historyWidth', event)} />
-          <HistoryPane collapsed={historyCollapsed} style={{ width: historyCollapsed ? 36 : layout.historyWidth }} onToggle={() => updateLayout({ historyCollapsed: !historyCollapsed }, true)} />
-          {!launcherCollapsed && <LauncherRail activePanel={layout.rightPanelTab} onSelect={(tab: RightPanelTab) => updateLayout({ rightPanelTab: tab }, true)} />}
-          {!launcherCollapsed && <RightToolPanel tab={layout.rightPanelTab} width={layout.rightPanelWidth} onTab={(tab) => updateLayout({ rightPanelTab: tab }, true)} onCollapse={() => updateLayout({ launcherCollapsed: true }, true)} onResizeStart={(event) => beginResize('rightPanelWidth', event)} />}
-          {launcherCollapsed && <button className="vd-launcher-expand" aria-label="Expand launcher" title="Expand launcher" onClick={() => updateLayout({ launcherCollapsed: false }, true)}>‹</button>}
+          {activePanel !== 'settings' && !launcherCollapsed && <RightToolPanel tab={layout.rightPanelTab} width={layout.rightPanelWidth} onTab={(tab) => updateLayout({ rightPanelTab: tab }, true)} onCollapse={() => updateLayout({ launcherCollapsed: true }, true)} onResizeStart={(event) => beginResize('rightPanelWidth', event)} />}
+          {activePanel !== 'settings' && launcherCollapsed && <button className="vd-launcher-expand" aria-label="Open tools panel" title="Open tools panel" onClick={() => updateLayout({ launcherCollapsed: false }, true)}>&lt;</button>}
         </div>}
       </main>
     </div>

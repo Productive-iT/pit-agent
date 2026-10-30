@@ -25,7 +25,7 @@ describe('layout persistence', () => {
       terminalHeight: 999999,
       historyCollapsed: false,
     })
-    expect(corrupt.sidebarWidth).toBe(260)
+    expect(corrupt.sidebarWidth).toBe(240)
     expect(corrupt.historyWidth).toBe(220)
     expect(corrupt.rightPanelWidth).toBe(340)
     expect(corrupt.terminalHeight).toBe(480)

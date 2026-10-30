@@ -35,6 +35,7 @@ export default function CommandPalette() {
     workspacePath, setWorkspacePath, toggleTerminal,
     clearMessages,
     settings, toggleCommandPalette,
+    requestSettingsPage,
   } = useStore()
 
   const [query, setQuery] = useState('')
@@ -57,8 +58,8 @@ export default function CommandPalette() {
     { id: 'panel-sessions', label: 'Go to Chat History', category: 'Navigation', icon: '💾', action: () => { setActivePanel('sessions'); setShowCommandPalette(false) } },
     { id: 'git-status', label: 'Show Git Status', category: 'Git', icon: '📊', shortcut: 'Ctrl+Shift+G', action: () => { setActivePanel('git'); setShowCommandPalette(false) } },
     { id: 'active-provider', label: `Active Model: ${settings.providers.find(p => p.id === settings.activeProvider)?.name || settings.activeProvider}`, category: 'Agent', icon: '🤖', action: () => { setActivePanel('settings'); setShowCommandPalette(false) } },
-    ...SETTINGS_COMMANDS.map((item) => ({ ...item, action: () => { setActivePanel('settings'); setShowCommandPalette(false) } })),
-  ], [settings, workspacePath])
+    ...SETTINGS_COMMANDS.map((item) => ({ ...item, action: () => { const page = item.category.replace(/^Settings · /, '') as any; requestSettingsPage(page); setActivePanel('settings'); setShowCommandPalette(false) } })),
+  ], [settings, workspacePath, requestSettingsPage])
 
   // File results
   const fileResults = useMemo(() => {
@@ -98,10 +99,7 @@ export default function CommandPalette() {
   // Keyboard shortcut to open
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'p' || e.key === 'k')) {
-        e.preventDefault()
-        toggleCommandPalette()
-      }
+      // App owns Ctrl+K/Ctrl+P so the shortcut cannot toggle the palette twice.
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'P') {
         e.preventDefault()
         setMode('commands')

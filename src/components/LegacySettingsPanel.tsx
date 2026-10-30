@@ -60,7 +60,7 @@ function providerStatusLabel(provider: ProviderConfig): string {
   return localProviderHasHealthEvidence(provider) ? 'Local provider verified' : 'Configured · not verified'
 }
 
-export default function SettingsPanel() {
+export default function ModelsSettingsPanel() {
   const { settings, setSettings, workspacePath, setWorkspacePath, setCurrentDirectory, projectMemory, setProjectMemory, workspaceRules } = useStore()
   const [editing, setEditing] = useState<ProviderConfig | null>(null)
   const [apiKeyInput, setApiKeyInput] = useState('')

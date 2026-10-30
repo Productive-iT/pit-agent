@@ -15,7 +15,7 @@ import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePref
 import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
 import { mergeImportedSettings, withoutApiKeys } from '../lib/providers'
 import { maskProviderForRenderer } from '../lib/providerKeys'
-import LegacySettingsPanel from './LegacySettingsPanel'
+import ModelsSettingsPanel from './LegacySettingsPanel'
 import './settingsPanel.css'
 
 type Row = SettingsSearchItem & { control: ReactNode; group: string }
@@ -111,11 +111,11 @@ export default function SettingsPanel() {
     addRow(rows, 'Agents', 'Custom roles', label, 'Optional instructions for this agent role.', <textarea aria-label={label} value={settings.teamProfile?.[role] || ''} rows={2} onChange={(event) => { void save({ teamProfile: { ...settings.teamProfile, [role]: event.target.value } }) }} />)
   }
 
-  addRow(rows, 'Models', 'Provider catalog', 'Providers and API keys', 'Configure cloud providers and local OpenAI-compatible models. Keys stay in the OS credential store.', <button onClick={() => { setPage('Models'); setQuery('') }}>Open catalog</button>)
-  for (const provider of settings.providers) addRow(rows, 'Models', 'Provider catalog', provider.name, `Model: ${provider.model}. Configure key, endpoint, and live models in the catalog.`, <button onClick={() => { setPage('Models'); setQuery('') }}>Open catalog</button>)
+  addRow(rows, 'Models', 'Provider catalog', 'Providers and API keys', 'Configure cloud providers and local OpenAI-compatible models. Keys stay in the OS credential store.', <span>Configure below</span>)
+  for (const provider of settings.providers) addRow(rows, 'Models', 'Provider catalog', provider.name, `Model: ${provider.model}. Configure key, endpoint, and live models below.`, <span>Configure below</span>)
   addRow(rows, 'Models', 'Model policy', 'Allow paid models', 'Include paid IDs alongside tagged free models in Auto.', toggle('allowPaidModels', 'Allow paid models'))
   addRow(rows, 'Models', 'Model policy', 'Response effort', 'Default reasoning effort for agent replies.', select('responseEffort', 'Response effort', settings.responseEffort || 'medium', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]))
-  addRow(rows, 'Models', 'Model policy', 'Local pricing table', 'Edit local cost estimates in the provider catalog.', <button onClick={() => { setPage('Models'); setQuery('') }}>Open catalog</button>)
+  addRow(rows, 'Models', 'Model policy', 'Local pricing table', 'Edit local cost estimates in the provider cards below.', <span>Configure below</span>)
 
   addRow(rows, 'MCP', 'Servers', 'Enable MCP servers', 'Connect only to servers you configure. Off by default.', <input type="checkbox" aria-label="Enable MCP servers" checked={settings.mcp?.enabled === true} onChange={(event) => { void save({ mcp: normalizeMcpSettings({ ...settings.mcp, enabled: event.target.checked }) }) }} />)
 
@@ -209,7 +209,7 @@ export default function SettingsPanel() {
     </aside>
     <main className="pit-settings-main">
       <header><h2>{query ? 'Search results' : page}</h2>{query && <p>{results.length} matching settings across all pages</p>}</header>
-      {page === 'Models' && !query && <div className="pit-settings-models"><LegacySettingsPanel /></div>}
+      {page === 'Models' && !query && <div className="pit-settings-models"><ModelsSettingsPanel /></div>}
       {grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
       {page === 'MCP' && !query && <Card title="Configured servers">
         {(settings.mcp?.servers || []).map((server) => <div className="pit-mcp-server" key={server.id}>
