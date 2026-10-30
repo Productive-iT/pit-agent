@@ -134,6 +134,12 @@ contextBridge.exposeInMainWorld('api', {
   saveSettings: (settings: any) => invokeWithTimeout('settings:save', settings),
   ollamaModels: () => invokeWithTimeout('ollama:models'),
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => invokeWithTimeout('ollama:pullSmallModel', request),
+  connectorCatalog: () => invokeWithTimeout('connectors:catalog'),
+  connectorState: () => invokeWithTimeout('connectors:state'),
+  connectorConnect: (id: string) => invokeWithTimeout('connectors:connect', id),
+  connectorDisconnect: (id: string) => invokeWithTimeout('connectors:disconnect', id),
+  connectorTest: (id: string) => invokeWithTimeout('connectors:test', id),
+  connectorLogs: (id: string) => invokeWithTimeout('connectors:logs', id),
 
   // ═══ AI ════════════════════════════════════════════════════════════════════════
   // Streaming chat completions, per-key model discovery, cancellation

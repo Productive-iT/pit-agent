@@ -146,6 +146,8 @@ export interface Settings extends DataToolSettings {
   hunkReviewEnabled?: boolean
   /** Opt-in MCP registry; server definitions never contain credentials. */
   mcp?: McpSettings
+  /** Opt-in connector catalog state; credentials are never part of settings. */
+  connectors?: { enabled?: boolean; installed?: string[]; connected?: string[] }
   /** System and PIT Brand follow the operating system's light/dark appearance. */
   theme?: ThemePreference
   /** Versioned, per-workspace user-maintained notes. */
