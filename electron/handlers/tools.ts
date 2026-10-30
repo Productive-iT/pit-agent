@@ -163,6 +163,14 @@ export function registerToolHandlers() {
         audit('requested')
         const commandPolicy = { commandAllowlist: policySettings.commandAllowlist, neverRunCommands: policySettings.neverRunCommands }
         const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
+        if (tool.name === 'mcp_call_tool') {
+          const innerName = String(tool.args.toolName || '').toLowerCase()
+          const destructive = /(?:send|create|update|delete|post|write)/i.test(innerName)
+          const policyKey = `${String(tool.args.serverId || '')}:${String(tool.args.toolName || '')}`
+          const explicitlyAllowed = Array.isArray(policySettings.mcpToolAllowlist) && policySettings.mcpToolAllowlist.includes(policyKey)
+          if (destructive && !explicitlyAllowed) { decision.needsApproval = true; decision.reason = 'This MCP tool may write, send, or delete data and requires approval.' }
+          if (explicitlyAllowed) decision.needsApproval = false
+        }
 
         // Capability flags are checked before an approval prompt so an opt-out
         // cannot accidentally turn into a confusing approval request.

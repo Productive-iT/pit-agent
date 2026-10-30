@@ -298,6 +298,7 @@ export function registerSettingsHandlers() {
         permissionMode: settings.permissionMode === 'ask-all-writes' ? 'always' : settings.permissionMode === 'trusted' ? 'auto' : settings.permissionMode,
         commandAllowlist: Array.isArray(settings.commandAllowlist) ? settings.commandAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
         neverRunCommands: Array.isArray(settings.neverRunCommands) ? settings.neverRunCommands.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
+        mcpToolAllowlist: Array.isArray(settings.mcpToolAllowlist) ? settings.mcpToolAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
         browserToolEnabled: settings.browserToolEnabled === true,
         setupChecklistDismissed: settings.setupChecklistDismissed === true,
         workspaceRulesEnabled: settings.workspaceRulesEnabled === true,

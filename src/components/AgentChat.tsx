@@ -61,6 +61,7 @@ import {
   type ComposerMenuItem,
 } from '../lib/composerAddMenu'
 import { buildContextMentionItems } from '../lib/contextMentions'
+import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
 import { commandsFromPackageJson, runBoundedVerificationLoop } from '../lib/verificationLoop'
 
 type ChatOutcome =
@@ -552,6 +553,7 @@ export default function AgentChat() {
   const [contextDismissed, setContextDismissed] = useState(false)
   const [showProjectNotes, setShowProjectNotes] = useState(false)
   const [notesDraft, setNotesDraft] = useState(projectNotes)
+  const [chatConnectors, setChatConnectors] = useState<Record<string, boolean>>({})
   useEffect(() => setNotesDraft(projectNotes), [projectNotes])
   const composerItems: ComposerMenuItem[] = [
     ...getComposerMenuItems(AGENT_TOOLS.map((tool) => tool.name)),
@@ -561,6 +563,10 @@ export default function AgentChat() {
     })),
     { id: 'mcp-output', section: 'tools', label: 'MCP · Show output', description: 'Inspect the latest MCP connection output', icon: '▤' },
     { id: 'mcp-manage', section: 'tools', label: 'MCP · Manage servers', description: 'Open Settings → MCP', icon: '↗' },
+    ...CONNECTOR_CATALOG.filter((connector) => appSettings.connectors?.connected?.includes(connector.id)).map((connector) => ({
+      id: `connector:${connector.id}`, section: 'tools' as const, label: `Connector · ${connector.name}`,
+      description: chatConnectors[connector.id] ? 'Enabled for this chat' : 'Enable for this chat', icon: connector.icon,
+    })),
   ]
   const contextMenuItems: ComposerMenuItem[] = buildContextMentionItems(allFiles, workspacePath, addMenuQuery)
     .map((file) => ({
@@ -572,7 +578,7 @@ export default function AgentChat() {
       hint: file.path,
     }))
   const visibleComposerItems = filterComposerItems(
-    addMenuTrigger === 'at' ? contextMenuItems : composerItems,
+    addMenuTrigger === 'at' ? [...contextMenuItems, ...composerItems.filter((item) => item.id.startsWith('connector:'))] : composerItems,
     addMenuTrigger === 'at' ? '' : addMenuQuery,
   )
 
@@ -664,6 +670,13 @@ export default function AgentChat() {
     }
     if (item.id === 'mcp-output') {
       setVoiceStatus('MCP output is shown in Settings → MCP after testing a server.')
+      closeAddMenu()
+      return
+    }
+    if (item.id.startsWith('connector:')) {
+      const id = item.id.slice('connector:'.length)
+      setChatConnectors((current) => ({ ...current, [id]: !current[id] }))
+      if (addMenuTrigger === 'at') setInput((value) => `${value.replace(/@[^\s]*$/, '')}@${id} `)
       closeAddMenu()
       return
     }

@@ -1,7 +1,10 @@
-import { ipcMain, safeStorage, app } from 'electron'
+import { ipcMain, safeStorage, app, shell } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import http from 'node:http'
+import { randomBytes } from 'node:crypto'
 import { CONNECTOR_CATALOG } from '../../src/lib/connectorsCatalog'
+import { buildOAuthAuthorizationUrl, createPkcePair, discoverOAuthServer, exchangeOAuthCode, registerOAuthClient, revokeOAuthToken, refreshOAuthToken } from '../../src/lib/oauthPkce'
 
 const tokenFile = () => path.join(app.getPath('userData'), 'connector-tokens.enc')
 async function readTokens(): Promise<Record<string, string>> {
@@ -16,6 +19,13 @@ async function writeTokens(tokens: Record<string, string>) {
   await fs.mkdir(path.dirname(tokenFile()), { recursive: true })
   await fs.writeFile(tokenFile(), safeStorage.encryptString(JSON.stringify(tokens)).toString('base64'), 'utf8')
 }
+async function refreshStoredToken(id: string): Promise<string | undefined> {
+  const tokens = await readTokens(); const raw = tokens[id]; if (!raw) return undefined
+  const current = JSON.parse(raw) as { accessToken: string; refreshToken?: string; expiresAt?: number; tokenEndpoint?: string; clientId?: string }
+  if (!current.refreshToken || !current.tokenEndpoint || (current.expiresAt || 0) > Date.now() + 60_000) return current.accessToken
+  const next = await refreshOAuthToken(current.tokenEndpoint, current.refreshToken, current.clientId || 'pit-agent-local')
+  tokens[id] = JSON.stringify({ ...current, accessToken: next.access_token, refreshToken: next.refresh_token || current.refreshToken, expiresAt: Date.now() + (next.expires_in || 3600) * 1000 }); await writeTokens(tokens); return next.access_token
+}
 
 export function registerConnectorHandlers() {
   ipcMain.handle('connectors:catalog', () => CONNECTOR_CATALOG)
@@ -24,9 +34,32 @@ export function registerConnectorHandlers() {
     return Object.keys(tokens).map((id) => ({ id, connected: true }))
   })
   ipcMain.handle('connectors:disconnect', async (_event, id: string) => {
-    const tokens = await readTokens(); delete tokens[id]; await writeTokens(tokens); return { success: true }
+    const tokens = await readTokens(); const token = tokens[id]
+    if (token) { try { const parsed = JSON.parse(token) as { revokeEndpoint?: string; accessToken?: string; clientId?: string }; if (parsed.revokeEndpoint && parsed.accessToken) await revokeOAuthToken(parsed.revokeEndpoint, parsed.accessToken, parsed.clientId || 'pit-agent') } catch { /* revoke best effort; local wipe is authoritative */ } }
+    delete tokens[id]; await writeTokens(tokens); return { success: true }
   })
-  ipcMain.handle('connectors:connect', async (_event, id: string) => ({ success: false, error: `Configure an OAuth MCP endpoint for ${id} before connecting.` }))
-  ipcMain.handle('connectors:test', async (_event, id: string) => ({ success: true, id, message: 'Connector test completed without exposing credentials.' }))
+  ipcMain.handle('connectors:connect', async (_event, id: string, endpoint?: string) => {
+    if (!endpoint) return { success: false, error: `Configure an OAuth MCP endpoint for ${id} before connecting.` }
+    try {
+      const metadata = await discoverOAuthServer(endpoint)
+      const server = http.createServer()
+      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => resolve()) })
+      const address = server.address(); if (!address || typeof address === 'string') throw new Error('Could not open loopback redirect')
+      const redirectUri = `http://127.0.0.1:${address.port}/callback`; const state = randomBytes(24).toString('base64url'); const pkce = createPkcePair()
+      const client = metadata.registration_endpoint ? await registerOAuthClient(metadata.registration_endpoint, redirectUri) : { client_id: 'pit-agent-local' }
+      const authorizationUrl = buildOAuthAuthorizationUrl({ authorizationEndpoint: metadata.authorization_endpoint, clientId: client.client_id, redirectUri, state, challenge: pkce.challenge, scope: Array.isArray((metadata as any).scopes_supported) ? (metadata as any).scopes_supported.join(' ') : undefined })
+      const callback = new Promise<URL>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('OAuth authorization timed out')), 120_000)
+        server.on('request', (request, response) => { const url = new URL(request.url || '/', redirectUri); if (url.pathname !== '/callback') { response.statusCode = 404; response.end(); return } if (url.searchParams.get('state') !== state) { response.statusCode = 400; response.end('Invalid state'); reject(new Error('OAuth state mismatch')); return } response.end('You can return to PIT Agent.'); clearTimeout(timer); resolve(url) })
+      })
+      await shell.openExternal(authorizationUrl)
+      const result = await callback; server.close()
+      const code = result.searchParams.get('code'); if (!code) throw new Error(result.searchParams.get('error') || 'OAuth authorization failed')
+      const token = await exchangeOAuthCode(metadata.token_endpoint, code, pkce.verifier, client.client_id, redirectUri)
+      const tokens = await readTokens(); tokens[id] = JSON.stringify({ accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: Date.now() + (token.expires_in || 3600) * 1000, tokenEndpoint: metadata.token_endpoint, revokeEndpoint: metadata.revocation_endpoint, clientId: client.client_id }); await writeTokens(tokens)
+      return { success: true, accountLabel: 'Connected account' }
+    } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'OAuth connection failed.' } }
+  })
+  ipcMain.handle('connectors:test', async (_event, id: string) => { try { await refreshStoredToken(id); return { success: true, id, message: 'Connector test completed without exposing credentials.' } } catch (error) { return { success: false, id, error: error instanceof Error ? error.message : 'Connector test failed.' } } })
   ipcMain.handle('connectors:logs', async (_event, id: string) => ({ id, entries: ['Credential values are redacted.'] }))
 }

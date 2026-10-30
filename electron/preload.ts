@@ -136,7 +136,7 @@ contextBridge.exposeInMainWorld('api', {
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => invokeWithTimeout('ollama:pullSmallModel', request),
   connectorCatalog: () => invokeWithTimeout('connectors:catalog'),
   connectorState: () => invokeWithTimeout('connectors:state'),
-  connectorConnect: (id: string) => invokeWithTimeout('connectors:connect', id),
+  connectorConnect: (id: string, endpoint?: string) => invokeWithTimeout('connectors:connect', id, endpoint),
   connectorDisconnect: (id: string) => invokeWithTimeout('connectors:disconnect', id),
   connectorTest: (id: string) => invokeWithTimeout('connectors:test', id),
   connectorLogs: (id: string) => invokeWithTimeout('connectors:logs', id),
@@ -366,6 +366,12 @@ export type ElectronAPI = {
   loadSettings: () => Promise<Settings>
   saveSettings: (settings: Settings) => Promise<{ success: boolean } | { error: string }>
   ollamaModels: () => Promise<{ models: string[] } | { error: string }>
+  connectorCatalog: () => Promise<any[]>
+  connectorState: () => Promise<Array<{ id: string; connected: boolean }>>
+  connectorConnect: (id: string, endpoint?: string) => Promise<{ success: boolean; accountLabel?: string; error?: string }>
+  connectorDisconnect: (id: string) => Promise<{ success: boolean; error?: string }>
+  connectorTest: (id: string) => Promise<{ success: boolean; id: string; message?: string; error?: string }>
+  connectorLogs: (id: string) => Promise<{ id: string; entries: string[] }>
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => Promise<{ success: true } | { error: string }>
   aiChat: (config: { provider: string; apiKey: string; baseUrl: string; model: string; messages: any[]; stream?: boolean; autoSelect?: boolean; knownModels?: string[]; modelPerformance?: Record<string, unknown>; taskKind?: string; modelBudget?: 'cheap' | 'balanced' | 'strong'; preferFreeModels?: boolean }) =>
     Promise<AiChatResult>
