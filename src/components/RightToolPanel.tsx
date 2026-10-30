@@ -7,6 +7,7 @@ import MultiTerminal from './MultiTerminal'
 import SearchResults from './SearchResults'
 import TaskPanel from './TaskPanel'
 import VsCodeBridgePanel from './VsCodeBridgePanel'
+import { useEffect, useState } from 'react'
 
 type RightToolPanelProps = {
   tab: RightPanelTab
@@ -16,17 +17,19 @@ type RightToolPanelProps = {
   onResizeStart: (event: React.PointerEvent) => void
 }
 
-const tabs: Array<{ id: RightPanelTab; label: string; shortLabel: string }> = [
-  { id: 'browser', label: 'Search results', shortLabel: 'Search' },
-  { id: 'terminal', label: 'Terminal', shortLabel: 'Term' },
-  { id: 'files', label: 'Files', shortLabel: 'Files' },
-  { id: 'changes', label: 'Changes', shortLabel: 'Git' },
-  { id: 'vscode', label: 'VS Code bridge', shortLabel: 'VS' },
-  { id: 'tasks', label: 'Tasks', shortLabel: 'Tasks' },
+const tabs: Array<{ id: RightPanelTab; label: string; shortLabel: string; icon: string }> = [
+  { id: 'browser', label: 'Search', shortLabel: 'Search', icon: '⌕' },
+  { id: 'terminal', label: 'Terminal', shortLabel: 'Term', icon: '›_' },
+  { id: 'files', label: 'Files', shortLabel: 'Files', icon: '□' },
+  { id: 'changes', label: 'Changes', shortLabel: 'Git', icon: '↕' },
+  { id: 'web', label: 'Browser', shortLabel: 'Web', icon: '◎' },
+  { id: 'vscode', label: 'VS Code', shortLabel: 'VS', icon: '⌘' },
+  { id: 'tasks', label: 'Tasks', shortLabel: 'Tasks', icon: '☷' },
 ]
 
 function contentFor(tab: RightPanelTab, selectedFile: string | null) {
   if (tab === 'browser') return <SearchResults />
+  if (tab === 'web') return <SearchResults />
   if (tab === 'terminal') return <MultiTerminal />
   if (tab === 'files') return <div className="vd-right-files-view"><FileBrowser />{selectedFile && <CodeEditor />}</div>
   if (tab === 'changes') return <GitPanel />
@@ -36,6 +39,8 @@ function contentFor(tab: RightPanelTab, selectedFile: string | null) {
 
 export default function RightToolPanel({ tab, onTab, onCollapse, width, onResizeStart }: RightToolPanelProps) {
   const selectedFile = useStore((state) => state.selectedFile)
+  const [narrow, setNarrow] = useState(width < 300)
+  useEffect(() => setNarrow(width < 300), [width])
   const current = tabs.find((item) => item.id === tab) || tabs[0]
   return (
     <aside className="vd-right-tools" style={{ width }} aria-label="Right tools area">
@@ -48,7 +53,7 @@ export default function RightToolPanel({ tab, onTab, onCollapse, width, onResize
         <div className="vd-right-panel-tabs" role="tablist" aria-label="Right tools">
           {tabs.map((item) => (
             <button key={item.id} role="tab" aria-selected={tab === item.id} aria-label={item.label} title={item.label} className={tab === item.id ? 'active' : ''} onClick={() => onTab(item.id)}>
-              {item.shortLabel}
+              <span aria-hidden="true">{item.icon}</span><span>{narrow ? item.shortLabel : item.label}</span>
             </button>
           ))}
         </div>

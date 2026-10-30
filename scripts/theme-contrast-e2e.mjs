@@ -202,6 +202,17 @@ try {
     if (index === 0) await verifyLoadedLogos()
     await page.screenshot({ path: path.join(output, `${testCase.id}-agent.png`) })
     await audit(testCase.id, 'agent-and-composer')
+    const toolsButton = page.getByRole('button', { name: 'Open tools panel', exact: true })
+    if (await toolsButton.count()) {
+      await toolsButton.click()
+      await page.getByRole('tab', { name: 'Terminal', exact: true }).click()
+      await audit(testCase.id, 'right-panel-terminal-open')
+      if (testCase.id === 'dark' || testCase.id === 'light') await page.screenshot({ path: path.join(output, `${testCase.id}-right-terminal.png`) })
+      await page.getByRole('tab', { name: 'Files', exact: true }).click()
+      await audit(testCase.id, 'right-panel-files-open')
+      if (testCase.id === 'dark' || testCase.id === 'light') await page.screenshot({ path: path.join(output, `${testCase.id}-right-files.png`) })
+      await page.getByRole('button', { name: 'Collapse right tools', exact: true }).click()
+    }
     if (['dark', 'pink-dark', 'pit-brand-light', 'pit-brand-dark'].includes(testCase.id)) {
       await page.screenshot({ path: path.join(output, `logo-${testCase.id}.png`) })
     }
