@@ -199,6 +199,7 @@
         "dmg",
         "zip"
       ],
+      "icon": "build/icon.icns",
       "category": "public.app-category.developer-tools",
       "darkModeSupport": true
     },
@@ -216,8 +217,11 @@
         "AppImage",
         "deb"
       ],
-      "icon": "build/icon.png",
+      "icon": "build/icons",
       "category": "Development"
+    },
+    "dmg": {
+      "icon": "build/icon.icns"
     },
     "nsis": {
       "oneClick": false,
