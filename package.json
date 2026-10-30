@@ -49,7 +49,7 @@
     "test:coverage": "vitest run --coverage",
     "test:reliability": "vitest run electron/__tests__/reliability.test.ts electron/__tests__/archiveStore.test.ts electron/__tests__/diagnostics.test.ts",
     "lint": "tsc --noEmit",
-    "smoke": "npm run build && node scripts/smoke.mjs && node scripts/connector-smoke.mjs",
+    "smoke": "npm run build && node scripts/smoke.mjs && node scripts/connector-smoke.mjs && node scripts/connector-electron-e2e.mjs",
     "test:composer-e2e": "node tests/human/composer-add-menu.mjs",
     "test:agent-activity-e2e": "node tests/human/live-agent-activity.mjs",
     "test:parity-safety": "node tests/human/parity-safety.mjs",
