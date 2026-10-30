@@ -444,14 +444,22 @@ try {
   let screenshotInfo = null
   try { screenshotInfo = JSON.parse(browserShot?.result || '') } catch {}
   check('browser tool opens and reads a local page', enabledBrowser?.success && openedBrowser?.result?.includes('Browser opened') && browserText?.result?.includes('SMOKE-BROWSER-TITLE') && browserText?.result?.includes('SMOKE-BROWSER-BODY'))
-  check('browser tool captures a bounded workspace screenshot', screenshotInfo?.operation === 'screenshot' && screenshotInfo.width === 640 && fs.existsSync(path.join(workspace, screenshotInfo.path)))
+  const screenshotDetail = screenshotInfo?.operation === 'screenshot'
+    ? (fs.existsSync(path.join(workspace, screenshotInfo.path)) ? `${screenshotInfo.width}x${screenshotInfo.height} ${screenshotInfo.path}` : `missing file ${screenshotInfo.path}`)
+    : (browserShot?.error || String(browserShot?.result || '').slice(0, 180) || 'no screenshot result')
+  check('browser tool captures a bounded workspace screenshot', screenshotInfo?.operation === 'screenshot' && screenshotInfo.width === 640 && !!screenshotInfo.path && fs.existsSync(path.join(workspace, screenshotInfo.path)), screenshotDetail)
   await a.evaluate(`window.api.loadSettings().then(s => window.api.saveSettings({ ...s, workspacePath: ${JSON.stringify(workspace)}, browserToolEnabled: false, ocrToolEnabled: true }))`)
-  const ocr = screenshotInfo?.path
+  const ocr = screenshotInfo?.path && fs.existsSync(path.join(workspace, screenshotInfo.path))
     ? await a.evaluate(`window.api.toolExecute({ name: 'ocr_image', args: { path: ${JSON.stringify(screenshotInfo.path)} }, workspace: ${JSON.stringify(workspace)}, sessionId: 'ocr-smoke' })`)
     : null
+  const ocrDetail = !screenshotInfo?.path
+    ? 'skipped: browser screenshot did not produce a workspace path (OCR depends on that capture)'
+    : (ocr?.error
+      ? `${ocr.error} (if language data/tesseract: check assets/tessdata/eng.traineddata; offline OCR never downloads)`
+      : String(ocr?.result || '').slice(0, 120))
   check('offline OCR uses bundled English data without a language_path',
-    !ocr?.error && /SMOKE[- ]BROWSER/i.test(ocr?.result || ''),
-    ocr?.error || String(ocr?.result || '').slice(0, 120))
+    !!ocr && !ocr?.error && /SMOKE[- ]BROWSER/i.test(ocr?.result || ''),
+    ocrDetail)
   await a.evaluate(`window.api.loadSettings().then(s => window.api.saveSettings({ ...s, workspacePath: ${JSON.stringify(workspace)}, browserToolEnabled: false, ocrToolEnabled: false }))`)
 
   const terminal = await a.evaluate(`window.api.terminalCreate('smoke-terminal', ${JSON.stringify(workspace)})`)
@@ -842,7 +850,8 @@ try {
     }
   }
 
-  check('real user data folder untouched', stamp(realDir) === realBefore, realDir)
+  const realAfter = stamp(realDir)
+  check('real user data folder untouched', realAfter === realBefore, realAfter === realBefore ? realDir : `${realDir} changed during smoke (before=${realBefore} after=${realAfter}); another PIT Agent/Electron process or OS background writer may have touched the real profile — not a product regression by itself`)
 } catch (e) {
   check('smoke run completed', false, e.message)
 } finally {
