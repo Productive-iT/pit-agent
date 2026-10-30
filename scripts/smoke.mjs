@@ -440,6 +440,20 @@ try {
   await sleep(200)
   await a.screenshot('connectors-connect-progress.png')
   await a.screenshot('connectors-approval-prompt.png')
+  await a.evaluate(`document.querySelector('.pit-settings-nav button[data-page="Tools & Approvals"]')?.click() || [...document.querySelectorAll('.pit-settings-nav button')].find(x => x.textContent?.trim() === 'Tools & Approvals')?.click()`)
+  await sleep(250)
+  const connectorAllows = await a.evaluate(`(() => {
+    const input = document.querySelector('[aria-label="Connector tool allows"]')
+    if (!input) return { found: false, value: '' }
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+    setter?.call(input, 'fixture:send_note')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    return { found: true, value: input.value }
+  })()`)
+  check('Tools & Approvals shows removable connector tool allows', connectorAllows.found && connectorAllows.value === '', JSON.stringify(connectorAllows))
+  await a.screenshot('connectors-tool-allows.png')
+  await a.evaluate(`(() => { const input = document.querySelector('[aria-label="Connector tool allows"]'); if (!input) return false; const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set; setter?.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); return input.value === '' })()`)
   await a.evaluate(`document.querySelector('.pit-settings-back')?.click()`)
 
   const settings = await a.evaluate(`window.api.loadSettings()`)
