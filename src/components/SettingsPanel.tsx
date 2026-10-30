@@ -15,7 +15,7 @@ import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePref
 import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
 import { mergeImportedSettings, withoutApiKeys } from '../lib/providers'
 import { maskProviderForRenderer } from '../lib/providerKeys'
-import ModelsSettingsPanel from './LegacySettingsPanel'
+import ModelsNativePage from './ModelsNativePage'
 import './settingsPanel.css'
 
 type Row = SettingsSearchItem & { control: ReactNode; group: string }
@@ -209,8 +209,7 @@ export default function SettingsPanel() {
     </aside>
     <main className="pit-settings-main">
       <header><h2>{query ? 'Search results' : page}</h2>{query && <p>{results.length} matching settings across all pages</p>}</header>
-      {page === 'Models' && !query && <div className="pit-settings-models"><ModelsSettingsPanel /></div>}
-      {grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
+      {page === 'Models' && !query ? <ModelsNativePage /> : grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
       {page === 'MCP' && !query && <Card title="Configured servers">
         {(settings.mcp?.servers || []).map((server) => <div className="pit-mcp-server" key={server.id}>
           <div className="pit-settings-row-copy"><strong>{server.name} {mcpErrors[server.id] && <em role="alert">Error</em>}</strong><span>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url}</span></div>

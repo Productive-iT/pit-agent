@@ -1,5 +1,5 @@
 export type WorkingMode = 'plan' | 'build' | 'multitask' | 'ask' | 'review' | 'debug'
-export type RightPanelTab = 'browser' | 'terminal' | 'files' | 'changes' | 'vscode' | 'tasks'
+export type RightPanelTab = 'browser' | 'terminal' | 'files' | 'changes' | 'web' | 'vscode' | 'tasks'
 
 export interface LayoutPreferences {
   version: 1
@@ -31,7 +31,7 @@ const clamp = (value: unknown, min: number, max: number, fallback: number) => {
 export function normalizeLayoutPreferences(input: unknown): LayoutPreferences {
   const value = input && typeof input === 'object' ? input as Partial<LayoutPreferences> : {}
   const modes: WorkingMode[] = ['plan', 'build', 'multitask', 'ask', 'review', 'debug']
-  const rightTabs: RightPanelTab[] = ['browser', 'terminal', 'files', 'changes', 'vscode', 'tasks']
+  const rightTabs: RightPanelTab[] = ['browser', 'terminal', 'files', 'changes', 'web', 'vscode', 'tasks']
   return { ...DEFAULT_LAYOUT_PREFERENCES, leftRailCollapsed: value.leftRailCollapsed === true, sidebarCollapsed: value.sidebarCollapsed === true, historyCollapsed: value.historyCollapsed === undefined ? DEFAULT_LAYOUT_PREFERENCES.historyCollapsed : value.historyCollapsed === true, launcherCollapsed: value.launcherCollapsed === undefined ? DEFAULT_LAYOUT_PREFERENCES.launcherCollapsed : value.launcherCollapsed === true, terminalCollapsed: value.terminalCollapsed === true, sidebarWidth: clamp(value.sidebarWidth, 180, 420, DEFAULT_LAYOUT_PREFERENCES.sidebarWidth), historyWidth: clamp(value.historyWidth, 220, 460, DEFAULT_LAYOUT_PREFERENCES.historyWidth), launcherWidth: clamp(value.launcherWidth, 44, 180, DEFAULT_LAYOUT_PREFERENCES.launcherWidth), rightPanelWidth: clamp(value.rightPanelWidth, 260, 560, DEFAULT_LAYOUT_PREFERENCES.rightPanelWidth), rightPanelTab: rightTabs.includes(value.rightPanelTab as RightPanelTab) ? value.rightPanelTab as RightPanelTab : 'terminal', terminalHeight: clamp(value.terminalHeight, 120, 480, DEFAULT_LAYOUT_PREFERENCES.terminalHeight), workingMode: modes.includes(value.workingMode as WorkingMode) ? value.workingMode as WorkingMode : 'build', surface: value.surface === 'code' ? 'code' : 'agent' }
 }
 
