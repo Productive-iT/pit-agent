@@ -1479,7 +1479,7 @@ export default function AgentChat() {
         content: missingKeyNotice(provider?.name),
         timestamp: Date.now(),
       })
-      return false
+      return true
     }
 
     const images = pendingImages.slice()
