@@ -201,6 +201,8 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.autoVerifyFix = parsed.autoVerifyFix === true
     parsed.hunkReviewEnabled = parsed.hunkReviewEnabled === true
     parsed.workspaceRulesEnabled = parsed.workspaceRulesEnabled === true
+    parsed.memoryEnabled = parsed.memoryEnabled === true
+    parsed.scheduledTasksEnabled = parsed.scheduledTasksEnabled === true
     parsed.mcp = normalizeMcpSettings(parsed.mcp)
     parsed.pricingTable = normalizePricingTable(parsed.pricingTable)
     parsed.teamMode ??= 'auto'
@@ -229,6 +231,8 @@ export async function loadRuntimeSettings(): Promise<any> {
       autoVerifyFix: false,
       hunkReviewEnabled: false,
       workspaceRulesEnabled: false,
+      memoryEnabled: false,
+      scheduledTasksEnabled: false,
       mcp: normalizeMcpSettings({}),
       pricingTable: normalizePricingTable({}),
       teamMode: 'auto',

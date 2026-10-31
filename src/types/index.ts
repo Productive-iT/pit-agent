@@ -154,6 +154,10 @@ export interface Settings extends DataToolSettings {
   theme?: ThemePreference
   /** Versioned, per-workspace user-maintained notes. */
   pinnedNotes?: { version: 1; projects: Record<string, string> }
+  /** Opt-in local memory injection. */
+  memoryEnabled?: boolean
+  /** Opt-in local scheduled tasks. */
+  scheduledTasksEnabled?: boolean
 }
 
 export interface ChatMessage {
