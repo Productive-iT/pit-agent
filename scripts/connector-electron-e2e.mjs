@@ -102,7 +102,6 @@ try {
   await schedulerToggle.click(); await page.waitForTimeout(300); assert.equal(await schedulerToggle.isChecked(), false); await refreshedScheduledRow.getByRole('button', { name: 'Run with approval' }).click(); await page.waitForTimeout(250)
   assert.match(await page.getByRole('status').allInnerTexts().then((items) => items.join('\n')), /kill switch|disabled/i)
   await schedulerToggle.click(); await page.waitForTimeout(300); assert.equal(await schedulerToggle.isChecked(), true); await page.getByRole('spinbutton', { name: 'Scheduled task rate cap' }).fill('1'); await page.waitForTimeout(150)
-  await refreshedScheduledRow.getByRole('button', { name: 'Run with approval' }).click(); await page.waitForTimeout(250); await page.getByRole('button', { name: 'Deny', exact: true }).click(); await page.waitForTimeout(200)
   await refreshedScheduledRow.getByRole('button', { name: 'Run with approval' }).click(); await page.waitForTimeout(250)
   assert.match(await page.getByRole('status').allInnerTexts().then((items) => items.join('\n')), /rate cap/i)
   await page.screenshot({ path: path.join(output, 'scheduled-tasks-approval.png') })
