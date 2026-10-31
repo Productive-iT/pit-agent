@@ -137,9 +137,16 @@ contextBridge.exposeInMainWorld('api', {
   connectorCatalog: () => invokeWithTimeout('connectors:catalog'),
   connectorState: () => invokeWithTimeout('connectors:state'),
   connectorConnect: (id: string, endpoint?: string) => invokeWithTimeout('connectors:connect', id, endpoint),
+  connectorCancel: (id: string) => invokeWithTimeout('connectors:cancel', id),
   connectorDisconnect: (id: string) => invokeWithTimeout('connectors:disconnect', id),
   connectorTest: (id: string) => invokeWithTimeout('connectors:test', id),
   connectorLogs: (id: string) => invokeWithTimeout('connectors:logs', id),
+  scheduledTasksList: () => invokeWithTimeout('scheduledTasks:list'),
+  scheduledTaskSave: (task: any) => invokeWithTimeout('scheduledTasks:save', task),
+  scheduledTaskDelete: (id: string) => invokeWithTimeout('scheduledTasks:delete', id),
+  scheduledTaskPause: (id: string, enabled: boolean) => invokeWithTimeout('scheduledTasks:pause', id, enabled),
+  scheduledTasksConfig: (config: { enabled?: boolean; maxRunsPerHour?: number }) => invokeWithTimeout('scheduledTasks:config', config),
+  scheduledTaskRunNow: (id: string) => invokeWithTimeout('scheduledTasks:runNow', id),
 
   // ═══ AI ════════════════════════════════════════════════════════════════════════
   // Streaming chat completions, per-key model discovery, cancellation
@@ -198,6 +205,8 @@ contextBridge.exposeInMainWorld('api', {
   projectMemoryLoad: (workspace: string, force = false) => invokeWithTimeout('projectMemory:load', workspace, force),
   projectNotesLoad: (workspace: string) => invokeWithTimeout('projectNotes:load', workspace),
   projectNotesSave: (workspace: string, content: string) => invokeWithTimeout('projectNotes:save', workspace, content),
+  globalNotesLoad: () => invokeWithTimeout('globalNotes:load'),
+  globalNotesSave: (content: string) => invokeWithTimeout('globalNotes:save', content),
   workspaceRulesLoad: (workspace: string, mentions: string[] = []) => invokeWithTimeout('workspaceRules:load', workspace, mentions),
   listCheckpoints: (sessionId: string) => invokeWithTimeout('checkpoints:list', sessionId),
   restoreCheckpoint: (sessionId: string, checkpointId: string) => invokeWithTimeout('checkpoints:restore', sessionId, checkpointId),
@@ -369,9 +378,16 @@ export type ElectronAPI = {
   connectorCatalog: () => Promise<any[]>
   connectorState: () => Promise<Array<{ id: string; connected: boolean }>>
   connectorConnect: (id: string, endpoint?: string) => Promise<{ success: boolean; accountLabel?: string; error?: string }>
+  connectorCancel: (id: string) => Promise<{ success: boolean; error?: string }>
   connectorDisconnect: (id: string) => Promise<{ success: boolean; error?: string }>
   connectorTest: (id: string) => Promise<{ success: boolean; id: string; message?: string; error?: string }>
   connectorLogs: (id: string) => Promise<{ id: string; entries: string[] }>
+  scheduledTasksList: () => Promise<any>
+  scheduledTaskSave: (task: any) => Promise<any>
+  scheduledTaskDelete: (id: string) => Promise<{ success: boolean }>
+  scheduledTaskPause: (id: string, enabled: boolean) => Promise<{ success: boolean }>
+  scheduledTasksConfig: (config: { enabled?: boolean; maxRunsPerHour?: number }) => Promise<any>
+  scheduledTaskRunNow: (id: string) => Promise<any>
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => Promise<{ success: true } | { error: string }>
   aiChat: (config: { provider: string; apiKey: string; baseUrl: string; model: string; messages: any[]; stream?: boolean; autoSelect?: boolean; knownModels?: string[]; modelPerformance?: Record<string, unknown>; taskKind?: string; modelBudget?: 'cheap' | 'balanced' | 'strong'; preferFreeModels?: boolean }) =>
     Promise<AiChatResult>
@@ -404,6 +420,8 @@ export type ElectronAPI = {
   projectMemoryLoad: (workspace: string, force?: boolean) => Promise<{ content: string; updatedAt: number; fingerprint: string } | { error: string }>
   projectNotesLoad: (workspace: string) => Promise<{ version: 1; workspace: string; updatedAt: number; content: string } | { error: string }>
   projectNotesSave: (workspace: string, content: string) => Promise<{ version: 1; workspace: string; updatedAt: number; content: string } | { error: string }>
+  globalNotesLoad: () => Promise<{ version: 1; updatedAt: number; content: string }>
+  globalNotesSave: (content: string) => Promise<{ version: 1; updatedAt: number; content: string }>
   workspaceRulesLoad: (workspace: string, mentions?: string[]) => Promise<WorkspaceRules | { error: string }>
   listCheckpoints: (sessionId: string) => Promise<Array<CheckpointSummary & { workspace: string }> | { error: string }>
   restoreCheckpoint: (sessionId: string, checkpointId: string) => Promise<{ success: boolean; restored: string[]; removed: string[]; skipped: string[]; workspace: string } | { error: string }>
