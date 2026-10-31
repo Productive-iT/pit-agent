@@ -27,6 +27,8 @@ describe('project memory', () => {
     expect(notes.content).not.toContain('sk-test-secret')
     expect((await loadGlobalNotes(store)).content).toContain('[redacted-token]')
   })
+  it('returns empty global notes when no file exists', async () => { expect((await loadGlobalNotes(store)).content).toBe('') })
+  it('truncates global notes to a bounded local size', async () => { const notes = await saveGlobalNotes(store, 'x'.repeat(20_000)); expect(notes.content.length).toBe(12_000) })
   it('builds and caches a local repository summary', async () => {
     const first = await loadProjectMemory(store, root)
     const second = await loadProjectMemory(store, root)

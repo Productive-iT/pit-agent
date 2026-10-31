@@ -17,4 +17,8 @@ describe('scheduled task store', () => {
     await saveScheduledState(root, { config: { enabled: true, maxRunsPerHour: 10 }, tasks: [task] }); const state = await markMissedRuns(root, now)
     expect(state.tasks[0].runs[0].status).toBe('missed'); expect(dueAt(state.tasks[0], now)).toBe(false)
   })
+  it('normalizes interval bounds and disabled tasks', () => { const task = sanitizeTask({ frequency: 'every-hours', hours: 99, enabled: false }); expect(task.frequency).toBe('every-hours'); expect(task.hours).toBe(24); expect(task.enabled).toBe(false) })
+  it('defaults unknown frequency to daily', () => { expect(sanitizeTask({ frequency: 'unknown' as any }).frequency).toBe('daily') })
+  it('uses the configured interval for due checks', () => { const now = Date.now(); const task = { id: 'x', ...sanitizeTask({ frequency: 'every-hours', hours: 2, enabled: true }), createdAt: now - 7_200_001, updatedAt: now, runs: [] }; expect(dueAt(task, now)).toBe(true) })
+  it('preserves an empty task list when the file is absent', async () => { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pit-scheduled-')); expect((await loadScheduledState(root)).tasks).toEqual([]) })
 })
