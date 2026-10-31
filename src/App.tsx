@@ -253,7 +253,7 @@ export default function App() {
 
   useEffect(() => () => { resizeCleanup.current?.() }, [])
 
-  useEffect(() => window.api.onScheduledTaskExecute((payload) => {
+  useEffect(() => window.api.onScheduledTaskExecute?.((payload) => {
     setActivePanel('chat')
     window.setTimeout(() => window.dispatchEvent(new CustomEvent('scheduled-task-execute-ui', { detail: payload })), 0)
   }), [setActivePanel])

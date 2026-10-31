@@ -74,7 +74,7 @@ export default function SettingsPanel() {
     return window.api.onUpdateStatus(setUpdateStatus)
   }, [])
   useEffect(() => { if (page === 'Scheduled Tasks') void window.api.scheduledTasksList().then(setScheduledState).catch(() => {}) }, [page])
-  useEffect(() => window.api.onScheduledTaskApproval((payload) => setScheduledApproval(payload)), [])
+  useEffect(() => window.api.onScheduledTaskApproval?.((payload) => setScheduledApproval(payload)), [])
   useEffect(() => { if (settings.memoryEnabled === true) void window.api.globalNotesLoad().then((notes) => setGlobalNotes(notes.content)).catch(() => {}) }, [settings.memoryEnabled])
 
   const save = async (change: Partial<Settings>) => {
