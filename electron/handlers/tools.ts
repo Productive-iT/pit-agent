@@ -39,7 +39,7 @@ import {
   MAX_DATA_FILE_BYTES, MAX_DATA_RESULT_CHARS,
 } from '../dataTools'
 import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
-import { blockReason, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
+import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 
 export { cancelActiveAgentCommands }
 
@@ -125,6 +125,7 @@ async function buildAgentPreview(tool: { name: string; args: Record<string, any>
 
 export function registerToolHandlers() {
   ipcMain.handle('computerUse:stop', async () => { emergencyStop(); return { success: true } })
+  ipcMain.handle('computerUse:enable', async () => { clearEmergencyStop(); return { success: true } })
   ipcMain.handle('computerUse:state', async () => ({ stopped: isEmergencyStopped() }))
   onRepoIndexStatus((status) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -583,7 +584,11 @@ export function registerToolHandlers() {
             return { result }
           }
           case 'computer_screenshot': {
-            return { result: 'Screenshot capture is available after approval in the active desktop session.' }
+            const screenshotDir = path.join(app.getPath('userData'), 'computer-use')
+            await fs.promises.mkdir(screenshotDir, { recursive: true })
+            const screenshotPath = path.join(screenshotDir, `desktop-${Date.now()}.png`)
+            const result = await executeComputerAction('computer_screenshot', tool.args, screenshotPath)
+            return result.success ? { result: JSON.stringify({ imagePath: result.imagePath, imageData: result.imageData }) } : { error: result.error || 'Computer screenshot failed.' }
           }
           case 'computer_click':
           case 'computer_type':

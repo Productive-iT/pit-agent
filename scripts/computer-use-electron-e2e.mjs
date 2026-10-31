@@ -16,8 +16,11 @@ const app = await electron.launch({ executablePath: electronPath, args: [repo, `
 const page = await app.firstWindow()
 try {
   await page.waitForLoadState('domcontentloaded')
-  await page.evaluate(async () => { const settings = await window.api.loadSettings(); await window.api.saveSettings({ ...settings, computerUseEnabled: true, permissionMode: 'ask-risky' }) })
+  await page.evaluate(async () => { const settings = await window.api.loadSettings(); await window.api.saveSettings({ ...settings, computerUseEnabled: true, computerUseScreenshotAlwaysAllow: true, permissionMode: 'ask-risky' }) })
   const workspace = root
+  const screenshot = await page.evaluate((workspace) => window.api.toolExecute({ name: 'computer_screenshot', args: {}, workspace }), workspace)
+  const screenshotPayload = JSON.parse(String(screenshot.result || '{}'))
+  assert.ok((screenshotPayload.imageData || screenshotPayload.imagePath || '').length > 0, 'computer screenshot was empty')
   const denied = page.evaluate((workspace) => window.api.toolExecute({ name: 'computer_click', args: { x: 10, y: 20, windowTitle: 'Dummy test window' }, workspace }), workspace)
   await page.waitForTimeout(400)
   const denyWindow = (await app.windows()).at(-1)
@@ -34,6 +37,9 @@ try {
   await page.evaluate(() => window.api.computerUseStop())
   const stopped = await page.evaluate((workspace) => window.api.toolExecute({ name: 'computer_key', args: { key: 'ENTER', windowTitle: 'Dummy test window' }, workspace }), workspace)
   assert.match(String(stopped.error || ''), /stopped|disabled/i)
+  await page.evaluate(async () => { const settings = await window.api.loadSettings(); await window.api.saveSettings({ ...settings, computerUseEnabled: true }) })
+  const reenabled = await page.evaluate((workspace) => window.api.toolExecute({ name: 'computer_screenshot', args: {}, workspace }), workspace)
+  assert.ok(String(reenabled.result || '').length > 0, 'computer use did not recover after re-enable')
   await page.screenshot({ path: path.join(repo, '.work', 'after', 'computer-use', 'approval-and-stop.png') })
   console.log(JSON.stringify({ status: 'pass', denied: true, approved: true, emergencyStop: true, realAppsTouched: false }))
 } finally {

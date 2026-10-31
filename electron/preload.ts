@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld('api', {
   scheduledTaskDecision: (taskId: string, runId: string, approved: boolean) => invokeWithTimeout('scheduledTasks:decision', taskId, runId, approved),
   scheduledTaskComplete: (taskId: string, runId: string, status: 'completed' | 'failed', detail: string) => invokeWithTimeout('scheduledTasks:complete', taskId, runId, status, detail),
   computerUseStop: () => invokeWithTimeout('computerUse:stop'),
+  computerUseEnable: () => invokeWithTimeout('computerUse:enable'),
   computerUseState: () => invokeWithTimeout('computerUse:state'),
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:approval-needed', listener); return () => ipcRenderer.removeListener('scheduled-task:approval-needed', listener) },
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:execute', listener); return () => ipcRenderer.removeListener('scheduled-task:execute', listener) },
@@ -397,6 +398,7 @@ export type ElectronAPI = {
   scheduledTaskDecision: (taskId: string, runId: string, approved: boolean) => Promise<any>
   scheduledTaskComplete: (taskId: string, runId: string, status: 'completed' | 'failed', detail: string) => Promise<any>
   computerUseStop: () => Promise<{ success: boolean }>
+  computerUseEnable: () => Promise<{ success: boolean }>
   computerUseState: () => Promise<{ stopped: boolean }>
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void

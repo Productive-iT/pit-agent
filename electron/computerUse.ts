@@ -38,6 +38,11 @@ export function computerActionDetail(name: ComputerActionName, args: ComputerAct
   return 'Capture a screenshot of the desktop.'
 }
 
+function escapeSendKeys(value: string): string {
+  const replacements: Record<string, string> = { '+': '{+}', '^': '{^}', '%': '{%}', '~': '{~}', '(': '{(}', ')': '{)}', '[': '{[}', ']': '{]}', '{': '{{}', '}': '{}}' }
+  return value.replace(/[+^%~()[\]{}]/g, (token) => replacements[token] || token)
+}
+
 export function createRateLimiter(limit = 30, windowMs = 60_000) {
   const timestamps: number[] = []
   return {
@@ -54,22 +59,27 @@ export function createRateLimiter(limit = 30, windowMs = 60_000) {
   }
 }
 
-export async function executeComputerAction(name: ComputerActionName, args: ComputerActionArgs): Promise<{ success: boolean; error?: string; testAction?: unknown }> {
+export async function executeComputerAction(name: ComputerActionName, args: ComputerActionArgs, outputPath?: string): Promise<{ success: boolean; error?: string; imagePath?: string; imageData?: string; testAction?: unknown }> {
   if (emergencyStopped) return { success: false, error: 'Computer use is stopped. Re-enable it in Settings > Computer use.' }
-  if (process.env.VD_AGENT_COMPUTER_USE_TEST_MODE === '1') return { success: true, testAction: { name, args } }
+  if (process.env.VD_AGENT_COMPUTER_USE_TEST_MODE === '1') {
+    if (name === 'computer_screenshot') return { success: true, imageData: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', testAction: { name, args } }
+    return { success: true, testAction: { name, args } }
+  }
   if (process.platform !== 'win32') return { success: false, error: `Computer use is not supported on ${process.platform} yet.` }
   const x = Number(args.x) || 0
   const y = Number(args.y) || 0
-  const script = name === 'computer_click'
-    ? `$u=Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,uint e);' -Name M -Namespace W -PassThru;$u::mouse_event(2,${x},${y},0,0);$u::mouse_event(4,${x},${y},0,0)`
+  const script = name === 'computer_screenshot'
+    ? `$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;Add-Type -AssemblyName System.Drawing;$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;$bmp=New-Object Drawing.Bitmap $b.Width,$b.Height;$g=[Drawing.Graphics]::FromImage($bmp);$g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);$bmp.Save('${String(outputPath || '').replace(/'/g, "''")}',[Drawing.Imaging.ImageFormat]::Png);$g.Dispose();$bmp.Dispose()`
+    : name === 'computer_click'
+    ? `$u=Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int X,int Y);[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,uint e);' -Name M -Namespace W -PassThru;[void]$u::SetCursorPos(${x},${y});$u::mouse_event(2,0,0,0,0);$u::mouse_event(4,0,0,0,0)`
     : name === 'computer_scroll'
-      ? `$u=Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,uint e);' -Name M -Namespace W -PassThru;$u::mouse_event(2048,0,0,${Number(args.deltaY) || 0},0)`
+      ? `$u=Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int X,int Y);[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,uint e);' -Name M -Namespace W -PassThru;[void]$u::SetCursorPos(${x},${y});$u::mouse_event(2048,0,0,${Number(args.deltaY) || 0},0)`
       : name === 'computer_key'
-        ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${String(args.key || '').replace(/'/g, "''")}')`
+        ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${escapeSendKeys(String(args.key || '')).replace(/'/g, "''")}')`
         : name === 'computer_type'
-          ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${String(args.text || '').replace(/'/g, "''")}')`
+          ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${escapeSendKeys(String(args.text || '')).replace(/'/g, "''")}')`
           : ''
-  if (!script) return { success: false, error: 'Screenshot capture is handled by the Electron main process.' }
-  try { await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 5_000 }); return { success: true } }
+  if (!script) return { success: false, error: 'Unsupported computer action.' }
+  try { await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 5_000 }); return name === 'computer_screenshot' ? { success: true, imagePath: outputPath } : { success: true } }
   catch (error: any) { return { success: false, error: error?.message || 'Computer action failed.' } }
 }
