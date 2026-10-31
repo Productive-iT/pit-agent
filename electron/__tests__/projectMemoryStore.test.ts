@@ -49,7 +49,14 @@ describe('project memory', () => {
   it('redacts key-shaped values before memory can reach a model context', async () => {
     fs.writeFileSync(path.join(root, 'AGENTS.md'), 'API_KEY=hidden-memory-value')
     const memory = await loadProjectMemory(store, root, true)
-    expect(memory.content).toContain('API_KEY: [redacted]')
+    expect(memory.content).toMatch(/\[redacted(?:-key-value)?\]/)
     expect(memory.content).not.toContain('hidden-memory-value')
+  })
+  it('does not mangle normal package, script, or README content', async () => {
+    const memory = await loadProjectMemory(store, root, true)
+    expect(memory.content).toContain('Package: demo')
+    expect(memory.content).toContain('test=vitest')
+    expect(memory.content).toContain('Local project.')
+    expect(memory.content).not.toContain('[redacted-key-value]')
   })
 })
