@@ -18,6 +18,7 @@ export type ProjectNotes = {
   updatedAt: number
   content: string
 }
+export type GlobalNotes = { version: 1; updatedAt: number; content: string }
 
 const MEMORY_FILES = ['package.json', 'README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'pyproject.toml', 'Cargo.toml', 'go.mod']
 
@@ -29,6 +30,15 @@ function memoryFile(baseDir: string, workspace: string) {
 function notesFile(baseDir: string, workspace: string) {
   const id = crypto.createHash('sha256').update(path.resolve(workspace)).digest('hex').slice(0, 24)
   return path.join(baseDir, `${id}-notes.json`)
+}
+const globalNotesFile = (baseDir: string) => path.join(baseDir, 'global-notes.json')
+
+export async function loadGlobalNotes(baseDir: string): Promise<GlobalNotes> {
+  try { const stored = JSON.parse(await fs.promises.readFile(globalNotesFile(baseDir), 'utf8')) as Partial<GlobalNotes>; if (stored.version === 1 && typeof stored.content === 'string') return { version: 1, updatedAt: Number(stored.updatedAt) || 0, content: redactWorkspaceContext(stored.content).slice(0, 12_000) } } catch {}
+  return { version: 1, updatedAt: 0, content: '' }
+}
+export async function saveGlobalNotes(baseDir: string, content: string): Promise<GlobalNotes> {
+  const notes = { version: 1 as const, updatedAt: Date.now(), content: redactWorkspaceContext(content).slice(0, 12_000) }; await fs.promises.mkdir(baseDir, { recursive: true }); const target = globalNotesFile(baseDir); const tmp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`; await fs.promises.writeFile(tmp, JSON.stringify(notes, null, 2), 'utf8'); await fs.promises.rename(tmp, target); return notes
 }
 
 export async function loadProjectNotes(baseDir: string, workspace: string): Promise<ProjectNotes> {

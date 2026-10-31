@@ -2,7 +2,7 @@
 import { app, ipcMain } from 'electron'
 import path from 'path'
 import { listCheckpoints, restoreCheckpoint } from '../checkpointStore'
-import { loadProjectMemory, loadProjectNotes, saveProjectNotes } from '../projectMemoryStore'
+import { loadGlobalNotes, loadProjectMemory, loadProjectNotes, saveGlobalNotes, saveProjectNotes } from '../projectMemoryStore'
 import { loadWorkspaceRules } from '../workspaceRules'
 
 const checkpointsDir = () => path.join(app.getPath('userData'), 'checkpoints')
@@ -36,6 +36,8 @@ export function registerWorkspaceStateHandlers() {
       return { error: err?.message || String(err) }
     }
   })
+  ipcMain.handle('globalNotes:load', async () => loadGlobalNotes(notesDir()))
+  ipcMain.handle('globalNotes:save', async (_event, content: string) => saveGlobalNotes(notesDir(), typeof content === 'string' ? content : ''))
 
   ipcMain.handle('workspaceRules:load', async (_event, workspace: string, mentions: string[] = []) => {
     try {

@@ -7,6 +7,7 @@ import { CONNECTOR_CATALOG } from '../../src/lib/connectorsCatalog'
 import { buildOAuthAuthorizationUrl, createPkcePair, discoverOAuthServer, exchangeOAuthCode, registerOAuthClient, revokeOAuthToken, refreshOAuthToken } from '../../src/lib/oauthPkce'
 
 const tokenFile = () => path.join(app.getPath('userData'), 'connector-tokens.enc')
+const pendingConnections = new Map<string, { server: http.Server; cancel: () => void }>()
 async function readTokens(): Promise<Record<string, string>> {
   try {
     const raw = await fs.readFile(tokenFile(), 'utf8')
@@ -50,7 +51,9 @@ export function registerConnectorHandlers() {
       const authorizationUrl = buildOAuthAuthorizationUrl({ authorizationEndpoint: metadata.authorization_endpoint, clientId: client.client_id, redirectUri, state, challenge: pkce.challenge, scope: Array.isArray((metadata as any).scopes_supported) ? (metadata as any).scopes_supported.join(' ') : undefined })
       const callback = new Promise<URL>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('OAuth authorization timed out')), 120_000)
-        server.on('request', (request, response) => { const url = new URL(request.url || '/', redirectUri); if (url.pathname !== '/callback') { response.statusCode = 404; response.end(); return } if (url.searchParams.get('state') !== state) { response.statusCode = 400; response.end('Invalid state'); reject(new Error('OAuth state mismatch')); return } response.end('You can return to PIT Agent.'); clearTimeout(timer); resolve(url) })
+        const cancel = () => { clearTimeout(timer); server.close(); reject(new Error('Cancelled')) }
+        pendingConnections.set(id, { server, cancel })
+        server.on('request', (request, response) => { const url = new URL(request.url || '/', redirectUri); if (url.pathname !== '/callback') { response.statusCode = 404; response.end(); return } if (url.searchParams.get('state') !== state) { response.statusCode = 400; response.end('Invalid state'); reject(new Error('OAuth state mismatch')); return } response.end('You can return to PIT Agent.'); clearTimeout(timer); pendingConnections.delete(id); server.close(); resolve(url) })
       })
       await shell.openExternal(authorizationUrl)
       const result = await callback; server.close()
@@ -58,8 +61,9 @@ export function registerConnectorHandlers() {
       const token = await exchangeOAuthCode(metadata.token_endpoint, code, pkce.verifier, client.client_id, redirectUri)
       const tokens = await readTokens(); tokens[id] = JSON.stringify({ accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: Date.now() + (token.expires_in || 3600) * 1000, tokenEndpoint: metadata.token_endpoint, revokeEndpoint: metadata.revocation_endpoint, clientId: client.client_id, mcpEndpoint: endpoint }); await writeTokens(tokens)
       return { success: true, accountLabel: 'Connected account' }
-    } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'OAuth connection failed.' } }
+    } catch (error) { pendingConnections.delete(id); return { success: false, error: error instanceof Error ? error.message : 'OAuth connection failed.' } }
   })
+  ipcMain.handle('connectors:cancel', async (_event, id: string) => { const pending = pendingConnections.get(id); if (!pending) return { success: false, error: 'No connection is in progress.' }; pendingConnections.delete(id); pending.cancel(); return { success: true } })
   ipcMain.handle('connectors:test', async (_event, id: string) => { try { await refreshStoredToken(id); return { success: true, id, message: 'Connector test completed without exposing credentials.' } } catch (error) { return { success: false, id, error: error instanceof Error ? error.message : 'Connector test failed.' } } })
   ipcMain.handle('connectors:logs', async (_event, id: string) => ({ id, entries: ['Credential values are redacted.'] }))
 }

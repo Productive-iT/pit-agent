@@ -531,6 +531,7 @@ try {
   check('checkpoint restore returns the previous file content', restoredCheckpoint?.success && fs.readFileSync(path.join(workspace, 'checkpoint-smoke.txt'), 'utf8') === 'before checkpoint\n')
 
   const projectMemory = memory?.content || 'SMOKE-PROJECT-MEMORY'
+  await a.evaluate(`window.api.loadSettings().then(s => window.api.saveSettings({ ...s, memoryEnabled: true }))`)
   const saved = await a.evaluate(`window.api.saveConversation({ id: 'smoke-session', title: 'Smoke test chat', pinned: true, summary: 'SMOKE-SUMMARY', resume: { workspacePath: ${JSON.stringify(workspace)}, selectedFile: 'smoke-editor.ts', projectMemory: ${JSON.stringify(projectMemory)}, checkpoint: ${JSON.stringify(checkpointSummary)}, lastVerification: { command: 'npm test', ok: true, timestamp: Date.now(), summary: 'SMOKE-VERIFIED' } }, messages: ${smokeMessages} })`)
   const resaved = await a.evaluate(`window.api.saveConversation({ id: 'smoke-session', title: 'Smoke test chat', pinned: true, summary: 'SMOKE-SUMMARY', resume: { workspacePath: ${JSON.stringify(workspace)}, selectedFile: 'smoke-editor.ts', projectMemory: ${JSON.stringify(projectMemory)}, checkpoint: ${JSON.stringify(checkpointSummary)}, lastVerification: { command: 'npm test', ok: true, timestamp: Date.now(), summary: 'SMOKE-VERIFIED' } }, messages: ${smokeMessages} })`)
   const files = fs.existsSync(convDir) ? fs.readdirSync(convDir).filter((f) => f.endsWith('.json')) : []

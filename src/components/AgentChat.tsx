@@ -1459,9 +1459,9 @@ export default function AgentChat() {
     setTimeout(() => pumpQueryQueue(), 0)
   }, [pendingPlan, pumpQueryQueue, syncQueryQueue, togglePlanMode])
 
-  const sendMessage = useCallback(() => {
-    const text = input.trim()
-    if (!text) return
+  const sendMessage = useCallback((scheduledText?: string) => {
+    const text = (scheduledText ?? input).trim()
+    if (!text) return false
 
     const provider = getActiveProvider()
     if (!providerIsConfigured(provider)) {
@@ -1479,14 +1479,14 @@ export default function AgentChat() {
         content: missingKeyNotice(provider?.name),
         timestamp: Date.now(),
       })
-      return
+      return true
     }
 
     const images = pendingImages.slice()
     const imageError = imageAttachmentError(images)
     if (imageError) {
       addMessage({ id: `${Date.now()}-image-error`, role: 'system', content: imageError, timestamp: Date.now() })
-      return
+      return false
     }
     const selectedContext = contextPaths.slice()
     const userContent = contentForQueuedQuery(text, images, selectedContext)
@@ -1514,7 +1514,19 @@ export default function AgentChat() {
     setPendingImages([])
     setContextPaths([])
     setTimeout(() => pumpQueryQueue(), 0)
+    return true
   }, [input, getActiveProvider, pendingImages, contextPaths, planMode, contentForQueuedQuery, addMessage, syncQueryQueue, pumpQueryQueue])
+
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const payload = (event as CustomEvent<{ taskId: string; runId: string; taskName?: string; prompt: string }>).detail
+      if (!payload) return
+      const accepted = sendMessage(payload.prompt)
+      void window.api.scheduledTaskComplete(payload.taskId, payload.runId, accepted ? 'completed' : 'failed', accepted ? 'Scheduled prompt queued; normal tool approvals remain active.' : 'Scheduled prompt was not accepted by the active chat.')
+    }
+    window.addEventListener('scheduled-task-execute-ui', listener)
+    return () => window.removeEventListener('scheduled-task-execute-ui', listener)
+  }, [sendMessage])
 
   const editQueuedQuery = useCallback((job: QueuedQuery, text: string) => {
     if (job.status !== 'queued') return
@@ -1972,6 +1984,7 @@ export default function AgentChat() {
             <button className="btn btn-sm" onClick={() => setGoalEditorOpen(false)}>Cancel</button>
           </div>
         )}
+        {appSettings.memoryEnabled === true && (projectMemory.trim() || projectNotes.trim()) && <span className="vd-context-chip" role="status">Memory used</span>}
         {contextPaths.length > 0 && (
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 7 }} aria-label="Attached context">
             {contextPaths.map((path) => (
@@ -2163,7 +2176,7 @@ export default function AgentChat() {
           />
           <button
             className="btn btn-primary"
-            onClick={sendMessage}
+            onClick={() => sendMessage()}
             disabled={!input.trim()}
             style={{ alignSelf: 'flex-end', height: 42, minWidth: 42, borderRadius: 12 }}
           >

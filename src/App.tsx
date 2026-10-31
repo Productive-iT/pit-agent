@@ -4,7 +4,7 @@
  * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from './store'
 import WorkspaceSidebar from './components/WorkspaceSidebar'
 import AgentChat from './components/AgentChat'
@@ -32,6 +32,12 @@ import { APP_NAME } from './lib/brand'
 import { applyThemePreference, normalizeThemePreference } from './lib/theme'
 
 type StoreSnapshot = ReturnType<typeof useStore.getState>
+type ScheduledApproval = { taskId: string; runId: string; taskName?: string; prompt: string }
+
+function ScheduledTaskApprovalOverlay({ request, onDecision }: { request: ScheduledApproval | null; onDecision: (approved: boolean) => void }) {
+  if (!request) return null
+  return <div className="vd-scheduled-approval-overlay" role="dialog" aria-label="Scheduled task approval"><div className="vd-scheduled-approval-card"><h2>Scheduled task approval</h2><strong>{request.taskName || 'Scheduled task'}</strong><p>Review this prompt before it runs through the normal approval policy.</p><pre>{request.prompt}</pre><div className="pit-settings-control"><button onClick={() => onDecision(false)}>Deny</button><button onClick={() => onDecision(true)}>Approve</button></div></div></div>
+}
 
 function buildSharedState(state: StoreSnapshot): SharedAppState {
   return {
@@ -94,6 +100,7 @@ export default function App() {
     showCommandPalette, setShowCommandPalette,
   } = useStore()
   const resizeCleanup = useRef<(() => void) | null>(null)
+  const [scheduledApprovals, setScheduledApprovals] = useState<ScheduledApproval[]>([])
   const layout = normalizeLayoutPreferences(settings.layout)
   const sidebarCollapsed = layout.sidebarCollapsed
   const launcherCollapsed = layout.launcherCollapsed
@@ -150,8 +157,10 @@ export default function App() {
         const activeWorkspace = restoredState.workspacePath || loadedSettings.workspacePath
         if (!activeWorkspace) return
         if (!restoredState.workspacePath) setWorkspacePath(activeWorkspace)
-        window.api.projectMemoryLoad(activeWorkspace).then((memory) => { if (!('error' in memory)) setProjectMemory(memory.content) }).catch(() => {})
-        window.api.projectNotesLoad(activeWorkspace).then((notes) => { if (!('error' in notes)) setProjectNotes(notes.content) }).catch(() => {})
+        if (loadedSettings.memoryEnabled === true) {
+          window.api.projectMemoryLoad(activeWorkspace).then((memory) => { if (!('error' in memory)) setProjectMemory(memory.content) }).catch(() => {})
+          window.api.projectNotesLoad(activeWorkspace).then(async (notes) => { if (!('error' in notes)) { const global = await window.api.globalNotesLoad(); setProjectNotes([global.content, notes.content].filter(Boolean).join('\n\n')) } }).catch(() => {})
+        } else { setProjectMemory(''); setProjectNotes('') }
         window.api.gitIsRepo(activeWorkspace).then((isRepo) => {
           setIsRepo(isRepo)
           if (isRepo) window.api.gitStatus(activeWorkspace).then((status) => { if (!('error' in status)) setGitStatus(status as any) })
@@ -251,6 +260,21 @@ export default function App() {
 
   useEffect(() => () => { resizeCleanup.current?.() }, [])
 
+  useEffect(() => window.api.onScheduledTaskApproval?.((payload) => setScheduledApprovals((current) => [...current, payload])), [])
+
+  useEffect(() => window.api.onScheduledTaskExecute?.((payload) => {
+    setActivePanel('chat')
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent('scheduled-task-execute-ui', { detail: payload })), 0)
+  }), [setActivePanel])
+
+  const decideScheduledApproval = useCallback(async (approved: boolean) => {
+    const request = scheduledApprovals[0]
+    if (!request) return
+    const result = await window.api.scheduledTaskDecision(request.taskId, request.runId, approved)
+    if ('error' in result && result.error) return
+    setScheduledApprovals((current) => current.slice(1))
+  }, [scheduledApprovals])
+
   const updateLayout = useCallback((patch: Partial<LayoutPreferences>, persist = false) => {
     const next = mergeLayoutPreferences(useStore.getState().settings.layout, patch)
     const nextSettings = { ...useStore.getState().settings, layout: next }
@@ -311,6 +335,7 @@ export default function App() {
 
   return (
     <div className="app-layout vd-app-shell">
+      <ScheduledTaskApprovalOverlay request={scheduledApprovals[0] || null} onDecision={(approved) => { void decideScheduledApproval(approved) }} />
       <CommandPalette />
       <PrerequisiteSetup />
       {!codeMode && activePanel !== 'settings' && <div className="vd-sidebar-slot" style={{ width: sidebarCollapsed ? 36 : layout.sidebarWidth }}>
