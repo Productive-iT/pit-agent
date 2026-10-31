@@ -25,4 +25,17 @@ describe('local OAuth MCP fixture', () => {
       const files = await fs.readdir(temp); const contents = (await Promise.all(files.map((file) => fs.readFile(path.join(temp, file), 'utf8')))).join('\n'); expect(contents).not.toContain(token.access_token); expect(contents).not.toContain(token.refresh_token!)
     } finally { await new Promise<void>((resolve) => callbackServer?.close(() => resolve()) || resolve()); await fixture.close(); await fs.rm(temp, { recursive: true, force: true }) }
   })
+
+  it('denied authorization never issues a token', async () => {
+    const fixture = await createMockOAuthMcpServer({ authorizeOutcome: 'deny' })
+    try {
+      const metadata = await discoverOAuthServer(fixture.baseUrl)
+      const callbackServer = http.createServer(); await new Promise<void>((resolve) => callbackServer.listen(0, '127.0.0.1', resolve))
+      try {
+        const address = callbackServer.address() as { port: number }; const redirectUri = `http://127.0.0.1:${address.port}/callback`; const client = await registerOAuthClient(metadata.registration_endpoint, redirectUri); const pkce = createPkcePair()
+        const auth = buildOAuthAuthorizationUrl({ authorizationEndpoint: metadata.authorization_endpoint, clientId: client.client_id, redirectUri, state: 'denied-state', challenge: pkce.challenge })
+        const redirected = await fetch(auth, { redirect: 'manual' }); const callback = new URL(redirected.headers.get('location')!); expect(callback.searchParams.get('error')).toBe('access_denied'); await expect(exchangeOAuthCode(metadata.token_endpoint, callback.searchParams.get('code') || '', pkce.verifier, client.client_id, redirectUri)).rejects.toThrow(); expect(fixture.getIssuedTokens()).toHaveLength(0)
+      } finally { await new Promise<void>((resolve) => callbackServer.close(() => resolve())) }
+    } finally { await fixture.close() }
+  })
 })

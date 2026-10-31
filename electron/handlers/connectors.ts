@@ -19,10 +19,10 @@ async function writeTokens(tokens: Record<string, string>) {
   await fs.mkdir(path.dirname(tokenFile()), { recursive: true })
   await fs.writeFile(tokenFile(), safeStorage.encryptString(JSON.stringify(tokens)).toString('base64'), 'utf8')
 }
-async function refreshStoredToken(id: string): Promise<string | undefined> {
+async function refreshStoredToken(id: string, force = false): Promise<string | undefined> {
   const tokens = await readTokens(); const raw = tokens[id]; if (!raw) return undefined
   const current = JSON.parse(raw) as { accessToken: string; refreshToken?: string; expiresAt?: number; tokenEndpoint?: string; clientId?: string }
-  if (!current.refreshToken || !current.tokenEndpoint || (current.expiresAt || 0) > Date.now() + 60_000) return current.accessToken
+  if (!current.refreshToken || !current.tokenEndpoint || (!force && (current.expiresAt || 0) > Date.now() + 60_000)) return current.accessToken
   const next = await refreshOAuthToken(current.tokenEndpoint, current.refreshToken, current.clientId || 'pit-agent-local')
   tokens[id] = JSON.stringify({ ...current, accessToken: next.access_token, refreshToken: next.refresh_token || current.refreshToken, expiresAt: Date.now() + (next.expires_in || 3600) * 1000 }); await writeTokens(tokens); return next.access_token
 }
@@ -56,10 +56,31 @@ export function registerConnectorHandlers() {
       const result = await callback; server.close()
       const code = result.searchParams.get('code'); if (!code) throw new Error(result.searchParams.get('error') || 'OAuth authorization failed')
       const token = await exchangeOAuthCode(metadata.token_endpoint, code, pkce.verifier, client.client_id, redirectUri)
-      const tokens = await readTokens(); tokens[id] = JSON.stringify({ accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: Date.now() + (token.expires_in || 3600) * 1000, tokenEndpoint: metadata.token_endpoint, revokeEndpoint: metadata.revocation_endpoint, clientId: client.client_id }); await writeTokens(tokens)
+      const tokens = await readTokens(); tokens[id] = JSON.stringify({ accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: Date.now() + (token.expires_in || 3600) * 1000, tokenEndpoint: metadata.token_endpoint, revokeEndpoint: metadata.revocation_endpoint, clientId: client.client_id, mcpEndpoint: endpoint }); await writeTokens(tokens)
       return { success: true, accountLabel: 'Connected account' }
     } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'OAuth connection failed.' } }
   })
   ipcMain.handle('connectors:test', async (_event, id: string) => { try { await refreshStoredToken(id); return { success: true, id, message: 'Connector test completed without exposing credentials.' } } catch (error) { return { success: false, id, error: error instanceof Error ? error.message : 'Connector test failed.' } } })
   ipcMain.handle('connectors:logs', async (_event, id: string) => ({ id, entries: ['Credential values are redacted.'] }))
+}
+
+export async function hasConnectedConnector(id: string): Promise<boolean> {
+  const tokens = await readTokens(); return Boolean(tokens[id])
+}
+
+export async function callConnectedConnectorTool(id: string, toolName: string, args: unknown): Promise<string | undefined> {
+  const tokens = await readTokens(); const raw = tokens[id]; if (!raw) return undefined
+  const current = JSON.parse(raw) as { accessToken: string; refreshToken?: string; expiresAt?: number; tokenEndpoint?: string; clientId?: string; mcpEndpoint?: string }
+  if (!current.mcpEndpoint) return undefined
+  const request = (accessToken: string) => fetch(current.mcpEndpoint!, { method: 'POST', headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name: toolName, arguments: args && typeof args === 'object' ? args : {} } }) })
+  let accessToken = await refreshStoredToken(id) || current.accessToken
+  let response = await request(accessToken)
+  if (response.status === 401) {
+    accessToken = await refreshStoredToken(id, true) || accessToken
+    response = await request(accessToken)
+  }
+  if (!response.ok) throw new Error(`Connector MCP server returned ${response.status}.`)
+  const body = await response.json() as { result?: unknown; error?: { message?: string } }
+  if (body.error) throw new Error(body.error.message || 'Connector MCP tool failed.')
+  return JSON.stringify(body.result ?? {})
 }

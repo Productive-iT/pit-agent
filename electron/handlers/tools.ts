@@ -32,6 +32,7 @@ import { executeApiRequest } from '../apiTesting'
 import { closeBrowserSessions, executeBrowserTool } from '../browserTool'
 import { validateBrowserRequest } from '../browserToolValidation'
 import { callMcpTool, listMcpTools } from '../mcpClient'
+import { callConnectedConnectorTool } from './connectors'
 import {
   extractPdfTextFile, formatDataRows, readCsvFile, readExcelFile, runOfflineOcr,
   validateWorkspaceDataPath, writeCsvFile, writeExcelFile, querySqlite, queryPostgres,
@@ -168,6 +169,7 @@ export function registerToolHandlers() {
           const destructive = /(?:send|create|update|delete|post|write)/i.test(innerName)
           const policyKey = `${String(tool.args.serverId || '')}:${String(tool.args.toolName || '')}`
           const explicitlyAllowed = Array.isArray(policySettings.mcpToolAllowlist) && policySettings.mcpToolAllowlist.includes(policyKey)
+          if (!destructive) decision.needsApproval = false
           if (destructive && !explicitlyAllowed) { decision.needsApproval = true; decision.reason = 'This MCP tool may write, send, or delete data and requires approval.' }
           if (explicitlyAllowed) decision.needsApproval = false
         }
@@ -561,7 +563,8 @@ export function registerToolHandlers() {
             return { result: tools.length ? tools.map((item) => `${item.name}${item.description ? ` — ${item.description}` : ''}`).join('\n') : 'The MCP server exposed no tools.' }
           }
           case 'mcp_call_tool': {
-            const result = await callMcpTool(policySettings.mcp, tool.args.serverId, tool.args.toolName, tool.args.arguments)
+            const connectedResult = await callConnectedConnectorTool(String(tool.args.serverId || ''), String(tool.args.toolName || ''), tool.args.arguments)
+            const result = connectedResult ?? await callMcpTool(policySettings.mcp, tool.args.serverId, tool.args.toolName, tool.args.arguments)
             return { result }
           }
 
