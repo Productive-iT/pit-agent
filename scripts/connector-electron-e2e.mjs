@@ -14,6 +14,7 @@ const userData = path.join(root, 'user-data')
 const output = path.join(repo, '.work', 'after', 'connectors', 'e2e')
 await fs.mkdir(output, { recursive: true }); await fs.mkdir(userData, { recursive: true })
 const fixture = await createMockOAuthMcpServer({ tokenTtlSeconds: 5 })
+const cancelFixture = await createMockOAuthMcpServer({ tokenTtlSeconds: 5, authorizeDelayMs: 2_000 })
 const env = { ...process.env, VD_AGENT_DISABLE_ENV_IMPORT: '1', VD_AGENT_QA_DIALOGS: '1' }
 const scan = async (needleValues) => {
   let files = 0; let matches = 0
@@ -45,6 +46,17 @@ try {
   const connectedFiles = (await scan(issued)).files
   const state = await page.evaluate(() => window.api.connectorState())
   assert.ok(state.some((item) => item.id === 'github'))
+  const google = page.locator('.pit-settings-row').filter({ hasText: 'Google Workspace' }).first()
+  const googleInstall = google.getByRole('button', { name: /Install/ }); if (await googleInstall.count()) await googleInstall.click()
+  await page.waitForTimeout(250)
+  const googleEndpoint = page.locator('input[aria-label="Google Workspace MCP URL"]'); await googleEndpoint.fill(`${cancelFixture.baseUrl}/mcp`)
+  await google.getByRole('button', { name: 'Connect' }).click(); await page.waitForTimeout(250)
+  assert.equal(await google.getByRole('button', { name: 'Cancel' }).count(), 1, 'cancel button did not appear')
+  await page.screenshot({ path: path.join(output, 'cancel-before.png') })
+  await google.getByRole('button', { name: 'Cancel' }).click(); await page.waitForTimeout(350)
+  assert.match(await page.locator('body').innerText(), /Cancelled/)
+  assert.equal(cancelFixture.getIssuedTokens().length, 0)
+  await page.screenshot({ path: path.join(output, 'cancel-after.png') })
   const configured = await page.evaluate((mcpUrl) => window.api.loadSettings().then((settings) => window.api.saveSettings({ ...settings, permissionMode: 'trusted', mcp: { enabled: true, servers: [{ id: 'github', name: 'GitHub fixture', transport: 'http', url: mcpUrl, enabled: true }] } })), `${fixture.baseUrl}/mcp`)
   assert.equal(configured.success, true); assert.equal((await page.evaluate(() => window.api.loadSettings())).mcp?.enabled, true)
   const readResult = await page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'read_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
@@ -76,5 +88,5 @@ try {
   assert.equal(fixture.stats.revokes, 1); assert.equal((await scan(issued)).matches, 0); await page.screenshot({ path: path.join(output, 'real-callback-disconnected.png') })
   console.log(JSON.stringify({ status: 'pass', scannedFiles: connectedFiles, plaintextTokenMatches: 0, revokeCalls: fixture.stats.revokes, alwaysAllowPersisted: true, alwaysAllowRemoved: true }))
 } finally {
-  await app.close().catch(() => {}); await fixture.close(); await fs.rm(root, { recursive: true, force: true })
+  await app.close().catch(() => {}); await fixture.close(); await cancelFixture.close(); await fs.rm(root, { recursive: true, force: true })
 }
