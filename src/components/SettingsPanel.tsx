@@ -166,7 +166,7 @@ export default function SettingsPanel() {
   addRow(rows, 'Context & Rules', 'Indexing', 'Autocomplete', 'Opt in to completion features.', toggle('autocompleteEnabled', 'Autocomplete'))
   addRow(rows, 'Context & Rules', 'Evidence', 'Strict grounding', 'Require file and tool evidence for claims.', toggle('strictGrounding', 'Strict grounding'))
   addRow(rows, 'Context & Rules', 'Memory', 'Local memory', 'Opt in to local project and global notes; entries are redacted and never uploaded.', toggle('memoryEnabled', 'Enable local memory'))
-  addRow(rows, 'Context & Rules', 'Memory', 'Global notes', 'Local notes injected into context only when Memory is enabled.', <textarea aria-label="Global memory notes" rows={3} value={globalNotes} onChange={(event) => { const value = event.target.value; setGlobalNotes(value); void window.api.globalNotesSave(value) }} />)
+  addRow(rows, 'Context & Rules', 'Memory', 'Global notes', 'Local notes injected into context only when Memory is enabled.', <div className="pit-settings-stack"><textarea aria-label="Global memory notes" rows={3} value={globalNotes} onChange={(event) => { const value = event.target.value; setGlobalNotes(value); void window.api.globalNotesSave(value) }} /><button onClick={() => { setGlobalNotes(''); void window.api.globalNotesSave('') }}>Clear global notes</button></div>)
   addRow(rows, 'Scheduled Tasks', 'Scheduler', 'Scheduled tasks', 'Create daily, weekday, or interval prompts. Runs are paused by default.', <button onClick={() => setPage('Scheduled Tasks')}>Open scheduler</button>)
 
   addRow(rows, 'Source Control', 'Review', 'Review agent patches per hunk', 'Ask before writing each proposed hunk.', toggle('hunkReviewEnabled', 'Review hunks in source control'))
