@@ -1516,10 +1516,16 @@ export default function AgentChat() {
     setTimeout(() => pumpQueryQueue(), 0)
   }, [input, getActiveProvider, pendingImages, contextPaths, planMode, contentForQueuedQuery, addMessage, syncQueryQueue, pumpQueryQueue])
 
-  useEffect(() => window.api.onScheduledTaskExecute((payload) => {
-    sendMessage(payload.prompt)
-    void window.api.scheduledTaskComplete(payload.taskId, payload.runId, 'completed', 'Scheduled prompt queued; normal tool approvals remain active.')
-  }), [sendMessage])
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const payload = (event as CustomEvent<{ taskId: string; runId: string; prompt: string }>).detail
+      if (!payload) return
+      sendMessage(payload.prompt)
+      void window.api.scheduledTaskComplete(payload.taskId, payload.runId, 'completed', 'Scheduled prompt queued; normal tool approvals remain active.')
+    }
+    window.addEventListener('scheduled-task-execute-ui', listener)
+    return () => window.removeEventListener('scheduled-task-execute-ui', listener)
+  }, [sendMessage])
 
   const editQueuedQuery = useCallback((job: QueuedQuery, text: string) => {
     if (job.status !== 'queued') return
