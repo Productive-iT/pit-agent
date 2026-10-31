@@ -620,3 +620,10 @@ kbd {
 .vd-help-header h1 { margin:0; font-size:20px; }.vd-help-header p,.vd-help-card p,.vd-help-settings>p { color:var(--text-muted); margin:4px 0 0; font-size:12px; }
 .vd-help-tabs { display:flex; gap:4px; border-bottom:1px solid var(--border); margin-bottom:16px; }.vd-help-tabs button { border:0; border-bottom:2px solid transparent; background:transparent; color:var(--text-secondary); padding:8px 12px; cursor:pointer; }.vd-help-tabs button.active,.vd-help-tabs button:hover { color:var(--text-primary); border-bottom-color:var(--accent); }
 .vd-help-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; max-width:1000px; }.vd-help-card,.vd-help-settings { border:1px solid var(--border); background:var(--bg-secondary); border-radius:8px; padding:16px; }.vd-help-card h2,.vd-help-settings h2 { margin:0; font-size:15px; }.vd-help-card a { color:var(--accent); font-size:12px; }.vd-help-settings { margin-top:16px; max-width:1000px; }.vd-help-setting-row { display:flex; gap:16px; padding:10px 0; border-bottom:1px solid var(--border); font-size:12px; }.vd-help-setting-row:last-child { border-bottom:0; }.vd-help-setting-row strong { min-width:180px; }.vd-help-setting-row span { color:var(--text-muted); }.vd-help-settings pre { max-height:480px; overflow:auto; white-space:pre-wrap; font-size:11px; margin-top:12px; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg-primary); }
+:root {
+  --vd-scheduled-overlay-z: 1000;
+}
+
+.vd-scheduled-approval-overlay { position: fixed; inset: 0; z-index: var(--vd-scheduled-overlay-z); display: grid; place-items: center; background: rgb(0 0 0 / 45%); padding: 24px; }
+.vd-scheduled-approval-card { width: min(560px, 100%); border: 1px solid var(--vd-border, #4a4a4a); border-radius: 8px; background: var(--vd-surface, #1f1f1f); color: var(--vd-text, #f4f4f4); padding: 24px; box-shadow: 0 16px 48px rgb(0 0 0 / 35%); }
+.vd-scheduled-approval-card pre { max-height: 220px; overflow: auto; white-space: pre-wrap; background: rgb(127 127 127 / 12%); padding: 12px; border-radius: 4px; }
