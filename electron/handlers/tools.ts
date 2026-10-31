@@ -39,8 +39,11 @@ import {
   MAX_DATA_FILE_BYTES, MAX_DATA_RESULT_CHARS,
 } from '../dataTools'
 import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
+import { blockReason, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 
 export { cancelActiveAgentCommands }
+
+const computerRateLimiter = createRateLimiter(30, 60_000)
 
 /** Git instances cache for tool execution */
 const toolGitInstances: Map<string, SimpleGit> = new Map()
@@ -121,6 +124,8 @@ async function buildAgentPreview(tool: { name: string; args: Record<string, any>
 }
 
 export function registerToolHandlers() {
+  ipcMain.handle('computerUse:stop', async () => { emergencyStop(); return { success: true } })
+  ipcMain.handle('computerUse:state', async () => ({ stopped: isEmergencyStopped() }))
   onRepoIndexStatus((status) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) window.webContents.send('repo-index:status', status)
@@ -164,6 +169,15 @@ export function registerToolHandlers() {
         audit('requested')
         const commandPolicy = { commandAllowlist: policySettings.commandAllowlist, neverRunCommands: policySettings.neverRunCommands }
         const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
+        const isComputerTool = /^computer_(?:screenshot|click|type|key|scroll)$/.test(tool.name)
+        if (isComputerTool) {
+          if (!computerUseEnabled(policySettings)) return { error: 'Computer use is disabled. Enable it in Settings > Computer use.' }
+          const blocked = blockReason(String(tool.args.windowTitle || ''), String(tool.args.url || ''))
+          if (blocked) { audit('blocked', 'computer-blocklist'); return { error: blocked } }
+          if (!computerRateLimiter.allow()) { audit('blocked', 'computer-rate-cap'); return { error: 'Computer use rate cap reached (30 actions per minute).' } }
+          decision.needsApproval = tool.name !== 'computer_screenshot' || policySettings.computerUseScreenshotAlwaysAllow !== true
+          decision.reason = computerActionDetail(tool.name as ComputerActionName, tool.args)
+        }
         if (tool.name === 'mcp_call_tool') {
           const innerName = String(tool.args.toolName || '').toLowerCase()
           const destructive = /(?:send|create|update|delete|post|write)/i.test(innerName)
@@ -566,6 +580,16 @@ export function registerToolHandlers() {
             const connectedResult = await callConnectedConnectorTool(String(tool.args.serverId || ''), String(tool.args.toolName || ''), tool.args.arguments)
             const result = connectedResult ?? await callMcpTool(policySettings.mcp, tool.args.serverId, tool.args.toolName, tool.args.arguments)
             return { result }
+          }
+          case 'computer_screenshot': {
+            return { result: 'Screenshot capture is available after approval in the active desktop session.' }
+          }
+          case 'computer_click':
+          case 'computer_type':
+          case 'computer_key':
+          case 'computer_scroll': {
+            const result = await executeComputerAction(tool.name as ComputerActionName, tool.args)
+            return result.success ? { result: 'Computer action completed.' } : { error: result.error || 'Computer action failed.' }
           }
 
           // ═══ OPTIONAL LOCAL DATA ════════════════════════════════════════════

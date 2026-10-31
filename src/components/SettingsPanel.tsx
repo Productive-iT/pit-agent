@@ -115,6 +115,14 @@ export default function SettingsPanel() {
     {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
   </select>
   const listEditor = (key: 'commandAllowlist' | 'neverRunCommands', label: string, placeholder: string) => <textarea aria-label={label} placeholder={placeholder} rows={4} value={(settings[key] || []).join('\n')} onChange={(event) => { void save({ [key]: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) }) }} />
+  const computerPage = !query && page === 'Computer use' ? <>
+    <Card title="Computer use">
+      <SettingRow row={{ page, group: 'Safety', title: 'Enable computer use', description: 'Allow approved desktop actions for your own Windows desktop. Off by default.', control: toggle('computerUseEnabled', 'Enable computer use') }} />
+      <SettingRow row={{ page, group: 'Safety', title: 'Screenshot-only always allow', description: 'Permit screenshots without a prompt. Click, type, key and scroll always ask.', control: toggle('computerUseScreenshotAlwaysAllow', 'Screenshot-only always allow') }} />
+      <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Emergency stop</strong><span>Immediately stop pending and future computer actions. Shortcut: Ctrl+Alt+Shift+Esc.</span></div><div className="pit-settings-control"><button onClick={async () => { await window.api.computerUseStop(); await save({ computerUseEnabled: false }) }}>Stop</button></div></div>
+      <p className="pit-settings-message">Actions are limited to 30 per minute. Password-like text is masked and long text is truncated in logs. macOS/Linux are not supported yet.</p>
+    </Card>
+  </> : null
   const addRow = (rows: Row[], pageName: SettingsPage, group: string, title: string, description: string, control: ReactNode) => rows.push({ page: pageName, group, title, description, control })
   const rows: Row[] = []
 
@@ -248,7 +256,7 @@ export default function SettingsPanel() {
     </aside>
     <main className="pit-settings-main">
       <header><h2>{query ? 'Search results' : page}</h2>{query && <p>{results.length} matching settings across all pages</p>}</header>
-      {page === 'Models' && !query ? <ModelsNativePage /> : connectorPage || scheduledPage || grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
+      {page === 'Models' && !query ? <ModelsNativePage /> : connectorPage || scheduledPage || computerPage || grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
       {page === 'MCP' && !query && <Card title="Configured servers">
         {(settings.mcp?.servers || []).map((server) => <div className="pit-mcp-server" key={server.id}>
           <div className="pit-settings-row-copy"><strong>{server.name} {mcpErrors[server.id] && <em role="alert">Error</em>}</strong><span>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url}</span></div>
