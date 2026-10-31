@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockReason, clearEmergencyStop, computerActionDetail, createRateLimiter, emergencyStop, executeComputerAction, maskComputerText } from '../computerUse'
+import { blockReason, clearEmergencyStop, computerActionDetail, createRateLimiter, emergencyStop, executeComputerAction, maskComputerText, sendKeysValue } from '../computerUse'
 
 describe('computer use safety policy', () => {
   it('blocks protected surfaces by title or URL', () => {
@@ -49,5 +49,10 @@ describe('computer use safety policy', () => {
     expect(result.imageData?.length).toBeGreaterThan(40)
     if (previous === undefined) delete process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
     else process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = previous
+  })
+  it('escapes SendKeys specials only for typed text', () => {
+    expect(sendKeysValue('computer_type', 'a+b{c}')).toBe('a{+}b{{}c{}}')
+    expect(sendKeysValue('computer_key', "{ENTER}")).toBe('{ENTER}')
+    expect(sendKeysValue('computer_key', '^c')).toBe('^c')
   })
 })

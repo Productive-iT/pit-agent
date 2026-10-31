@@ -38,9 +38,14 @@ export function computerActionDetail(name: ComputerActionName, args: ComputerAct
   return 'Capture a screenshot of the desktop.'
 }
 
-function escapeSendKeys(value: string): string {
+export function escapeSendKeys(value: string): string {
   const replacements: Record<string, string> = { '+': '{+}', '^': '{^}', '%': '{%}', '~': '{~}', '(': '{(}', ')': '{)}', '[': '{[}', ']': '{]}', '{': '{{}', '}': '{}}' }
   return value.replace(/[+^%~()[\]{}]/g, (token) => replacements[token] || token)
+}
+
+export function sendKeysValue(name: 'computer_type' | 'computer_key', value: string): string {
+  const payload = name === 'computer_type' ? escapeSendKeys(value) : value
+  return payload.replace(/'/g, "''")
 }
 
 export function createRateLimiter(limit = 30, windowMs = 60_000) {
@@ -75,9 +80,9 @@ export async function executeComputerAction(name: ComputerActionName, args: Comp
     : name === 'computer_scroll'
       ? `$u=Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int X,int Y);[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,uint e);' -Name M -Namespace W -PassThru;[void]$u::SetCursorPos(${x},${y});$u::mouse_event(2048,0,0,${Number(args.deltaY) || 0},0)`
       : name === 'computer_key'
-        ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${escapeSendKeys(String(args.key || '')).replace(/'/g, "''")}')`
+        ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${sendKeysValue('computer_key', String(args.key || ''))}')`
         : name === 'computer_type'
-          ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${escapeSendKeys(String(args.text || '')).replace(/'/g, "''")}')`
+          ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${sendKeysValue('computer_type', String(args.text || ''))}')`
           : ''
   if (!script) return { success: false, error: 'Unsupported computer action.' }
   try { await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 5_000 }); return name === 'computer_screenshot' ? { success: true, imagePath: outputPath } : { success: true } }
