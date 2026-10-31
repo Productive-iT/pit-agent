@@ -101,6 +101,7 @@ export default function App() {
   } = useStore()
   const resizeCleanup = useRef<(() => void) | null>(null)
   const [scheduledApprovals, setScheduledApprovals] = useState<ScheduledApproval[]>([])
+  const handledScheduledRuns = useRef(new Set<string>())
   const layout = normalizeLayoutPreferences(settings.layout)
   const sidebarCollapsed = layout.sidebarCollapsed
   const launcherCollapsed = layout.launcherCollapsed
@@ -263,6 +264,8 @@ export default function App() {
   useEffect(() => window.api.onScheduledTaskApproval?.((payload) => setScheduledApprovals((current) => [...current, payload])), [])
 
   useEffect(() => window.api.onScheduledTaskExecute?.((payload) => {
+    if (handledScheduledRuns.current.has(payload.runId)) return
+    handledScheduledRuns.current.add(payload.runId)
     setActivePanel('chat')
     window.setTimeout(() => window.dispatchEvent(new CustomEvent('scheduled-task-execute-ui', { detail: payload })), 0)
   }), [setActivePanel])
