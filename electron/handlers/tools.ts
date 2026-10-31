@@ -172,6 +172,7 @@ export function registerToolHandlers() {
         const isComputerTool = /^computer_(?:screenshot|click|type|key|scroll)$/.test(tool.name)
         if (isComputerTool) {
           if (!computerUseEnabled(policySettings)) return { error: 'Computer use is disabled. Enable it in Settings > Computer use.' }
+          if (isEmergencyStopped()) return { error: 'Computer use is stopped. Re-enable it in Settings > Computer use.' }
           const blocked = blockReason(String(tool.args.windowTitle || ''), String(tool.args.url || ''))
           if (blocked) { audit('blocked', 'computer-blocklist'); return { error: blocked } }
           if (!computerRateLimiter.allow()) { audit('blocked', 'computer-rate-cap'); return { error: 'Computer use rate cap reached (30 actions per minute).' } }
