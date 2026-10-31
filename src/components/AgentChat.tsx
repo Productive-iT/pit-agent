@@ -1972,6 +1972,7 @@ export default function AgentChat() {
             <button className="btn btn-sm" onClick={() => setGoalEditorOpen(false)}>Cancel</button>
           </div>
         )}
+        {appSettings.memoryEnabled === true && (projectMemory.trim() || projectNotes.trim()) && <span className="vd-context-chip" role="status">Memory used</span>}
         {contextPaths.length > 0 && (
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 7 }} aria-label="Attached context">
             {contextPaths.map((path) => (

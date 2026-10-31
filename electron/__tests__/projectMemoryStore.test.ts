@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { loadProjectMemory, loadProjectNotes, saveProjectNotes } from '../projectMemoryStore'
+import { loadGlobalNotes, loadProjectMemory, loadProjectNotes, saveGlobalNotes, saveProjectNotes } from '../projectMemoryStore'
 
 let root: string
 let store: string
@@ -21,6 +21,12 @@ afterEach(() => {
 })
 
 describe('project memory', () => {
+  it('stores redacted global notes locally', async () => {
+    const notes = await saveGlobalNotes(store, 'token sk-test-secret')
+    expect(notes.content).toContain('[redacted-token]')
+    expect(notes.content).not.toContain('sk-test-secret')
+    expect((await loadGlobalNotes(store)).content).toContain('[redacted-token]')
+  })
   it('builds and caches a local repository summary', async () => {
     const first = await loadProjectMemory(store, root)
     const second = await loadProjectMemory(store, root)
