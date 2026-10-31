@@ -10,6 +10,8 @@ const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'dist-electron', 'rel
 export function redactWorkspaceContext(value: string): string {
   return value
     .replace(/(api[_-]?key|access[_-]?token|secret|password|private[_-]?key)\s*[:=]\s*[^\s\n]+/gi, '$1: [redacted]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    .replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/gi, '[redacted-private-key]')
     .replace(/\b(sk|pk|ghp|github_pat|AIza)[A-Za-z0-9_-]{8,}\b/g, '[redacted-token]')
 }
 

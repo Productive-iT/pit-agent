@@ -147,6 +147,10 @@ contextBridge.exposeInMainWorld('api', {
   scheduledTaskPause: (id: string, enabled: boolean) => invokeWithTimeout('scheduledTasks:pause', id, enabled),
   scheduledTasksConfig: (config: { enabled?: boolean; maxRunsPerHour?: number }) => invokeWithTimeout('scheduledTasks:config', config),
   scheduledTaskRunNow: (id: string) => invokeWithTimeout('scheduledTasks:runNow', id),
+  scheduledTaskDecision: (taskId: string, runId: string, approved: boolean) => invokeWithTimeout('scheduledTasks:decision', taskId, runId, approved),
+  scheduledTaskComplete: (taskId: string, runId: string, status: 'completed' | 'failed', detail: string) => invokeWithTimeout('scheduledTasks:complete', taskId, runId, status, detail),
+  onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:approval-needed', listener); return () => ipcRenderer.removeListener('scheduled-task:approval-needed', listener) },
+  onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:execute', listener); return () => ipcRenderer.removeListener('scheduled-task:execute', listener) },
 
   // ═══ AI ════════════════════════════════════════════════════════════════════════
   // Streaming chat completions, per-key model discovery, cancellation
@@ -388,6 +392,10 @@ export type ElectronAPI = {
   scheduledTaskPause: (id: string, enabled: boolean) => Promise<{ success: boolean }>
   scheduledTasksConfig: (config: { enabled?: boolean; maxRunsPerHour?: number }) => Promise<any>
   scheduledTaskRunNow: (id: string) => Promise<any>
+  scheduledTaskDecision: (taskId: string, runId: string, approved: boolean) => Promise<any>
+  scheduledTaskComplete: (taskId: string, runId: string, status: 'completed' | 'failed', detail: string) => Promise<any>
+  onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; prompt: string }) => void) => () => void
+  onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; prompt: string }) => void) => () => void
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => Promise<{ success: true } | { error: string }>
   aiChat: (config: { provider: string; apiKey: string; baseUrl: string; model: string; messages: any[]; stream?: boolean; autoSelect?: boolean; knownModels?: string[]; modelPerformance?: Record<string, unknown>; taskKind?: string; modelBudget?: 'cheap' | 'balanced' | 'strong'; preferFreeModels?: boolean }) =>
     Promise<AiChatResult>

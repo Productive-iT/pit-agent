@@ -1459,8 +1459,8 @@ export default function AgentChat() {
     setTimeout(() => pumpQueryQueue(), 0)
   }, [pendingPlan, pumpQueryQueue, syncQueryQueue, togglePlanMode])
 
-  const sendMessage = useCallback(() => {
-    const text = input.trim()
+  const sendMessage = useCallback((scheduledText?: string) => {
+    const text = (scheduledText ?? input).trim()
     if (!text) return
 
     const provider = getActiveProvider()
@@ -1515,6 +1515,11 @@ export default function AgentChat() {
     setContextPaths([])
     setTimeout(() => pumpQueryQueue(), 0)
   }, [input, getActiveProvider, pendingImages, contextPaths, planMode, contentForQueuedQuery, addMessage, syncQueryQueue, pumpQueryQueue])
+
+  useEffect(() => window.api.onScheduledTaskExecute((payload) => {
+    sendMessage(payload.prompt)
+    void window.api.scheduledTaskComplete(payload.taskId, payload.runId, 'completed', 'Scheduled prompt queued; normal tool approvals remain active.')
+  }), [sendMessage])
 
   const editQueuedQuery = useCallback((job: QueuedQuery, text: string) => {
     if (job.status !== 'queued') return
@@ -2164,7 +2169,7 @@ export default function AgentChat() {
           />
           <button
             className="btn btn-primary"
-            onClick={sendMessage}
+            onClick={() => sendMessage()}
             disabled={!input.trim()}
             style={{ alignSelf: 'flex-end', height: 42, minWidth: 42, borderRadius: 12 }}
           >
