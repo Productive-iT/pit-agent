@@ -158,6 +158,10 @@ export interface Settings extends DataToolSettings {
   memoryEnabled?: boolean
   /** Opt-in local scheduled tasks. */
   scheduledTasksEnabled?: boolean
+  /** Opt-in desktop control; disabled by default. */
+  computerUseEnabled?: boolean
+  /** Screenshot-only approval exception; disabled by default. */
+  computerUseScreenshotAlwaysAllow?: boolean
 }
 
 export interface ChatMessage {
@@ -594,5 +598,30 @@ export const AGENT_TOOLS = [
     name: 'code_review',
     description: 'Review code in a file for bugs, improvements, and best practices',
     parameters: { path: 'string — file to review', focus: 'string (optional — security|performance|style|all)' },
+  },
+  {
+    name: 'computer_screenshot',
+    description: 'Capture the user desktop for opt-in computer use. Always requires approval unless the screenshot-only exception is explicitly enabled.',
+    parameters: { windowTitle: 'string (optional)', url: 'string (optional)' },
+  },
+  {
+    name: 'computer_click',
+    description: 'Click a coordinate on the user desktop after normal approval. Windows only for now.',
+    parameters: { x: 'number', y: 'number', windowTitle: 'string (optional)', url: 'string (optional)' },
+  },
+  {
+    name: 'computer_type',
+    description: 'Type text into the user desktop after normal approval. Windows only for now.',
+    parameters: { text: 'string', fieldName: 'string (optional)', windowTitle: 'string (optional)', url: 'string (optional)' },
+  },
+  {
+    name: 'computer_key',
+    description: 'Press a key on the user desktop after normal approval. Windows only for now.',
+    parameters: { key: 'string', windowTitle: 'string (optional)', url: 'string (optional)' },
+  },
+  {
+    name: 'computer_scroll',
+    description: 'Scroll the user desktop after normal approval. Windows only for now.',
+    parameters: { x: 'number', y: 'number', deltaX: 'number (optional)', deltaY: 'number', windowTitle: 'string (optional)', url: 'string (optional)' },
   },
 ] as const

@@ -101,6 +101,7 @@ export default function App() {
   } = useStore()
   const resizeCleanup = useRef<(() => void) | null>(null)
   const [scheduledApprovals, setScheduledApprovals] = useState<ScheduledApproval[]>([])
+  const handledScheduledRuns = useRef(new Set<string>())
   const layout = normalizeLayoutPreferences(settings.layout)
   const sidebarCollapsed = layout.sidebarCollapsed
   const launcherCollapsed = layout.launcherCollapsed
@@ -251,6 +252,7 @@ export default function App() {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'A') { event.preventDefault(); setActivePanel('chat') }
       if ((event.metaKey || event.ctrlKey) && event.key === 'n') { event.preventDefault(); void useStore.getState().newChat() }
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); setActivePanel('settings') }
+      if ((event.ctrlKey || event.metaKey) && event.altKey && event.shiftKey && event.key.toLowerCase() === 'escape') { event.preventDefault(); void window.api.computerUseStop?.(); const next = { ...useStore.getState().settings, computerUseEnabled: false }; setSettings(next); void window.api.saveSettings(next) }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'e') { event.preventDefault(); void window.api.openIdeWindow() }
       if (event.key === 'Escape' && showCommandPalette) setShowCommandPalette(false)
     }
@@ -263,6 +265,8 @@ export default function App() {
   useEffect(() => window.api.onScheduledTaskApproval?.((payload) => setScheduledApprovals((current) => [...current, payload])), [])
 
   useEffect(() => window.api.onScheduledTaskExecute?.((payload) => {
+    if (handledScheduledRuns.current.has(payload.runId)) return
+    handledScheduledRuns.current.add(payload.runId)
     setActivePanel('chat')
     window.setTimeout(() => window.dispatchEvent(new CustomEvent('scheduled-task-execute-ui', { detail: payload })), 0)
   }), [setActivePanel])
@@ -362,6 +366,7 @@ export default function App() {
             onExit={() => window.close()}
           />}
           <SurfaceSwitch />
+          {settings.computerUseEnabled === true && <div className="vd-computer-use-indicator" role="status">Computer use is ON <button onClick={() => { void window.api.computerUseStop?.(); const next = { ...useStore.getState().settings, computerUseEnabled: false }; setSettings(next); void window.api.saveSettings(next) }}>Stop</button></div>}
         </header>
 
         {codeMode ? <CodeWorkspace layout={layout} onLayout={updateLayout} onOpenFolder={openFolder} onSettings={() => setActivePanel('settings')} onHelp={() => setActivePanel('help')} onCommandPalette={toggleCommandPalette} /> : <div className="vd-workspace-grid">

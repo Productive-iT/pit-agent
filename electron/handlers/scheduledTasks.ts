@@ -6,6 +6,12 @@ import { redactWorkspaceContext } from '../workspaceRules'
 const base = () => app.getPath('userData')
 let timer: NodeJS.Timeout | undefined
 
+/** Select exactly one renderer for a scheduled-task request. */
+export function selectScheduledWindow<T extends { isDestroyed: () => boolean; isFocused: () => boolean }>(windows: T[]): T | undefined {
+  const available = windows.filter((window) => !window.isDestroyed())
+  return available.find((window) => window.isFocused()) || available[0]
+}
+
 export function registerScheduledTaskHandlers(getWindows: () => BrowserWindow[] = () => [], clock: Clock = () => Date.now()) {
   // Startup recovery is the only place that marks closed-app due work as missed.
   void recoverMissedRuns(base(), clock())
@@ -19,13 +25,14 @@ export function registerScheduledTaskHandlers(getWindows: () => BrowserWindow[] 
   ipcMain.handle('scheduledTasks:pause', async (_event, id: string, enabled: boolean) => { const state = await loadScheduledState(base()); state.tasks = state.tasks.map((task) => task.id === id ? { ...task, enabled, updatedAt: clock() } : task); await saveScheduledState(base(), state); return { success: true } })
   ipcMain.handle('scheduledTasks:config', async (_event, config: { enabled?: boolean; maxRunsPerHour?: number }) => { const state = await loadScheduledState(base()); state.config = { enabled: config.enabled === true, maxRunsPerHour: Math.max(1, Math.min(100, Number(config.maxRunsPerHour) || state.config.maxRunsPerHour)) }; await saveScheduledState(base(), state); return state.config })
   ipcMain.handle('scheduledTasks:complete', async (_event, taskId: string, runId: string, status: 'completed' | 'failed', detail: string) => { const state = await loadScheduledState(base()); const task = state.tasks.find((item) => item.id === taskId); if (!task || !completeRun(task, runId, status, detail)) return { error: 'Scheduled run not found.' }; await saveScheduledState(base(), state); return { success: true } })
-  ipcMain.handle('scheduledTasks:decision', async (_event, taskId: string, runId: string, approved: boolean) => { const state = await loadScheduledState(base()); const task = state.tasks.find((item) => item.id === taskId); const run = task?.runs.find((item) => item.id === runId); if (!task || !run) return { error: 'Scheduled run not found.' }; if (!approved) { completeRun(task, runId, 'failed', 'Denied by user.'); await saveScheduledState(base(), state); return { success: true, denied: true } } const windows = getWindows(); if (windows.length === 0) return { error: 'No application window available to dispatch scheduled prompt.' }; await saveScheduledState(base(), state); for (const win of windows) win.webContents.send('scheduled-task:execute', { taskId, runId, taskName: task.name, prompt: redactWorkspaceContext(task.prompt) }); return { success: true, approved: true } })
+  ipcMain.handle('scheduledTasks:decision', async (_event, taskId: string, runId: string, approved: boolean) => { const state = await loadScheduledState(base()); const task = state.tasks.find((item) => item.id === taskId); const run = task?.runs.find((item) => item.id === runId); if (!task || !run) return { error: 'Scheduled run not found.' }; if (!approved) { completeRun(task, runId, 'failed', 'Denied by user.'); await saveScheduledState(base(), state); return { success: true, denied: true } } const target = selectScheduledWindow(getWindows()); if (!target) return { error: 'No application window available to dispatch scheduled prompt.' }; await saveScheduledState(base(), state); target.webContents.send('scheduled-task:execute', { taskId, runId, taskName: task.name, prompt: redactWorkspaceContext(task.prompt) }); return { success: true, approved: true } })
   const requestRun = async (task: ScheduledTask, state: Awaited<ReturnType<typeof loadScheduledState>>, now: number) => {
     if (!state.config.enabled) { const skipped = addSkippedRun(task, now, 'Skipped: global kill switch is disabled.'); await saveScheduledState(base(), state); return skipped }
     if (recentRunCount(task, now) >= state.config.maxRunsPerHour) { const skipped = addSkippedRun(task, now, 'Skipped: rate cap reached.'); await saveScheduledState(base(), state); return skipped }
     const run = createPendingRun(task, now); task.runs = [...task.runs, run].slice(-100); await saveScheduledState(base(), state)
     const windows = getWindows()
-    for (const win of windows) win.webContents.send('scheduled-task:approval-needed', { taskId: task.id, runId: run.id, taskName: task.name, prompt: redactWorkspaceContext(task.prompt) })
+    const target = selectScheduledWindow(windows)
+    if (target) target.webContents.send('scheduled-task:approval-needed', { taskId: task.id, runId: run.id, taskName: task.name, prompt: redactWorkspaceContext(task.prompt) })
     if (windows.some((win) => !win.isFocused()) && Notification.isSupported()) new Notification({ title: 'Scheduled task approval needed', body: 'A scheduled task is waiting for approval.' }).show()
     return run
   }

@@ -1,5 +1,5 @@
 export const SETTINGS_PAGES = [
-    'General', 'Appearance', 'Agents', 'Models', 'MCP', 'Connectors', 'Scheduled Tasks', 'Tools & Approvals',
+    'General', 'Appearance', 'Agents', 'Models', 'MCP', 'Connectors', 'Scheduled Tasks', 'Computer use', 'Tools & Approvals',
   'Context & Rules', 'Source Control', 'Browser & Network', 'Updates',
   'Privacy & Logs', 'Beta', 'Help/Docs',
 ] as const
@@ -39,6 +39,7 @@ export const SETTINGS_GUIDE: SettingsSearchItem[] = [
   ['MCP', 'MCP enablement, server lifecycle, testing and output'],
   ['Connectors', 'Curated SaaS connectors, OAuth accounts and per-tool approvals'],
   ['Scheduled Tasks', 'Create, pause, run and review local schedules; missed runs are never replayed'],
+  ['Computer use', 'Opt-in desktop actions with approvals, emergency stop and action log'],
   ['Tools & Approvals', 'Run mode, allowlist, never-run and file protections'],
   ['Context & Rules', 'AGENTS.md, indexing, ignore files and workspace rules'],
   ['Source Control', 'Git, branches, worktrees, pull requests and checkpoints'],

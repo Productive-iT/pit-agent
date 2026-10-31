@@ -83,6 +83,7 @@ const DANGEROUS_TOOLS = new Set([
   // Data reads can expose sensitive local or remote records, so they retain
   // the dangerous-tool approval path even though they do not mutate files.
   'sqlite_query', 'postgres_query', 'spreadsheet_read', 'spreadsheet_write', 'pdf_extract_text', 'ocr_image',
+  'computer_screenshot', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll',
 ])
 
 export function isPathInsideWorkspace(workspace: string, target: string): boolean {
@@ -218,6 +219,8 @@ export function toolApprovalDetail(name: string, args: Record<string, any>, deci
         ? `${normalizeBrowserOperation(args.operation) || 'unsupported operation'} ${typeof args.url === 'string' ? safeBrowserUrlLabel(args.url) : '(current session page)'}`
         : name === 'mcp_call_tool'
           ? `${String(args.serverId || '')}/${String(args.toolName || '')}\n${redact(JSON.stringify(args.arguments || {})).slice(0, 1200)}`
+        : /^computer_/.test(name)
+          ? `${name}: ${name === 'computer_type' ? redact(String(args.text || '')).slice(0, 40) : name === 'computer_click' ? '(' + (Number(args.x) || 0) + ', ' + (Number(args.y) || 0) + ')' : name === 'computer_scroll' ? 'scroll' : String(args.key || '')}`
         : name === 'postgres_query'
           ? `${redact(args.connection_string || `${args.user || ''}@${args.host || ''}/${args.database || ''}`)}\n${String(args.query || '').slice(0, 1200)}`
           : name === 'sqlite_query'
