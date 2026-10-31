@@ -16,6 +16,7 @@ import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
 import { mergeImportedSettings, withoutApiKeys } from '../lib/providers'
 import { maskProviderForRenderer } from '../lib/providerKeys'
 import ModelsNativePage from './ModelsNativePage'
+import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
 import './settingsPanel.css'
 
 type Row = SettingsSearchItem & { control: ReactNode; group: string }
@@ -45,6 +46,8 @@ export default function SettingsPanel() {
   const [mcpErrors, setMcpErrors] = useState<Record<string, string>>({})
   const [auditEvents, setAuditEvents] = useState<Array<{ action: string; outcome: string; tool?: string; timestamp: string }>>([])
   const [updateStatus, setUpdateStatus] = useState<Awaited<ReturnType<typeof window.api.updateStatus>> | null>(null)
+  const [connectorMessage, setConnectorMessage] = useState('')
+  const [connectorUrls, setConnectorUrls] = useState<Record<string, string>>({})
   const advancedSettingsRequested = useStore((state) => state.advancedSettingsRequested)
   const requestAdvancedSettings = useStore((state) => state.requestAdvancedSettings)
   const settingsPageRequested = useStore((state) => state.settingsPageRequested)
@@ -75,6 +78,20 @@ export default function SettingsPanel() {
       return true
     } catch { setMessage('Could not save settings.'); return false }
   }
+  const connectorPage = !query && page === 'Connectors' ? <>
+    <Card title="Curated connectors">
+      {CONNECTOR_CATALOG.map((connector) => {
+        const installed = settings.connectors?.installed?.includes(connector.id) === true
+        const connected = settings.connectors?.connected?.includes(connector.id) === true
+        return <div className="pit-settings-row" key={connector.id}>
+          <div className="pit-settings-row-copy"><strong><span className="pit-connector-icon" aria-hidden="true">{connector.icon}</span> {connector.name} <small>{connector.verified ? 'Verified' : 'Unverified'}</small></strong><span>{connector.description} · {connector.authType === 'oauth2.1-pkce' ? 'OAuth 2.1 + PKCE' : 'No sign-in required'}</span><code>{connector.installCommand}</code></div>
+          <div className="pit-settings-control"><button onClick={() => { void save({ connectors: { ...settings.connectors, enabled: true, installed: Array.from(new Set([...(settings.connectors?.installed || []), connector.id])) } }) }}>{installed ? 'Installed' : 'Install'}</button>{installed && <>{!connected && connector.authType === 'oauth2.1-pkce' && <input aria-label={`${connector.name} MCP URL`} placeholder="MCP URL" value={connectorUrls[connector.id] || ''} onChange={(event) => setConnectorUrls((current) => ({ ...current, [connector.id]: event.target.value }))} />}<button onClick={async () => { if (connected) { await window.api.connectorDisconnect(connector.id); await save({ connectors: { ...settings.connectors, enabled: true, installed: settings.connectors?.installed, connected: (settings.connectors?.connected || []).filter((id) => id !== connector.id) } }); return } const result = await window.api.connectorConnect(connector.id, connectorUrls[connector.id]); if ('error' in result && result.error) setConnectorMessage(result.error); else await save({ connectors: { ...settings.connectors, enabled: true, installed: settings.connectors?.installed, connected: Array.from(new Set([...(settings.connectors?.connected || []), connector.id])) } }) }}>{connected ? 'Disconnect' : 'Connect'}</button><button onClick={async () => { const result = await window.api.connectorTest(connector.id); setConnectorMessage('error' in result && result.error ? result.error : `${connector.name} test complete.`) }}>Test</button><button onClick={() => setConnectorMessage(`${connector.name}: sensitive output is redacted.`)}>Logs</button></>}</div>
+        </div>
+      })}
+    </Card>
+    <Card title="Add custom connector"><div className="pit-connector-custom"><input aria-label="Custom connector name" placeholder="Name" /><select aria-label="Custom connector transport"><option>stdio</option><option>HTTP</option><option>SSE</option></select><input aria-label="Custom connector URL" placeholder="https://127.0.0.1:port/mcp" /><button onClick={() => setConnectorMessage('Custom connector definitions are added to MCP settings after review.')}>Add custom</button></div></Card>
+    {connectorMessage && <p className="pit-settings-message" role="status">{connectorMessage}</p>}
+  </> : null
   const toggle = (key: keyof Settings, label: string) => <input type="checkbox" aria-label={label} checked={settings[key] === true} onChange={(event) => { void save({ [key]: event.target.checked }) }} />
   const select = <T extends string,>(key: keyof Settings, label: string, value: T, options: Array<[T, string]>) => <select aria-label={label} value={value} onChange={(event) => { void save({ [key]: event.target.value }) }}>
     {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
@@ -123,6 +140,7 @@ export default function SettingsPanel() {
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Restricted command mode', 'Opt in to workspace-only commands without network, installs, or shell chaining.', toggle('restrictedCommandMode', 'Restricted command mode'))
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Command allowlist', 'One command prefix per line; when non-empty, only listed prefixes may run.', listEditor('commandAllowlist', 'Command allowlist', 'npm test\ngit status'))
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Never-run commands', 'One command prefix per line; these commands are blocked before approval.', listEditor('neverRunCommands', 'Never-run commands', 'git push --force\nrm -rf'))
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Connector tool allows', 'One serverId:toolName per line. Allowed connector writes skip future prompts; remove a line to restore approval.', <textarea aria-label="Connector tool allows" placeholder="server-id:send_note" rows={4} value={(settings.mcpToolAllowlist || []).join('\n')} onChange={(event) => { void save({ mcpToolAllowlist: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) }) }} />)
   addRow(rows, 'Tools & Approvals', 'Protection', 'File-deletion protection', 'Agent file deletion requires dangerous-action approval.', <span>Always on</span>)
   addRow(rows, 'Tools & Approvals', 'Protection', 'Outside-workspace protection', 'Mutations outside the open workspace are blocked by the desktop process.', <span>Always on</span>)
   addRow(rows, 'Tools & Approvals', 'Protection', 'Review agent patches per hunk', 'Opt in to accepting or rejecting individual patch hunks.', toggle('hunkReviewEnabled', 'Review agent patches per hunk'))
@@ -209,7 +227,7 @@ export default function SettingsPanel() {
     </aside>
     <main className="pit-settings-main">
       <header><h2>{query ? 'Search results' : page}</h2>{query && <p>{results.length} matching settings across all pages</p>}</header>
-      {page === 'Models' && !query ? <ModelsNativePage /> : grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
+      {page === 'Models' && !query ? <ModelsNativePage /> : connectorPage || grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
       {page === 'MCP' && !query && <Card title="Configured servers">
         {(settings.mcp?.servers || []).map((server) => <div className="pit-mcp-server" key={server.id}>
           <div className="pit-settings-row-copy"><strong>{server.name} {mcpErrors[server.id] && <em role="alert">Error</em>}</strong><span>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url}</span></div>

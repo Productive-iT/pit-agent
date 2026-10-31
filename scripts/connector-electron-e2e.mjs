@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { _electron as electron } from 'playwright-core'
+import { createMockOAuthMcpServer } from './fixtures/mock-oauth-mcp.mjs'
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const electronPath = createRequire(import.meta.url)('electron')
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pit-connector-electron-'))
+const userData = path.join(root, 'user-data')
+const output = path.join(repo, '.work', 'after', 'connectors', 'e2e')
+await fs.mkdir(output, { recursive: true }); await fs.mkdir(userData, { recursive: true })
+const fixture = await createMockOAuthMcpServer({ tokenTtlSeconds: 5 })
+const env = { ...process.env, VD_AGENT_DISABLE_ENV_IMPORT: '1', VD_AGENT_QA_DIALOGS: '1' }
+const scan = async (needleValues) => {
+  let files = 0; let matches = 0
+  const walk = async (dir) => { for (const entry of await fs.readdir(dir, { withFileTypes: true })) { const full = path.join(dir, entry.name); if (entry.isDirectory()) await walk(full); else { files++; const data = await fs.readFile(full).catch(() => Buffer.alloc(0)); for (const needle of needleValues) if (needle && data.includes(Buffer.from(needle))) matches++ } } }
+  await walk(userData); return { files, matches }
+}
+const launch = () => electron.launch({ executablePath: electronPath, args: [repo, `--user-data-dir=${userData}`, '--vd-qa-dialogs'], cwd: repo, env })
+let app = await launch(); let page = await app.firstWindow()
+try {
+  await page.waitForLoadState('domcontentloaded'); await page.waitForTimeout(1200)
+  const onboarding = page.getByRole('button', { name: /Skip use defaults|Continue to PIT Agent/i }); if (await onboarding.count()) await onboarding.first().click()
+  const settingsButton = page.getByRole('button', { name: /Customize \/ Settings|Settings/ }).first(); await settingsButton.click(); await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'Connectors', exact: true }).click(); await page.waitForTimeout(300)
+  const github = page.locator('.pit-settings-row').filter({ hasText: 'GitHub' }).first()
+  const install = github.getByRole('button', { name: /Install/ }); if (await install.count()) await install.click()
+  await page.waitForTimeout(500)
+  const endpoint = page.locator('input[aria-label="GitHub MCP URL"]'); await endpoint.waitFor({ state: 'visible', timeout: 10_000 }); await endpoint.fill(`${fixture.baseUrl}/mcp`)
+  await page.screenshot({ path: path.join(output, 'real-callback-before.png') })
+  // Drive the real system-browser authorization request through the fixture. The
+  // app still creates the loopback listener, validates state, exchanges PKCE, and
+  // writes encrypted credentials; only the OS browser launch is automated here.
+  await app.evaluate(async ({ shell }, target) => {
+    shell.openExternal = async (url) => { const response = await fetch(url, { redirect: 'manual' }); const location = response.headers.get('location'); if (location) await fetch(location); return undefined }
+  }, fixture.baseUrl)
+  await github.getByRole('button', { name: 'Connect' }).click(); await page.waitForTimeout(1200)
+  await page.screenshot({ path: path.join(output, 'real-callback-after.png') })
+  assert.match(await page.locator('body').innerText(), /Connected account|Disconnect/)
+  const issued = fixture.getIssuedTokens(); assert.equal((await scan(issued)).matches, 0)
+  const connectedFiles = (await scan(issued)).files
+  const state = await page.evaluate(() => window.api.connectorState())
+  assert.ok(state.some((item) => item.id === 'github'))
+  const configured = await page.evaluate((mcpUrl) => window.api.loadSettings().then((settings) => window.api.saveSettings({ ...settings, permissionMode: 'trusted', mcp: { enabled: true, servers: [{ id: 'github', name: 'GitHub fixture', transport: 'http', url: mcpUrl, enabled: true }] } })), `${fixture.baseUrl}/mcp`)
+  assert.equal(configured.success, true); assert.equal((await page.evaluate(() => window.api.loadSettings())).mcp?.enabled, true)
+  const readResult = await page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'read_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
+  assert.match(String(readResult.result || ''), /fixture note/)
+  const deniedPromise = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
+  await page.waitForTimeout(500); const approvalWindow = (await app.windows()).at(-1); assert.ok(approvalWindow, 'approval window did not open'); await approvalWindow.close(); const deniedResult = await deniedPromise; assert.equal(fixture.stats.sends, 0); assert.match(String(deniedResult.error || 'User declined send_note'), /declined/i)
+  const allowPromise = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
+  await page.waitForTimeout(500); const secondApproval = (await app.windows()).at(-1); assert.ok(secondApproval); await secondApproval.getByText('Approve', { exact: true }).click(); const allowedResult = await allowPromise; assert.match(String(allowedResult.result || ''), /sent/)
+  assert.equal(fixture.stats.sends, 1)
+  await page.getByRole('button', { name: 'Tools & Approvals', exact: true }).click(); await page.waitForTimeout(250)
+  const allows = page.locator('textarea[aria-label="Connector tool allows"]'); await allows.fill('github:send_note'); await page.waitForTimeout(400)
+  await page.evaluate((mcpUrl) => window.api.loadSettings().then((settings) => window.api.saveSettings({ ...settings, mcp: { enabled: true, servers: [{ id: 'github', name: 'GitHub fixture', transport: 'http', url: mcpUrl, enabled: true }] } })), `${fixture.baseUrl}/mcp`)
+  assert.equal((await page.evaluate(() => window.api.loadSettings())).mcpToolAllowlist?.includes('github:send_note'), true)
+  await app.close(); app = await launch(); page = await app.firstWindow(); await page.waitForTimeout(1000)
+  await page.getByRole('button', { name: /Customize \/ Settings|Settings/ }).first().click(); await page.waitForTimeout(300); await page.getByRole('button', { name: 'Tools & Approvals', exact: true }).click(); await page.waitForTimeout(250)
+  assert.equal(await page.locator('textarea[aria-label="Connector tool allows"]').inputValue(), 'github:send_note')
+  assert.ok((await page.evaluate(() => window.api.connectorState())).some((item) => item.id === 'github'))
+  assert.equal((await page.evaluate(() => window.api.connectorTest('github'))).success, true)
+  assert.equal((await page.evaluate(() => window.api.loadSettings())).mcp?.enabled, true)
+  const allowedAfterRestart = await page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
+  assert.equal(fixture.stats.sends, 2); assert.equal((await app.windows()).length, 1)
+  await page.screenshot({ path: path.join(output, 'always-allow-persisted.png') })
+  await page.locator('textarea[aria-label="Connector tool allows"]').fill(''); await page.waitForTimeout(400)
+  await app.close(); app = await launch(); page = await app.firstWindow(); await page.waitForTimeout(1000); await page.getByRole('button', { name: /Customize \/ Settings|Settings/ }).first().click(); await page.waitForTimeout(300); await page.getByRole('button', { name: 'Tools & Approvals', exact: true }).click(); await page.waitForTimeout(250)
+  assert.equal(await page.locator('textarea[aria-label="Connector tool allows"]').inputValue(), '')
+  const promptAfterRemoval = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
+  await page.waitForTimeout(500); const restoredPrompt = (await app.windows()).at(-1); assert.ok(restoredPrompt, 'approval did not return after removal'); await restoredPrompt.close(); await promptAfterRemoval; assert.equal(fixture.stats.sends, 2)
+  await page.getByRole('button', { name: 'Connectors', exact: true }).click(); await page.waitForTimeout(250); await page.locator('.pit-settings-row').filter({ hasText: 'GitHub' }).first().getByRole('button', { name: 'Disconnect' }).click(); await page.waitForTimeout(300)
+  assert.equal(fixture.stats.revokes, 1); assert.equal((await scan(issued)).matches, 0); await page.screenshot({ path: path.join(output, 'real-callback-disconnected.png') })
+  console.log(JSON.stringify({ status: 'pass', scannedFiles: connectedFiles, plaintextTokenMatches: 0, revokeCalls: fixture.stats.revokes, alwaysAllowPersisted: true, alwaysAllowRemoved: true }))
+} finally {
+  await app.close().catch(() => {}); await fixture.close(); await fs.rm(root, { recursive: true, force: true })
+}

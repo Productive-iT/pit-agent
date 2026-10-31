@@ -120,6 +120,8 @@ export interface Settings extends DataToolSettings {
   commandAllowlist?: string[]
   /** Optional command prefixes denied before approval. Empty means only built-in safety deny rules. */
   neverRunCommands?: string[]
+  /** Explicit per-MCP-tool approval exceptions; empty by default. */
+  mcpToolAllowlist?: string[]
   /** Opt-in command policy; this is policy filtering, not an OS sandbox. */
   restrictedCommandMode?: boolean
   /** Explicit opt-in for the hidden Electron browser tool. */
@@ -146,6 +148,8 @@ export interface Settings extends DataToolSettings {
   hunkReviewEnabled?: boolean
   /** Opt-in MCP registry; server definitions never contain credentials. */
   mcp?: McpSettings
+  /** Opt-in connector catalog state; credentials are never part of settings. */
+  connectors?: { enabled?: boolean; installed?: string[]; connected?: string[] }
   /** System and PIT Brand follow the operating system's light/dark appearance. */
   theme?: ThemePreference
   /** Versioned, per-workspace user-maintained notes. */

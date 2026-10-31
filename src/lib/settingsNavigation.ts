@@ -1,5 +1,5 @@
 export const SETTINGS_PAGES = [
-  'General', 'Appearance', 'Agents', 'Models', 'MCP', 'Tools & Approvals',
+    'General', 'Appearance', 'Agents', 'Models', 'MCP', 'Connectors', 'Tools & Approvals',
   'Context & Rules', 'Source Control', 'Browser & Network', 'Updates',
   'Privacy & Logs', 'Beta', 'Help/Docs',
 ] as const
@@ -13,6 +13,7 @@ export const SETTINGS_COMMANDS = [
   ['autoVerifyFix', 'Automatically verify fixes', 'Agents'],
   ['AGENTS.md', 'Workspace and repository rules', 'Context & Rules'],
   ['MCP servers', 'Manage, enable, test and inspect MCP servers', 'MCP'],
+  ['Connectors', 'Curated SaaS MCP connectors and secure OAuth accounts', 'Connectors'],
   ['command allowlist', 'Allowed commands for automatic runs', 'Tools & Approvals'],
   ['never-run list', 'Commands that are always blocked', 'Tools & Approvals'],
   ['Models, API keys and Ollama', 'Provider configuration and local models', 'Models'],
@@ -35,6 +36,7 @@ export const SETTINGS_GUIDE: SettingsSearchItem[] = [
   ['Agents', 'Submission, model defaults, approvals and verification'],
   ['Models', 'Providers, API keys, model catalog and Ollama'],
   ['MCP', 'MCP enablement, server lifecycle, testing and output'],
+  ['Connectors', 'Curated SaaS connectors, OAuth accounts and per-tool approvals'],
   ['Tools & Approvals', 'Run mode, allowlist, never-run and file protections'],
   ['Context & Rules', 'AGENTS.md, indexing, ignore files and workspace rules'],
   ['Source Control', 'Git, branches, worktrees, pull requests and checkpoints'],

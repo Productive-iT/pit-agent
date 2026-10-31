@@ -1,0 +1,1 @@
+export function createMockOAuthMcpServer(options?: { tokenTtlSeconds?: number }): Promise<{ baseUrl: string; stats: { refreshes: number; revokes: number; sends: number }; close: () => Promise<void> }>
