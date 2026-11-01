@@ -8,7 +8,7 @@
  * Tool Execution IPC Handler
  * Agent tools: file ops, git ops, code search, web search, Web3, image/video, speech
  */
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage } from 'electron'
 import { cancelActiveAgentCommands, runAgentCommand } from '../agentCommandRunner'
 import { broadcastCommandActivity } from '../agentActivityBridge'
 import path from 'path'
@@ -40,10 +40,46 @@ import {
 } from '../dataTools'
 import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
+import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 
 export { cancelActiveAgentCommands }
 
 const computerRateLimiter = createRateLimiter(30, 60_000)
+const COMPUTER_SCREENSHOT_DIR = 'computer-use'
+
+async function cleanupComputerScreenshots(): Promise<void> {
+  const directory = path.join(app.getPath('userData'), COMPUTER_SCREENSHOT_DIR)
+  try {
+    const entries = await fs.promises.readdir(directory, { withFileTypes: true })
+    await Promise.all(entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.png')).map(async (entry) => {
+      const target = path.join(directory, entry.name)
+      const stat = await fs.promises.stat(target).catch(() => null)
+      if (stat && shouldDeleteScreenshot(stat.mtimeMs)) await fs.promises.unlink(target).catch(() => {})
+    }))
+  } catch {
+    // The directory is created lazily on the first approved screenshot.
+  }
+}
+
+export function encodeComputerScreenshot(filePath: string): { data: string; width: number; height: number } | null {
+  const image = nativeImage.createFromPath(filePath)
+  if (image.isEmpty()) return null
+  const size = image.getSize()
+  const fitted = fitImageSize(size.width, size.height, MAX_SCREENSHOT_LONG_SIDE)
+  let resized = image.resize(fitted)
+  let buffer = resized.toPNG()
+  let mime = 'image/png'
+  let attempts = 0
+  while (buffer.length > MAX_SCREENSHOT_BYTES && attempts < 8) {
+    const current = resized.getSize()
+    const next = fitImageSize(Math.round(current.width * 0.8), Math.round(current.height * 0.8), MAX_SCREENSHOT_LONG_SIDE)
+    resized = image.resize(next)
+    buffer = resized.toJPEG(82)
+    mime = 'image/jpeg'
+    attempts++
+  }
+  return { data: `data:${mime};base64,${buffer.toString('base64')}`, width: resized.getSize().width, height: resized.getSize().height }
+}
 
 /** Git instances cache for tool execution */
 const toolGitInstances: Map<string, SimpleGit> = new Map()
@@ -124,6 +160,7 @@ async function buildAgentPreview(tool: { name: string; args: Record<string, any>
 }
 
 export function registerToolHandlers() {
+  void cleanupComputerScreenshots()
   ipcMain.handle('computerUse:stop', async () => { emergencyStop(); return { success: true } })
   ipcMain.handle('computerUse:enable', async () => { clearEmergencyStop(); return { success: true } })
   ipcMain.handle('computerUse:state', async () => ({ stopped: isEmergencyStopped() }))
@@ -584,11 +621,14 @@ export function registerToolHandlers() {
             return { result }
           }
           case 'computer_screenshot': {
-            const screenshotDir = path.join(app.getPath('userData'), 'computer-use')
+            const screenshotDir = path.join(app.getPath('userData'), COMPUTER_SCREENSHOT_DIR)
             await fs.promises.mkdir(screenshotDir, { recursive: true })
             const screenshotPath = path.join(screenshotDir, `desktop-${Date.now()}.png`)
             const result = await executeComputerAction('computer_screenshot', tool.args, screenshotPath)
-            return result.success ? { result: JSON.stringify({ imagePath: result.imagePath, imageData: result.imageData }) } : { error: result.error || 'Computer screenshot failed.' }
+            if (!result.success) return { error: result.error || 'Computer screenshot failed.' }
+            if (result.imageData) return { result: JSON.stringify({ imageData: result.imageData }) }
+            const encoded = encodeComputerScreenshot(screenshotPath)
+            return encoded ? { result: JSON.stringify({ imagePath: screenshotPath, imageData: encoded.data, width: encoded.width, height: encoded.height }) } : { error: 'Computer screenshot produced an empty image.' }
           }
           case 'computer_click':
           case 'computer_type':

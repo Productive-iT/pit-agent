@@ -69,6 +69,8 @@ export interface ProviderConfig {
   freeTier?: boolean
   signupUrl?: string
   notes?: string
+  /** Explicit multimodal capability; omitted providers use conservative ID/model detection. */
+  supportsVision?: boolean
   performance?: ProviderPerformance
 }
 
