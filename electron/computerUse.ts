@@ -81,11 +81,11 @@ export function createRateLimiter(limit = 30, windowMs = 60_000) {
 
 export async function executeComputerAction(name: ComputerActionName, args: ComputerActionArgs, outputPath?: string): Promise<{ success: boolean; error?: string; imagePath?: string; imageData?: string; testAction?: unknown }> {
   if (emergencyStopped) return { success: false, error: 'Computer use is stopped. Re-enable it in Settings > Computer use.' }
+  if (process.platform !== 'win32') return { success: false, error: `Computer use is Windows only; current platform is ${process.platform}.` }
   if (process.env.VD_AGENT_COMPUTER_USE_TEST_MODE === '1') {
     if (name === 'computer_screenshot') return { success: true, imageData: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', testAction: { name, args } }
     return { success: true, testAction: { name, args } }
   }
-  if (process.platform !== 'win32') return { success: false, error: `Computer use is not supported on ${process.platform} yet.` }
   const x = Number(args.x) || 0
   const y = Number(args.y) || 0
   const script = name === 'computer_screenshot'

@@ -23,7 +23,9 @@ const TOOL_BLOCK = /```tool[ \t]*\r?\n([\s\S]*?)\r?\n?```/g
 const NATIVE_TOOL_BLOCK = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi
 const NATIVE_FUNCTION_BLOCK = /^<function=([^>\s]+)>\s*([\s\S]*?)\s*<\/function>$/i
 const NATIVE_INNER_TOOL_BLOCK = /^<tool\s*>?\s*([\s\S]*?)\s*<\/tool>$/i
-const KNOWN_TOOL_NAMES = new Set<string>(AGENT_TOOLS.map((tool) => tool.name))
+const runtimePlatform = typeof window !== 'undefined' && window.api?.platform ? window.api.platform : 'win32'
+const AVAILABLE_TOOLS = AGENT_TOOLS.filter((tool) => runtimePlatform === 'win32' || !tool.name.startsWith('computer_'))
+const KNOWN_TOOL_NAMES = new Set<string>(AVAILABLE_TOOLS.map((tool) => tool.name))
 
 // ─── System prompt ──────────────────────────────────────────────────────────
 
@@ -76,8 +78,8 @@ ${FENCE}
 You may call several tools in one reply. Results arrive in the next message; continue until the task is complete. At most ${MAX_TOOL_ROUNDS} tool rounds run per request.
 Relative paths resolve against the open workspace. run_command runs in the workspace unless you pass cwd, and stops after 30 seconds. Long tool output is truncated; narrow the request to see more.
 
-## Available tools (${AGENT_TOOLS.length})
-${AGENT_TOOLS.map((t) => `- **${t.name}**: ${t.description}\n  Params: ${JSON.stringify(t.parameters)}`).join('\n\n')}
+## Available tools (${AVAILABLE_TOOLS.length})
+${AVAILABLE_TOOLS.map((t) => `- **${t.name}**: ${t.description}\n  Params: ${JSON.stringify(t.parameters)}`).join('\n\n')}
 
 ## Work method
 1. Understand: read the relevant code and the user's constraints.

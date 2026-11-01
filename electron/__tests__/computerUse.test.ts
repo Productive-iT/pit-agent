@@ -50,6 +50,20 @@ describe('computer use safety policy', () => {
     if (previous === undefined) delete process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
     else process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = previous
   })
+  it('returns a clear unsupported error on non-Windows platforms', async () => {
+    const original = process.platform
+    const previous = process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
+    process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = '1'
+    try {
+      Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+      clearEmergencyStop()
+      await expect(executeComputerAction('computer_screenshot', {})).resolves.toMatchObject({ success: false, error: expect.stringContaining('Windows only') })
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original, configurable: true })
+      if (previous === undefined) delete process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
+      else process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = previous
+    }
+  })
   it('keeps SendKeys key chords unchanged and escapes only PowerShell quotes', () => {
     expect(sendKeysKeyValue("{ENTER}")).toBe('{ENTER}')
     expect(sendKeysKeyValue('^c')).toBe('^c')

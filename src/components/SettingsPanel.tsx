@@ -40,7 +40,7 @@ export default function SettingsPanel() {
   const [page, setPage] = useState<SettingsPage>('General')
   const [query, setQuery] = useState('')
   const [message, setMessage] = useState('')
-  const [mcpDraft, setMcpDraft] = useState({ name: '', transport: 'stdio' as 'stdio' | 'http', command: '', args: '', url: '' })
+  const [mcpDraft, setMcpDraft] = useState({ name: '', transport: 'stdio' as 'stdio' | 'http' | 'sse', command: '', args: '', url: '' })
   const [mcpEditing, setMcpEditing] = useState<string | null>(null)
   const [mcpOutput, setMcpOutput] = useState<Record<string, string>>({})
   const [mcpErrors, setMcpErrors] = useState<Record<string, string>>({})
@@ -121,8 +121,8 @@ export default function SettingsPanel() {
   const listEditor = (key: 'commandAllowlist' | 'neverRunCommands', label: string, placeholder: string) => <textarea aria-label={label} placeholder={placeholder} rows={4} value={(settings[key] || []).join('\n')} onChange={(event) => { void save({ [key]: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) }) }} />
   const computerPage = !query && page === 'Computer use' ? <>
     <Card title="Computer use">
-      <SettingRow row={{ page, group: 'Safety', title: 'Enable computer use', description: 'Allow approved desktop actions for your own Windows desktop. Off by default.', control: toggle('computerUseEnabled', 'Enable computer use') }} />
-      <SettingRow row={{ page, group: 'Safety', title: 'Screenshot-only always allow', description: 'Permit screenshots without a prompt. Click, type, key and scroll always ask.', control: toggle('computerUseScreenshotAlwaysAllow', 'Screenshot-only always allow') }} />
+      <SettingRow row={{ page, group: 'Safety', title: 'Enable computer use', description: (window.api.platform || 'win32') === 'win32' ? 'Allow approved desktop actions for your own Windows desktop. Off by default.' : 'Windows only. Computer use is unavailable on this platform.', control: <input type="checkbox" aria-label="Enable computer use" disabled={(window.api.platform || 'win32') !== 'win32'} checked={settings.computerUseEnabled === true} onChange={(event) => { if (event.target.checked) void window.api.computerUseEnable?.(); void save({ computerUseEnabled: event.target.checked }) }} /> }} />
+      <SettingRow row={{ page, group: 'Safety', title: 'Screenshot-only always allow', description: 'Permit screenshots without a prompt. Click, type, key and scroll always ask.', control: <input type="checkbox" aria-label="Screenshot-only always allow" disabled={(window.api.platform || 'win32') !== 'win32'} checked={settings.computerUseScreenshotAlwaysAllow === true} onChange={(event) => { void save({ computerUseScreenshotAlwaysAllow: event.target.checked }) }} /> }} />
       <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Emergency stop</strong><span>Immediately stop pending and future computer actions. Shortcut: Ctrl+Alt+Shift+Esc.</span></div><div className="pit-settings-control"><button onClick={async () => { await window.api.computerUseStop(); await save({ computerUseEnabled: false }) }}>Stop</button></div></div>
       <p className="pit-settings-message">Actions are limited to 30 per minute. Password-like text is masked and long text is truncated in logs. macOS/Linux are not supported yet.</p>
     </Card>
@@ -229,7 +229,7 @@ export default function SettingsPanel() {
     const id = mcpEditing || name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
     const candidate = normalizeMcpServer(mcpDraft.transport === 'stdio'
       ? { id, name, transport: 'stdio', command: mcpDraft.command, args: mcpDraft.args.split(/\s+/).filter(Boolean) }
-      : { id, name, transport: 'http', url: mcpDraft.url })
+      : { id, name, transport: mcpDraft.transport, url: mcpDraft.url })
     if (!candidate) { setMessage('Enter a name and a valid command or credential-free HTTP(S) URL.'); return }
     const servers = settings.mcp?.servers || []
     if (!mcpEditing && servers.some((server) => server.id === id)) { setMessage('A server with that name already exists.'); return }
@@ -280,7 +280,7 @@ export default function SettingsPanel() {
         </div>)}
         <div className="pit-mcp-form"><strong>{mcpEditing ? 'Edit MCP server' : 'Add MCP server'}</strong>
           <input aria-label="MCP server name" placeholder="Server name" value={mcpDraft.name} onChange={(event) => setMcpDraft({ ...mcpDraft, name: event.target.value })} />
-          <select aria-label="MCP transport" value={mcpDraft.transport} onChange={(event) => setMcpDraft({ ...mcpDraft, transport: event.target.value as 'stdio' | 'http' })}><option value="stdio">stdio</option><option value="http">HTTP</option></select>
+          <select aria-label="MCP transport" value={mcpDraft.transport} onChange={(event) => setMcpDraft({ ...mcpDraft, transport: event.target.value as 'stdio' | 'http' | 'sse' })}><option value="stdio">stdio</option><option value="http">HTTP</option><option value="sse">SSE</option></select>
           {mcpDraft.transport === 'stdio' ? <><input aria-label="MCP command" placeholder="Command" value={mcpDraft.command} onChange={(event) => setMcpDraft({ ...mcpDraft, command: event.target.value })} /><input aria-label="MCP arguments" placeholder="Arguments" value={mcpDraft.args} onChange={(event) => setMcpDraft({ ...mcpDraft, args: event.target.value })} /></> : <input aria-label="MCP URL" placeholder="http://127.0.0.1:port/mcp" value={mcpDraft.url} onChange={(event) => setMcpDraft({ ...mcpDraft, url: event.target.value })} />}
           <button onClick={() => { void saveMcpDraft() }}>{mcpEditing ? 'Save MCP server' : 'Add MCP server'}</button>
           {mcpEditing && <button onClick={() => { setMcpEditing(null); setMcpDraft({ name: '', transport: 'stdio', command: '', args: '', url: '' }) }}>Cancel</button>}

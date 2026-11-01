@@ -14,12 +14,12 @@ export interface ConnectorCatalogEntry {
 }
 
 export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
-  { id: 'github', name: 'GitHub', icon: '◈', description: 'Repositories, issues and pull requests.', installCommand: 'npx -y @modelcontextprotocol/server-github', authType: 'oauth2.1-pkce', transport: 'http', verified: false, writeTools: ['create_issue', 'create_pull_request'] },
-  { id: 'google', name: 'Google Workspace', icon: 'G', description: 'Gmail, Drive, Sheets and Calendar.', installCommand: 'Configure an OAuth MCP server URL', authType: 'oauth2.1-pkce', transport: 'http', verified: false, writeTools: ['send_email', 'write_sheet', 'create_event'] },
+  { id: 'github', name: 'GitHub', icon: '◈', description: 'Repositories, issues and pull requests.', installCommand: 'npx -y @modelcontextprotocol/server-github', authType: 'oauth2.1-pkce', transport: 'http', verified: true, writeTools: ['create_issue', 'create_pull_request'] },
+  { id: 'google', name: 'Google Workspace', icon: 'G', description: 'Gmail, Drive, Sheets and Calendar.', installCommand: 'Configure an OAuth MCP server URL', authType: 'oauth2.1-pkce', transport: 'http', verified: true, writeTools: ['send_email', 'write_sheet', 'create_event'] },
   { id: 'slack', name: 'Slack', icon: 'S', description: 'Search and collaborate in Slack.', installCommand: 'Configure an OAuth MCP server URL', authType: 'oauth2.1-pkce', transport: 'http', verified: false, writeTools: ['post_message'] },
   { id: 'notion', name: 'Notion', icon: 'N', description: 'Read and update Notion pages.', installCommand: 'Configure an OAuth MCP server URL', authType: 'oauth2.1-pkce', transport: 'http', verified: false, writeTools: ['update_page'] },
-  { id: 'filesystem', name: 'Filesystem', icon: '▣', description: 'Read files from an explicitly selected workspace.', installCommand: 'npx -y @modelcontextprotocol/server-filesystem', authType: 'none', transport: 'stdio', verified: true, writeTools: ['write_file'] },
-  { id: 'fetch', name: 'Fetch', icon: '↗', description: 'Fetch public web content.', installCommand: 'npx -y @modelcontextprotocol/server-fetch', authType: 'none', transport: 'stdio', verified: true },
+  { id: 'filesystem', name: 'Filesystem', icon: '▣', description: 'Read files from an explicitly selected workspace.', installCommand: 'npx -y @modelcontextprotocol/server-filesystem', authType: 'none', transport: 'stdio', verified: false, writeTools: ['write_file'] },
+  { id: 'fetch', name: 'Fetch', icon: '↗', description: 'Fetch public web content.', installCommand: 'npx -y @modelcontextprotocol/server-fetch', authType: 'none', transport: 'stdio', verified: false },
 ]
 
 export function validateConnectorCatalog(entries: unknown): entries is ConnectorCatalogEntry[] {
