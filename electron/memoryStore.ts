@@ -9,6 +9,7 @@ type MemoryFile = { version: 1; entries: MemoryEntry[] }
 
 const file = (base: string) => path.join(base, 'memory.json')
 const sensitive = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|private[_-]?key)\s*[:=]/i
+export function memoryToolDisabledReason(enabled: boolean): string | null { return enabled ? null : 'Local memory is disabled. Enable it in Settings > Memory.' }
 
 function normalizeScope(scope: unknown): MemoryScope { return scope === 'workspace' ? 'workspace' : 'global' }
 function normalizeWorkspace(workspace?: string) { return workspace ? path.resolve(workspace) : undefined }
