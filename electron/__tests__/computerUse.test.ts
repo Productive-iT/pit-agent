@@ -68,6 +68,11 @@ describe('computer use safety policy', () => {
     const hindiEvents = buildUnicodeInputEvents(hindi)
     expect(hindiEvents.map((event) => event.scanCode)).toEqual(hindi.split('').flatMap((char) => [char.charCodeAt(0), char.charCodeAt(0)]))
     expect(hindiEvents.filter((event) => !event.keyUp)).toHaveLength(hindi.length)
+    for (let index = 0; index < hindiEvents.length; index += 2) {
+      expect(hindiEvents[index + 1].scanCode).toBe(hindiEvents[index].scanCode)
+      expect(hindiEvents[index].keyUp).toBe(false)
+      expect(hindiEvents[index + 1].keyUp).toBe(true)
+    }
   })
   it('declares the full Win32 INPUT union for x64 SendInput', () => {
     const source = unicodeInputSource()
@@ -75,6 +80,8 @@ describe('computer use safety policy', () => {
     expect(source).toContain('[FieldOffset(0)]public MOUSEINPUT mi;')
     expect(source).toContain('[FieldOffset(0)]public KEYBDINPUT ki;')
     expect(source).toContain('Marshal.GetLastWin32Error()')
+    expect(source).toContain('SendInput(2,new INPUT[]{down,up},size)')
+    expect(source).toContain('System.Threading.Thread.Sleep(20)')
     expect(unicodeInputScript('a+b')).toContain("Add-Type -TypeDefinition $src")
   })
 })
