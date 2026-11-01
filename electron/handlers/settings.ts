@@ -69,6 +69,7 @@ const DEFAULT_PROVIDERS = [
   { id: 'ollama', name: 'Ollama (Local) 🏠', apiKey: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5-coder:7b', freeTier: true, signupUrl: 'https://ollama.com/download', notes: 'Runs on your machine. Prompts never leave it.' },
   { id: 'lmstudio', name: 'LM Studio (Local) 💻', apiKey: 'lm-studio', baseUrl: 'http://localhost:1234/v1', model: 'local-model', freeTier: true, signupUrl: 'https://lmstudio.ai/', notes: 'Runs on your machine. Desktop GUI for local models.' },
   { id: 'llamacpp', name: 'llama.cpp Server 📦', apiKey: 'llama-cpp', baseUrl: 'http://localhost:8080/v1', model: 'local', freeTier: true, signupUrl: 'https://github.com/ggml-org/llama.cpp', notes: 'Runs on your machine. Point the base URL at any OpenAI-compatible local server.' },
+  { id: 'pit_local', name: 'PIT Local (built-in) 🧩', apiKey: 'pit-local', baseUrl: 'builtin://local', model: 'built-in-local', freeTier: true, notes: 'Runs GGUF models inside PIT Agent. Enable Local models in Settings first.' },
 
   // ═══ PAID ═══
   { id: 'openai', name: 'OpenAI 💰', apiKey: '', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', notes: 'Paid API.' },
