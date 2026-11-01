@@ -75,7 +75,7 @@ export function assessRestrictedCommand(command: unknown, workspace: string | un
   return match ? { blocked: true, reason: match[1] } : { blocked: false }
 }
 
-const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_file', 'multi_file_edit', 'archive_extract', 'vscode_apply_edit', 'spreadsheet_write'])
+const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_file', 'multi_file_edit', 'archive_extract', 'vscode_apply_edit', 'spreadsheet_write', 'memory_save', 'memory_delete'])
 const DANGEROUS_TOOLS = new Set([
   'delete_file', 'run_command', 'git_commit', 'git_branch', 'git_stash',
   'git_undo_last', 'git_discard_changes', 'vscode_command', 'api_request', 'browser',

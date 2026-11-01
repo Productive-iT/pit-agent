@@ -214,6 +214,11 @@ contextBridge.exposeInMainWorld('api', {
   projectNotesSave: (workspace: string, content: string) => invokeWithTimeout('projectNotes:save', workspace, content),
   globalNotesLoad: () => invokeWithTimeout('globalNotes:load'),
   globalNotesSave: (content: string) => invokeWithTimeout('globalNotes:save', content),
+  memoryList: (scope?: 'global' | 'workspace', workspace?: string) => invokeWithTimeout('memory:list', scope, workspace),
+  memorySearch: (query: string, workspace?: string) => invokeWithTimeout('memory:search', query, workspace),
+  memorySave: (input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string }) => invokeWithTimeout('memory:save', input),
+  memoryDelete: (id: string) => invokeWithTimeout('memory:delete', id),
+  memoryClear: (scope?: 'global' | 'workspace', workspace?: string) => invokeWithTimeout('memory:clear', scope, workspace),
   workspaceRulesLoad: (workspace: string, mentions: string[] = []) => invokeWithTimeout('workspaceRules:load', workspace, mentions),
   listCheckpoints: (sessionId: string) => invokeWithTimeout('checkpoints:list', sessionId),
   restoreCheckpoint: (sessionId: string, checkpointId: string) => invokeWithTimeout('checkpoints:restore', sessionId, checkpointId),
@@ -436,6 +441,11 @@ export type ElectronAPI = {
   projectNotesSave: (workspace: string, content: string) => Promise<{ version: 1; workspace: string; updatedAt: number; content: string } | { error: string }>
   globalNotesLoad: () => Promise<{ version: 1; updatedAt: number; content: string }>
   globalNotesSave: (content: string) => Promise<{ version: 1; updatedAt: number; content: string }>
+  memoryList: (scope?: 'global' | 'workspace', workspace?: string) => Promise<Array<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; createdAt: number; updatedAt: number }>>
+  memorySearch: (query: string, workspace?: string) => Promise<Array<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; createdAt: number; updatedAt: number }>>
+  memorySave: (input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string }) => Promise<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; createdAt: number; updatedAt: number } | { error: string }>
+  memoryDelete: (id: string) => Promise<{ deleted: boolean }>
+  memoryClear: (scope?: 'global' | 'workspace', workspace?: string) => Promise<{ cleared: number }>
   workspaceRulesLoad: (workspace: string, mentions?: string[]) => Promise<WorkspaceRules | { error: string }>
   listCheckpoints: (sessionId: string) => Promise<Array<CheckpointSummary & { workspace: string }> | { error: string }>
   restoreCheckpoint: (sessionId: string, checkpointId: string) => Promise<{ success: boolean; restored: string[]; removed: string[]; skipped: string[]; workspace: string } | { error: string }>

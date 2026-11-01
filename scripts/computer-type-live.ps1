@@ -11,7 +11,8 @@ $path = Join-Path ([System.IO.Path]::GetTempPath()) ("vd-agent-computer-type-{0}
 [System.IO.File]::WriteAllText($path, '')
 $process = $null
 try {
-  if (Get-Process -Name notepad -ErrorAction SilentlyContinue) { throw 'Close all existing Notepad windows before running the fresh-file live check.' }
+  $tempTitle = ([System.IO.Path]::GetFileName($path)) + ' - Notepad'
+  if (Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq $tempTitle }) { throw 'A Notepad window for this live-check temp file is already open.' }
   $process = Start-Process -FilePath 'notepad.exe' -ArgumentList @($path) -PassThru
   $windowProcess = $null
   for ($attempt = 0; $attempt -lt 30 -and -not $windowProcess; $attempt++) {
@@ -41,6 +42,8 @@ try {
   Write-Output "PASS: fresh Notepad file '$path' contains the expected Unicode text."
 }
 finally {
-  if ($process -and -not $process.HasExited) { $process.CloseMainWindow() | Out-Null; Start-Sleep -Milliseconds 200; if (-not $process.HasExited) { $process.Kill() } }
+  if ($process) {
+    try { $owned = Get-Process -Id $process.Id -ErrorAction Stop; if (-not $owned.HasExited) { $owned.CloseMainWindow() | Out-Null; Start-Sleep -Milliseconds 200; if (-not $owned.HasExited) { $owned.Kill() } } } catch { }
+  }
   Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
 }
