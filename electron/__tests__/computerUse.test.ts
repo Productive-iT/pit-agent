@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockReason, clearEmergencyStop, computerActionDetail, createRateLimiter, emergencyStop, executeComputerAction, maskComputerText, sendKeysValue } from '../computerUse'
+import { blockReason, buildUnicodeInputEvents, clearEmergencyStop, computerActionDetail, createRateLimiter, emergencyStop, executeComputerAction, maskComputerText, sendKeysKeyValue, unicodeInputScript, unicodeInputSource } from '../computerUse'
 
 describe('computer use safety policy', () => {
   it('blocks protected surfaces by title or URL', () => {
@@ -50,9 +50,38 @@ describe('computer use safety policy', () => {
     if (previous === undefined) delete process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
     else process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = previous
   })
-  it('escapes SendKeys specials only for typed text', () => {
-    expect(sendKeysValue('computer_type', 'a+b{c}')).toBe('a{+}b{{}c{}}')
-    expect(sendKeysValue('computer_key', "{ENTER}")).toBe('{ENTER}')
-    expect(sendKeysValue('computer_key', '^c')).toBe('^c')
+  it('keeps SendKeys key chords unchanged and escapes only PowerShell quotes', () => {
+    expect(sendKeysKeyValue("{ENTER}")).toBe('{ENTER}')
+    expect(sendKeysKeyValue('^c')).toBe('^c')
+    expect(sendKeysKeyValue("it's")).toBe("it''s")
+  })
+  it('builds Unicode SendInput events for punctuation and Hindi UTF-16 units', () => {
+    const events = buildUnicodeInputEvents('a+b (test) ~%^{}[]')
+    expect(events).toHaveLength('a+b (test) ~%^{}[]'.length * 2)
+    expect(events.slice(0, 4)).toEqual([
+      { scanCode: 'a'.charCodeAt(0), keyUp: false },
+      { scanCode: 'a'.charCodeAt(0), keyUp: true },
+      { scanCode: '+'.charCodeAt(0), keyUp: false },
+      { scanCode: '+'.charCodeAt(0), keyUp: true },
+    ])
+    const hindi = 'नमस्ते'
+    const hindiEvents = buildUnicodeInputEvents(hindi)
+    expect(hindiEvents.map((event) => event.scanCode)).toEqual(hindi.split('').flatMap((char) => [char.charCodeAt(0), char.charCodeAt(0)]))
+    expect(hindiEvents.filter((event) => !event.keyUp)).toHaveLength(hindi.length)
+    for (let index = 0; index < hindiEvents.length; index += 2) {
+      expect(hindiEvents[index + 1].scanCode).toBe(hindiEvents[index].scanCode)
+      expect(hindiEvents[index].keyUp).toBe(false)
+      expect(hindiEvents[index + 1].keyUp).toBe(true)
+    }
+  })
+  it('declares the full Win32 INPUT union for x64 SendInput', () => {
+    const source = unicodeInputSource()
+    expect(source).toContain('struct MOUSEINPUT')
+    expect(source).toContain('[FieldOffset(0)]public MOUSEINPUT mi;')
+    expect(source).toContain('[FieldOffset(0)]public KEYBDINPUT ki;')
+    expect(source).toContain('Marshal.GetLastWin32Error()')
+    expect(source).toContain('SendInput(2,new INPUT[]{down,up},size)')
+    expect(source).toContain('System.Threading.Thread.Sleep(20)')
+    expect(unicodeInputScript('a+b')).toContain("Add-Type -TypeDefinition $src")
   })
 })

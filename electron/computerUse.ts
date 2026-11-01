@@ -38,14 +38,29 @@ export function computerActionDetail(name: ComputerActionName, args: ComputerAct
   return 'Capture a screenshot of the desktop.'
 }
 
-export function escapeSendKeys(value: string): string {
-  const replacements: Record<string, string> = { '+': '{+}', '^': '{^}', '%': '{%}', '~': '{~}', '(': '{(}', ')': '{)}', '[': '{[}', ']': '{]}', '{': '{{}', '}': '{}}' }
-  return value.replace(/[+^%~()[\]{}]/g, (token) => replacements[token] || token)
+export function sendKeysKeyValue(value: string): string {
+  return value.replace(/'/g, "''")
 }
 
-export function sendKeysValue(name: 'computer_type' | 'computer_key', value: string): string {
-  const payload = name === 'computer_type' ? escapeSendKeys(value) : value
-  return payload.replace(/'/g, "''")
+export type UnicodeInputEvent = { scanCode: number; keyUp: boolean }
+
+/** Build one Unicode key down/up pair for every UTF-16 code unit. */
+export function buildUnicodeInputEvents(value: string): UnicodeInputEvent[] {
+  const events: UnicodeInputEvent[] = []
+  for (let index = 0; index < value.length; index += 1) {
+    const scanCode = value.charCodeAt(index)
+    events.push({ scanCode, keyUp: false }, { scanCode, keyUp: true })
+  }
+  return events
+}
+
+export function unicodeInputSource(): string {
+  return 'using System;using System.ComponentModel;using System.Runtime.InteropServices;public static class UnicodeInput{[StructLayout(LayoutKind.Sequential,Pack=8)]struct INPUT{public uint type;public U union;}[StructLayout(LayoutKind.Explicit,Size=32)]struct U{[FieldOffset(0)]public MOUSEINPUT mi;[FieldOffset(0)]public KEYBDINPUT ki;[FieldOffset(0)]public HARDWAREINPUT hi;}[StructLayout(LayoutKind.Sequential,Pack=8)]struct MOUSEINPUT{public int dx;public int dy;public uint mouseData;public uint dwFlags;public uint time;public UIntPtr dwExtraInfo;}[StructLayout(LayoutKind.Sequential,Pack=8)]struct KEYBDINPUT{public ushort wVk;public ushort wScan;public uint dwFlags;public uint time;public UIntPtr dwExtraInfo;}[StructLayout(LayoutKind.Sequential,Pack=8)]struct HARDWAREINPUT{public uint uMsg;public ushort wParamL;public ushort wParamH;}[DllImport("user32.dll",SetLastError=true)]static extern uint SendInput(uint n,INPUT[] inputs,int size);public static void Send(string text){var size=Marshal.SizeOf(typeof(INPUT));var expected=IntPtr.Size==8?40:28;if(size!=expected)throw new InvalidOperationException("Unexpected INPUT size: "+size);for(int i=0;i<text.Length;i++){var code=(ushort)text[i];var down=new INPUT();down.type=1;down.union.ki.wScan=code;down.union.ki.dwFlags=4;var up=new INPUT();up.type=1;up.union.ki.wScan=code;up.union.ki.dwFlags=6;var sent=SendInput(2,new INPUT[]{down,up},size);if(sent!=2)throw new Win32Exception(Marshal.GetLastWin32Error());System.Threading.Thread.Sleep(20);}}}'
+}
+
+export function unicodeInputScript(value: string): string {
+  const payload = value.replace(/'/g, "''")
+  return `$ErrorActionPreference='Stop';$src='${unicodeInputSource()}';Add-Type -TypeDefinition $src;[UnicodeInput]::Send('${payload}')`
 }
 
 export function createRateLimiter(limit = 30, windowMs = 60_000) {
@@ -80,9 +95,9 @@ export async function executeComputerAction(name: ComputerActionName, args: Comp
     : name === 'computer_scroll'
       ? `$u=Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int X,int Y);[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,uint e);' -Name M -Namespace W -PassThru;[void]$u::SetCursorPos(${x},${y});$u::mouse_event(2048,0,0,${Number(args.deltaY) || 0},0)`
       : name === 'computer_key'
-        ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${sendKeysValue('computer_key', String(args.key || ''))}')`
+        ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${sendKeysKeyValue(String(args.key || ''))}')`
         : name === 'computer_type'
-          ? `$w=New-Object -ComObject WScript.Shell;$w.SendKeys('${sendKeysValue('computer_type', String(args.text || ''))}')`
+          ? unicodeInputScript(String(args.text || ''))
           : ''
   if (!script) return { success: false, error: 'Unsupported computer action.' }
   try { await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 5_000 }); return name === 'computer_screenshot' ? { success: true, imagePath: outputPath } : { success: true } }
