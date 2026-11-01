@@ -24,7 +24,7 @@ export function normalizeMcpServer(input: unknown): McpServerConfig | null {
   const value = input as Record<string, unknown>
   const id = boundedText(value.id, 80).replace(/[^a-zA-Z0-9._-]/g, '-')
   const name = boundedText(value.name) || id
-  const transport = value.transport === 'stdio' || value.transport === 'http' ? value.transport as McpServerTransport : null
+  const transport = value.transport === 'stdio' || value.transport === 'http' || value.transport === 'sse' ? value.transport as McpServerTransport : null
   if (!id || !transport) return null
   const timeoutMs = Number.isFinite(Number(value.timeoutMs))
     ? Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Math.floor(Number(value.timeoutMs))))

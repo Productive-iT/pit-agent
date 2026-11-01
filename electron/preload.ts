@@ -32,6 +32,7 @@ function invokeWithTimeout(channel: string, ...args: any[]): Promise<any> {
 }
 
 contextBridge.exposeInMainWorld('api', {
+  platform: process.platform,
   // ═══ App windows and shared state ════════════════════════════════════════════
   windowRole: new URLSearchParams(location.search).get('window') === 'ide' ? 'ide' as const : 'main' as const,
   openIdeWindow: () => invokeWithTimeout('window:openIde') as Promise<{ opened: boolean; created: boolean }>,
@@ -325,6 +326,7 @@ export type AiChatResult =
   | { error: string; kind?: 'auth' | 'retry-model' | 'other' | 'cancelled'; status?: number; models?: string[] }
 
 export type ElectronAPI = {
+  platform: NodeJS.Platform
   windowRole: 'main' | 'ide'
   openIdeWindow: () => Promise<{ opened: boolean; created: boolean }>
   focusMainWindow: () => Promise<{ success: boolean; error?: string }>

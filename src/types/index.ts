@@ -315,7 +315,7 @@ export type WorkspaceRules = { version: 1; workspace: string; updatedAt: number;
 
 export type Panel = 'chat' | 'files' | 'git' | 'terminal' | 'settings' | 'tasks' | 'branches' | 'sessions' | 'search' | 'vscode' | 'agents' | 'help'
 
-export type McpServerTransport = 'stdio' | 'http'
+export type McpServerTransport = 'stdio' | 'http' | 'sse'
 
 /** A credential-free MCP server definition. Secrets must stay in the OS credential store. */
 export interface McpServerConfig {

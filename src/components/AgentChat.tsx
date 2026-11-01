@@ -559,7 +559,7 @@ export default function AgentChat() {
   const [chatConnectors, setChatConnectors] = useState<Record<string, boolean>>({})
   useEffect(() => setNotesDraft(projectNotes), [projectNotes])
   const composerItems: ComposerMenuItem[] = [
-    ...getComposerMenuItems(AGENT_TOOLS.map((tool) => tool.name)),
+    ...getComposerMenuItems(AGENT_TOOLS.filter((tool) => (window.api.platform || 'win32') === 'win32' || !tool.name.startsWith('computer_')).map((tool) => tool.name)),
     ...(appSettings.mcp?.servers || []).map((server) => ({
       id: `mcp:${server.id}`, section: 'tools' as const, label: `MCP · ${server.name}`,
       description: server.enabled === false ? 'Disabled server' : 'Toggle server for this chat', icon: '⚙️',

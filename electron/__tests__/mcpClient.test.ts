@@ -1,7 +1,7 @@
 // @vitest-environment node
 import http from 'node:http'
 import { describe, expect, it } from 'vitest'
-import { callMcpTool, listMcpTools } from '../mcpClient'
+import { callMcpTool, listMcpTools, requestMcp } from '../mcpClient'
 import { normalizeMcpServer, normalizeMcpSettings } from '../../src/lib/mcpSettings'
 
 const enabled = (server: any) => ({ enabled: true, servers: [server] })
@@ -51,5 +51,63 @@ describe('MCP configuration and transports', () => {
     } finally {
       server.close()
     }
+  })
+
+  it('connects over SSE, follows the endpoint event, and posts JSON-RPC messages', async () => {
+    const server = http.createServer(async (request, response) => {
+      if (request.method === 'GET' && request.url === '/events') {
+        response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'keep-alive' })
+        response.write('event: endpoint\ndata: /messages\n\n')
+        return
+      }
+      if (request.method === 'POST' && request.url === '/messages') {
+        let body = ''
+        for await (const chunk of request) body += String(chunk)
+        const payload = JSON.parse(body)
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: payload.id, result: payload.method === 'tools/call' ? { content: [{ text: 'sse-ok' }] } : { tools: [{ name: 'sse_tool' }] } }))
+        return
+      }
+      response.writeHead(404); response.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (server.address() as any).port
+      const settings = enabled({ id: 'sse', name: 'SSE', transport: 'sse', url: `http://127.0.0.1:${port}/events` })
+      await expect(listMcpTools(settings, 'sse')).resolves.toMatchObject([{ name: 'sse_tool' }])
+      await expect(callMcpTool(settings, 'sse', 'sse_tool', {})).resolves.toContain('sse-ok')
+    } finally { server.close() }
+  })
+
+  it('reconnects a bounded number of times after a disconnected SSE stream', async () => {
+    let attempts = 0
+    const server = http.createServer((request, response) => {
+      if (request.method === 'GET') {
+        attempts += 1
+        if (attempts < 2) { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end(); return }
+        response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end('event: endpoint\ndata: /messages\n\n'); return
+      }
+      response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ result: { ok: true } }))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (server.address() as any).port
+      await expect(requestMcp({ id: 'sse', name: 'SSE', transport: 'sse', url: `http://127.0.0.1:${port}`, timeoutMs: 2_000 }, 'ping', {})).resolves.toMatchObject({ result: { ok: true } })
+      expect(attempts).toBe(2)
+    } finally { server.close() }
+  })
+
+  it('rejects malformed SSE endpoint events and supports cancellation', async () => {
+    const server = http.createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      if (request.url === '/bad') response.end('event: endpoint\ndata: ftp://bad\n\n')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (server.address() as any).port
+      await expect(requestMcp({ id: 'bad', name: 'Bad', transport: 'sse', url: `http://127.0.0.1:${port}/bad`, timeoutMs: 2_000 }, 'ping', {})).rejects.toThrow(/failed after 3 reconnects|malformed/)
+      const controller = new AbortController(); controller.abort()
+      await expect(requestMcp({ id: 'cancel', name: 'Cancel', transport: 'sse', url: `http://127.0.0.1:${port}/bad`, timeoutMs: 200 }, 'ping', {}, controller.signal)).rejects.toThrow(/cancelled/i)
+    } finally { server.close() }
   })
 })
