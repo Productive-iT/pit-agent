@@ -41,6 +41,7 @@ import {
 import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
+import { deleteMemory, saveMemory, searchMemories } from '../memoryStore'
 
 export { cancelActiveAgentCommands }
 
@@ -410,6 +411,21 @@ export function registerToolHandlers() {
           return { result: `Applied ${applied.applied} accepted patch hunk${applied.applied === 1 ? '' : 's'} in ${applied.files.length} file${applied.files.length === 1 ? '' : 's'}.` }
         }
         switch (tool.name) {
+          case 'memory_search': {
+            if (policySettings.memoryEnabled !== true) return { error: 'Local memory is disabled. Enable it in Settings > Memory.' }
+            const entries = await searchMemories(path.join(app.getPath('userData'), 'memory'), String(tool.args.query || ''), tool.workspace)
+            return { result: entries.length ? entries.map((entry) => `[${entry.scope}] ${entry.content}`).join('\n') : 'No matching local memories.' }
+          }
+          case 'memory_save': {
+            if (policySettings.memoryEnabled !== true) return { error: 'Local memory is disabled. Enable it in Settings > Memory.' }
+            const entry = await saveMemory(path.join(app.getPath('userData'), 'memory'), { scope: tool.args.scope, workspace: tool.workspace, content: String(tool.args.content || '') })
+            return { result: `Saved local memory ${entry.id}.` }
+          }
+          case 'memory_delete': {
+            if (policySettings.memoryEnabled !== true) return { error: 'Local memory is disabled. Enable it in Settings > Memory.' }
+            const result = await deleteMemory(path.join(app.getPath('userData'), 'memory'), String(tool.args.id || ''))
+            return { result: result.deleted ? 'Deleted local memory.' : 'Memory entry was not found.' }
+          }
           // ═══ FILE SYSTEM ═══════════════════════════════════════════════════
           case 'read_file': {
             const content = await fs.promises.readFile(tool.args.path, 'utf-8')

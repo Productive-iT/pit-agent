@@ -53,6 +53,9 @@ export default function SettingsPanel() {
   const [scheduledDraft, setScheduledDraft] = useState<any>({ name: '', frequency: 'daily', hours: 4, prompt: '', enabled: true })
   const [scheduledEditing, setScheduledEditing] = useState<string | null>(null)
   const [globalNotes, setGlobalNotes] = useState('')
+  const [memoryEntries, setMemoryEntries] = useState<Array<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; updatedAt: number }>>([])
+  const [memoryDraft, setMemoryDraft] = useState('')
+  const [memoryScope, setMemoryScope] = useState<'global' | 'workspace'>('workspace')
   const advancedSettingsRequested = useStore((state) => state.advancedSettingsRequested)
   const requestAdvancedSettings = useStore((state) => state.requestAdvancedSettings)
   const settingsPageRequested = useStore((state) => state.settingsPageRequested)
@@ -74,6 +77,7 @@ export default function SettingsPanel() {
   }, [])
   useEffect(() => { if (page === 'Scheduled Tasks') void window.api.scheduledTasksList().then(setScheduledState).catch(() => {}) }, [page])
   useEffect(() => { if (settings.memoryEnabled === true) void window.api.globalNotesLoad().then((notes) => setGlobalNotes(notes.content)).catch(() => {}) }, [settings.memoryEnabled])
+  useEffect(() => { if (page === 'Memory') void window.api.memoryList(undefined, workspacePath).then(setMemoryEntries).catch(() => {}) }, [page, workspacePath])
 
   const save = async (change: Partial<Settings>) => {
     const next = { ...useStore.getState().settings, ...change }
@@ -248,6 +252,14 @@ export default function SettingsPanel() {
     }
   }
 
+  const memoryPage = !query && page === 'Memory' ? <>
+    <Card title="Local memory">
+      <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Enable local memory</strong><span>Opt in to redacted notes stored only on this device. OFF by default.</span></div><div className="pit-settings-control"><input type="checkbox" aria-label="Enable local memory" checked={settings.memoryEnabled === true} onChange={(event) => { void save({ memoryEnabled: event.target.checked }) }} /></div></div>
+      <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Add memory</strong><span>Secrets, keys, passwords, tokens and private keys are rejected.</span></div><div className="pit-settings-control pit-settings-stack"><select aria-label="Memory scope" value={memoryScope} onChange={(event) => setMemoryScope(event.target.value as 'global' | 'workspace')}><option value="workspace">Workspace</option><option value="global">Global</option></select><textarea aria-label="Memory content" rows={3} value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} /><button disabled={settings.memoryEnabled !== true || !memoryDraft.trim()} onClick={async () => { const result = await window.api.memorySave({ scope: memoryScope, workspace: workspacePath, content: memoryDraft }); if ('error' in result) setMessage(result.error); else { setMemoryDraft(''); setMemoryEntries(await window.api.memoryList(undefined, workspacePath)); setMessage('Memory saved locally.') } }}>Save</button></div></div>
+    </Card>
+    <Card title="Saved entries"><div className="pit-settings-stack">{memoryEntries.length ? memoryEntries.map((entry) => <div className="pit-settings-row" key={entry.id}><div className="pit-settings-row-copy"><strong>{entry.scope === 'workspace' ? 'Workspace' : 'Global'} memory</strong><span>{entry.content}</span></div><div className="pit-settings-control"><button onClick={async () => { await window.api.memoryDelete(entry.id); setMemoryEntries(await window.api.memoryList(undefined, workspacePath)) }}>Delete</button></div></div>) : <p className="pit-settings-empty">No saved memory entries.</p>}<div className="pit-settings-control"><button disabled={!memoryEntries.length} onClick={async () => { await window.api.memoryClear(undefined, workspacePath); setMemoryEntries([]) }}>Clear all visible</button><button disabled={!memoryEntries.length} onClick={() => { const blob = new Blob([JSON.stringify(memoryEntries.map(({ id, ...entry }) => entry), null, 2)], { type: 'application/json' }); const anchor = document.createElement('a'); anchor.href = URL.createObjectURL(blob); anchor.download = 'pit-agent-memory.json'; anchor.click(); URL.revokeObjectURL(anchor.href) }}>Export</button></div></div></Card>
+  </> : null
+
   return <div className="pit-settings-shell">
     <aside className="pit-settings-nav" aria-label="Settings navigation">
       <button className="pit-settings-back" onClick={() => setActivePanel('chat')}>← Back</button>
@@ -256,7 +268,7 @@ export default function SettingsPanel() {
     </aside>
     <main className="pit-settings-main">
       <header><h2>{query ? 'Search results' : page}</h2>{query && <p>{results.length} matching settings across all pages</p>}</header>
-      {page === 'Models' && !query ? <ModelsNativePage /> : connectorPage || scheduledPage || computerPage || grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
+      {page === 'Models' && !query ? <ModelsNativePage /> : memoryPage || connectorPage || scheduledPage || computerPage || grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
       {page === 'MCP' && !query && <Card title="Configured servers">
         {(settings.mcp?.servers || []).map((server) => <div className="pit-mcp-server" key={server.id}>
           <div className="pit-settings-row-copy"><strong>{server.name} {mcpErrors[server.id] && <em role="alert">Error</em>}</strong><span>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url}</span></div>

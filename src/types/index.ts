@@ -626,4 +626,19 @@ export const AGENT_TOOLS = [
     description: 'Scroll the user desktop after normal approval. Windows only for now.',
     parameters: { x: 'number', y: 'number', deltaX: 'number (optional)', deltaY: 'number', windowTitle: 'string (optional)', url: 'string (optional)' },
   },
+  {
+    name: 'memory_search',
+    description: 'Search opt-in local memory for relevant notes; never leaves the device except as context for this request.',
+    parameters: { query: 'string', scope: 'global or workspace (optional)' },
+  },
+  {
+    name: 'memory_save',
+    description: 'Save a redacted local memory note after normal approval. Secrets are rejected.',
+    parameters: { content: 'string', scope: 'global or workspace (optional)' },
+  },
+  {
+    name: 'memory_delete',
+    description: 'Delete one local memory note after normal approval.',
+    parameters: { id: 'string' },
+  },
 ] as const

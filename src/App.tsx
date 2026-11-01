@@ -160,7 +160,7 @@ export default function App() {
         if (!restoredState.workspacePath) setWorkspacePath(activeWorkspace)
         if (loadedSettings.memoryEnabled === true) {
           window.api.projectMemoryLoad(activeWorkspace).then((memory) => { if (!('error' in memory)) setProjectMemory(memory.content) }).catch(() => {})
-          window.api.projectNotesLoad(activeWorkspace).then(async (notes) => { if (!('error' in notes)) { const global = await window.api.globalNotesLoad(); setProjectNotes([global.content, notes.content].filter(Boolean).join('\n\n')) } }).catch(() => {})
+          window.api.projectNotesLoad(activeWorkspace).then(async (notes) => { if (!('error' in notes)) { const global = await window.api.globalNotesLoad(); const memories = await window.api.memorySearch('', activeWorkspace); setProjectNotes([global.content, notes.content, ...memories.map((entry) => entry.content)].filter(Boolean).join('\n\n').slice(0, 6000)) } }).catch(() => {})
         } else { setProjectMemory(''); setProjectNotes('') }
         window.api.gitIsRepo(activeWorkspace).then((isRepo) => {
           setIsRepo(isRepo)

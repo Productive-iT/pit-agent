@@ -1,0 +1,58 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { redactWorkspaceContext } from './workspaceRules'
+
+export type MemoryScope = 'global' | 'workspace'
+export type MemoryEntry = { id: string; scope: MemoryScope; workspace?: string; content: string; createdAt: number; updatedAt: number }
+type MemoryFile = { version: 1; entries: MemoryEntry[] }
+
+const file = (base: string) => path.join(base, 'memory.json')
+const sensitive = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|private[_-]?key)\s*[:=]/i
+
+function normalizeScope(scope: unknown): MemoryScope { return scope === 'workspace' ? 'workspace' : 'global' }
+function normalizeWorkspace(workspace?: string) { return workspace ? path.resolve(workspace) : undefined }
+export function validateMemoryContent(value: unknown): string {
+  const content = typeof value === 'string' ? value.trim() : ''
+  if (!content) throw new Error('Memory content is required.')
+  if (sensitive.test(content) || /-----BEGIN [^-]+-----/i.test(content) || /\b(?:Bearer|sk-|ghp_|AIza)[A-Za-z0-9._~+/=-]{6,}/i.test(content)) throw new Error('Memory cannot contain keys, tokens, passwords, or private keys.')
+  const redacted = redactWorkspaceContext(content)
+  if (redacted !== content) throw new Error('Memory contains sensitive content and was rejected.')
+  return redacted.slice(0, 8000)
+}
+async function read(base: string): Promise<MemoryFile> {
+  try {
+    const value = JSON.parse(await fs.readFile(file(base), 'utf8')) as Partial<MemoryFile>
+    return { version: 1, entries: Array.isArray(value.entries) ? value.entries.filter((item) => item && typeof item.id === 'string' && typeof item.content === 'string') : [] }
+  } catch { return { version: 1, entries: [] } }
+}
+async function write(base: string, value: MemoryFile) {
+  await fs.mkdir(base, { recursive: true }); const target = file(base); const tmp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`
+  await fs.writeFile(tmp, JSON.stringify(value, null, 2), 'utf8'); await fs.rename(tmp, target); return value
+}
+export async function listMemories(base: string, scope?: MemoryScope, workspace?: string) {
+  const root = normalizeWorkspace(workspace); const state = await read(base)
+  return state.entries.filter((entry) => (!scope || entry.scope === scope) && (entry.scope !== 'workspace' || entry.workspace === root)).sort((a, b) => b.updatedAt - a.updatedAt)
+}
+export async function saveMemory(base: string, input: { id?: string; scope?: MemoryScope; workspace?: string; content: string }) {
+  const scope = normalizeScope(input.scope); const workspace = scope === 'workspace' ? normalizeWorkspace(input.workspace) : undefined
+  if (scope === 'workspace' && !workspace) throw new Error('Workspace memory requires an open workspace.')
+  const content = validateMemoryContent(input.content); const state = await read(base); const now = Date.now(); const id = input.id || crypto.randomUUID()
+  const existing = state.entries.find((entry) => entry.id === id)
+  const entry: MemoryEntry = { id, scope, ...(workspace ? { workspace } : {}), content, createdAt: existing?.createdAt || now, updatedAt: now }
+  state.entries = [...state.entries.filter((item) => item.id !== id), entry].slice(-500); await write(base, state); return entry
+}
+export async function deleteMemory(base: string, id: string) { const state = await read(base); const before = state.entries.length; state.entries = state.entries.filter((entry) => entry.id !== id); await write(base, state); return { deleted: before !== state.entries.length } }
+export async function clearMemories(base: string, scope?: MemoryScope, workspace?: string) { const keep = await listMemories(base, undefined, undefined); const target = new Set((await listMemories(base, scope, workspace)).map((entry) => entry.id)); await write(base, { version: 1, entries: keep.filter((entry) => !target.has(entry.id)) }); return { cleared: target.size } }
+export async function searchMemories(base: string, query: string, workspace?: string, limit = 8) {
+  const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean); const entries = await listMemories(base, undefined, workspace)
+  const ranked = entries.map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.content.toLocaleLowerCase().includes(term) ? 1 : 0), 0) })).filter((item) => !terms.length || item.score > 0).sort((a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt)
+  let used = 0; const result: MemoryEntry[] = []
+  for (const item of ranked.slice(0, limit)) { if (used + item.entry.content.length > 6000) break; result.push(item.entry); used += item.entry.content.length }
+  return result
+}
+
+export function formatMemoryContext(enabled: boolean, entries: MemoryEntry[]): string {
+  if (!enabled || entries.length === 0) return ''
+  return entries.map((entry) => `[${entry.scope}] ${entry.content}`).join('\n').slice(0, 6000)
+}

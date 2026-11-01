@@ -1,6 +1,6 @@
 export const SETTINGS_PAGES = [
     'General', 'Appearance', 'Agents', 'Models', 'MCP', 'Connectors', 'Scheduled Tasks', 'Computer use', 'Tools & Approvals',
-  'Context & Rules', 'Source Control', 'Browser & Network', 'Updates',
+  'Context & Rules', 'Memory', 'Source Control', 'Browser & Network', 'Updates',
   'Privacy & Logs', 'Beta', 'Help/Docs',
 ] as const
 
@@ -19,6 +19,7 @@ export const SETTINGS_COMMANDS = [
   ['never-run list', 'Commands that are always blocked', 'Tools & Approvals'],
   ['Models, API keys and Ollama', 'Provider configuration and local models', 'Models'],
   ['Context indexing', 'Repository index and ignore rules', 'Context & Rules'],
+  ['Memory', 'Opt-in local global and workspace notes with redaction', 'Memory'],
   ['Worktrees and PRs', 'Git worktrees and pull requests', 'Source Control'],
   ['Checkpoints', 'Restore points and checkpoint history', 'Source Control'],
   ['Update feed', 'Release updates and update checks', 'Updates'],
