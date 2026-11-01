@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockReason, buildUnicodeInputEvents, clearEmergencyStop, computerActionDetail, createRateLimiter, emergencyStop, executeComputerAction, maskComputerText, sendKeysKeyValue } from '../computerUse'
+import { blockReason, buildUnicodeInputEvents, clearEmergencyStop, computerActionDetail, createRateLimiter, emergencyStop, executeComputerAction, maskComputerText, sendKeysKeyValue, unicodeInputScript, unicodeInputSource } from '../computerUse'
 
 describe('computer use safety policy', () => {
   it('blocks protected surfaces by title or URL', () => {
@@ -68,5 +68,13 @@ describe('computer use safety policy', () => {
     const hindiEvents = buildUnicodeInputEvents(hindi)
     expect(hindiEvents.map((event) => event.scanCode)).toEqual(hindi.split('').flatMap((char) => [char.charCodeAt(0), char.charCodeAt(0)]))
     expect(hindiEvents.filter((event) => !event.keyUp)).toHaveLength(hindi.length)
+  })
+  it('declares the full Win32 INPUT union for x64 SendInput', () => {
+    const source = unicodeInputSource()
+    expect(source).toContain('struct MOUSEINPUT')
+    expect(source).toContain('[FieldOffset(0)]public MOUSEINPUT mi;')
+    expect(source).toContain('[FieldOffset(0)]public KEYBDINPUT ki;')
+    expect(source).toContain('Marshal.GetLastWin32Error()')
+    expect(unicodeInputScript('a+b')).toContain("Add-Type -TypeDefinition $src")
   })
 })
