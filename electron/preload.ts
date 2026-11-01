@@ -147,7 +147,7 @@ contextBridge.exposeInMainWorld('api', {
   onLocalModelsProgress: (cb: (progress: { id: string; bytes: number; total: number }) => void) => { const listener = (_event: Electron.IpcRendererEvent, progress: { id: string; bytes: number; total: number }) => cb(progress); ipcRenderer.on('localModels:progress', listener); return () => ipcRenderer.removeListener('localModels:progress', listener) },
   localModelsLoad: (id: string, override?: boolean) => invokeWithTimeout('localModels:load', id, override),
   localModelsUnload: () => invokeWithTimeout('localModels:unload'),
-  localModelsDelete: (id: string, approved: boolean) => invokeWithTimeout('localModels:delete', id, approved),
+  localModelsDelete: (id: string) => invokeWithTimeout('localModels:delete', id),
   localModelsChat: (prompt: string) => invokeWithTimeout('localModels:chat', prompt),
   connectorCatalog: () => invokeWithTimeout('connectors:catalog'),
   connectorState: () => invokeWithTimeout('connectors:state'),
@@ -416,7 +416,7 @@ export type ElectronAPI = {
   onLocalModelsProgress: (cb: (progress: { id: string; bytes: number; total: number }) => void) => () => void
   localModelsLoad: (id: string, override?: boolean) => Promise<any>
   localModelsUnload: () => Promise<{ success: boolean }>
-  localModelsDelete: (id: string, approved: boolean) => Promise<any>
+  localModelsDelete: (id: string) => Promise<any>
   localModelsChat: (prompt: string) => Promise<{ content: string } | { error: string }>
   connectorCatalog: () => Promise<any[]>
   connectorState: () => Promise<Array<{ id: string; connected: boolean }>>

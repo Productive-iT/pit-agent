@@ -64,6 +64,20 @@ export function recommendModels(hardware: LocalHardware, contextSize = 4096): Lo
 export function isAllowedHuggingFaceUrl(value: string): boolean {
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' && (url.hostname === 'huggingface.co' || url.hostname.endsWith('.huggingface.co'))
+    const host = url.hostname.toLowerCase()
+    return url.protocol === 'https:' && (host === 'huggingface.co' || host.endsWith('.huggingface.co') || host === 'hf.co' || host.endsWith('.hf.co'))
   } catch { return false }
+}
+
+export function sanitizeModelFileName(value: string): string {
+  const name = value.trim().split(/[\\/]/).pop() || ''
+  if (!/^[A-Za-z0-9._-]+\.gguf$/i.test(name)) throw new Error('Model file name must be a plain .gguf file name.')
+  return name
+}
+
+export function buildHuggingFaceFileUrl(repo: string, fileName: string): string {
+  const safeRepo = repo.split('/').filter(Boolean).map((segment) => encodeURIComponent(segment)).join('/')
+  const safeFile = fileName.split('/').filter(Boolean).map((segment) => encodeURIComponent(segment)).join('/')
+  if (!safeRepo || !safeFile) throw new Error('A repository and model file are required.')
+  return `https://huggingface.co/${safeRepo}/resolve/main/${safeFile}`
 }

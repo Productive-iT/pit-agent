@@ -41,6 +41,7 @@ import {
 } from '../dataTools'
 import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
+import { cancelLocalModelActivity } from '../localModels'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
 import { cleanupSandboxContainers, defaultSandboxTemp, detectTerminalSandbox } from '../terminalSandbox'
@@ -181,7 +182,7 @@ export function registerToolHandlers() {
       child.once('close', (code) => resolve(code === 0 ? { success: true } : { success: false, error: stderr || 'Docker image preparation failed.' }))
     })
   })
-  ipcMain.handle('computerUse:stop', async () => { emergencyStop(); cancelActiveAgentCommands(); return { success: true } })
+  ipcMain.handle('computerUse:stop', async () => { emergencyStop(); cancelActiveAgentCommands(); await cancelLocalModelActivity(); return { success: true } })
   ipcMain.handle('computerUse:enable', async () => { clearEmergencyStop(); return { success: true } })
   ipcMain.handle('computerUse:state', async () => ({ stopped: isEmergencyStopped() }))
   onRepoIndexStatus((status) => {
