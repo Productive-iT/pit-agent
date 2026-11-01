@@ -46,7 +46,7 @@ export async function deleteMemory(base: string, id: string) { const state = awa
 export async function clearMemories(base: string, scope?: MemoryScope, workspace?: string) { const keep = await listMemories(base, undefined, undefined); const target = new Set((await listMemories(base, scope, workspace)).map((entry) => entry.id)); await write(base, { version: 1, entries: keep.filter((entry) => !target.has(entry.id)) }); return { cleared: target.size } }
 export async function searchMemories(base: string, query: string, workspace?: string, limit = 8) {
   const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean); const entries = await listMemories(base, undefined, workspace)
-  const ranked = entries.map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.content.toLocaleLowerCase().includes(term) ? 1 : 0), 0) })).filter((item) => !terms.length || item.score > 0).sort((a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt)
+  const ranked = entries.map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.content.toLocaleLowerCase().includes(term) ? 1 : 0), 0) })).filter((item) => !terms.length || item.score > 0).sort((a, b) => (b.entry.scope === 'workspace' ? 1 : 0) - (a.entry.scope === 'workspace' ? 1 : 0) || b.score - a.score || b.entry.updatedAt - a.entry.updatedAt)
   let used = 0; const result: MemoryEntry[] = []
   for (const item of ranked.slice(0, limit)) { if (used + item.entry.content.length > 6000) break; result.push(item.entry); used += item.entry.content.length }
   return result

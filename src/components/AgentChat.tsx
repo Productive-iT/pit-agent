@@ -1055,6 +1055,8 @@ export default function AgentChat() {
       return index >= 0 ? current.slice(0, index + 1) : current
     })()
 
+    const relevantMemories = appSettings.memoryEnabled === true ? await window.api.memorySearch(userContent, workspacePath) : []
+    const memoryNotes = relevantMemories.length ? relevantMemories.map((entry) => entry.content).join('\n\n') : ''
     const workspaceContext = buildContext({
       workspacePath,
       selectedFile,
@@ -1064,7 +1066,7 @@ export default function AgentChat() {
       recentEdits: fileEditHistory,
     projectMemory,
     projectRules: workspaceRules,
-      pinnedNotes: projectNotes,
+      pinnedNotes: [projectNotes, memoryNotes].filter(Boolean).join('\n\n'),
       conversationSummary: [buildConversationSummary(historyMessages), pinnedSummary].filter(Boolean).join('\n\n'),
       resumeNote: [
         latestCheckpoint ? `Latest recovery checkpoint: ${latestCheckpoint.label} (${latestCheckpoint.files.join(', ')})` : '',
