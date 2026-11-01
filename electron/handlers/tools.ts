@@ -41,7 +41,7 @@ import {
 import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
-import { deleteMemory, saveMemory, searchMemories } from '../memoryStore'
+import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
 
 export { cancelActiveAgentCommands }
 
@@ -412,17 +412,17 @@ export function registerToolHandlers() {
         }
         switch (tool.name) {
           case 'memory_search': {
-            if (policySettings.memoryEnabled !== true) return { error: 'Local memory is disabled. Enable it in Settings > Memory.' }
+            const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }
             const entries = await searchMemories(path.join(app.getPath('userData'), 'memory'), String(tool.args.query || ''), tool.workspace)
             return { result: entries.length ? entries.map((entry) => `[${entry.scope}] ${entry.content}`).join('\n') : 'No matching local memories.' }
           }
           case 'memory_save': {
-            if (policySettings.memoryEnabled !== true) return { error: 'Local memory is disabled. Enable it in Settings > Memory.' }
+            const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }
             const entry = await saveMemory(path.join(app.getPath('userData'), 'memory'), { scope: tool.args.scope, workspace: tool.workspace, content: String(tool.args.content || '') })
             return { result: `Saved local memory ${entry.id}.` }
           }
           case 'memory_delete': {
-            if (policySettings.memoryEnabled !== true) return { error: 'Local memory is disabled. Enable it in Settings > Memory.' }
+            const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }
             const result = await deleteMemory(path.join(app.getPath('userData'), 'memory'), String(tool.args.id || ''))
             return { result: result.deleted ? 'Deleted local memory.' : 'Memory entry was not found.' }
           }

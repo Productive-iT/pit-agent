@@ -2,7 +2,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { clearMemories, deleteMemory, formatMemoryContext, listMemories, saveMemory, searchMemories } from '../memoryStore'
+import { clearMemories, deleteMemory, formatMemoryContext, listMemories, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
+import { assessToolPolicy, WRITE_TOOLS } from '../toolPolicy'
+import { buildContext } from '../../src/lib/agent'
 
 const dirs: string[] = []
 afterEach(async () => {
@@ -26,6 +28,22 @@ describe('local memory store', () => {
     await saveMemory(dir, { scope: 'workspace', workspace, content: 'unrelated calendar note' })
     const result = await searchMemories(dir, 'compiler', workspace)
     expect(result[0].content).toContain('compiler')
+  })
+  it('keeps memory disabled out of tools and prompt context', () => {
+    expect(memoryToolDisabledReason(false)).toBe('Local memory is disabled. Enable it in Settings > Memory.')
+    expect(memoryToolDisabledReason(true)).toBeNull()
+    expect(buildContext({ workspacePath: '/tmp/project', projectMemory: '', pinnedNotes: '' })).not.toContain('matching compiler')
+    expect(WRITE_TOOLS.has('memory_save')).toBe(true); expect(WRITE_TOOLS.has('memory_delete')).toBe(true)
+    expect(assessToolPolicy('memory_save', { content: 'note' }, '/tmp/project', 'ask-risky', false, false).needsApproval).toBe(true)
+    expect(assessToolPolicy('memory_delete', { id: 'x' }, '/tmp/project', 'ask-risky', false, false).needsApproval).toBe(true)
+  })
+  it('exports and clears only the chosen scope', async () => {
+    const dir = await setup(); const workspace = path.join(dir, 'project')
+    await saveMemory(dir, { scope: 'global', content: 'global export' }); await saveMemory(dir, { scope: 'workspace', workspace, content: 'workspace export' })
+    expect((await listMemories(dir, 'workspace', workspace)).map((item) => item.content)).toEqual(['workspace export'])
+    expect((await listMemories(dir, 'global', workspace)).map((item) => item.content)).toEqual(['global export'])
+    await clearMemories(dir, 'workspace', workspace); expect((await listMemories(dir, 'workspace', workspace))).toHaveLength(0); expect((await listMemories(dir, 'global', workspace))).toHaveLength(1)
+    await clearMemories(dir, 'global', workspace); expect((await listMemories(dir, 'global', workspace))).toHaveLength(0)
   })
   it('rejects secrets and caps prompt injection output', async () => {
     const dir = await setup(); await expect(saveMemory(dir, { content: 'API_KEY=secret' })).rejects.toThrow(); await expect(saveMemory(dir, { content: 'Bearer abcdefghijkl' })).rejects.toThrow()
