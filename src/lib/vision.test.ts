@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitImageSize, imageAttachmentError, providerSupportsVision, shouldDeleteScreenshot, toAnthropicContent, withImageContent, withVisionImage } from './vision'
+import { fitImageSize, imageAttachmentError, providerSupportsVision, sanitizeComputerScreenshotResult, shouldDeleteScreenshot, toAnthropicContent, withImageContent, withVisionImage } from './vision'
 
 const image = { name: 'screen.png', data: 'data:image/png;base64,aGVsbG8=' }
 
@@ -43,7 +43,9 @@ describe('image chat content', () => {
       { type: 'text', text: 'Inspect the desktop.' },
       { type: 'image_url', image_url: { url: image.data } },
     ])
-    expect(withVisionImage(messages, image, false)[0].content).toMatch(/does not support image input/)
+    const fallback = withVisionImage(messages, image, false)[0].content as string
+    expect(fallback).toMatch(/does not support image input/)
+    expect(fallback).not.toContain('base64,')
   })
   it('detects known vision models conservatively', () => {
     expect(providerSupportsVision({ id: 'gemini', model: 'gemini-2.0-flash' })).toBe(true)
@@ -54,5 +56,14 @@ describe('image chat content', () => {
     const now = 10_000_000
     expect(shouldDeleteScreenshot(now - 24 * 60 * 60 * 1000 - 1, now)).toBe(true)
     expect(shouldDeleteScreenshot(now - 60_000, now)).toBe(false)
+  })
+  it('strips base64 from the model-facing screenshot result text', () => {
+    const result = sanitizeComputerScreenshotResult(JSON.stringify({ imagePath: 'computer-use/desktop.png', width: 1280, height: 720, imageData: 'data:image/png;base64,ZmFrZQ==' }))
+    expect(result.text).toContain('image attached')
+    expect(result.text).toContain('width=1280')
+    expect(result.text).toContain('height=720')
+    expect(result.text).toContain('path=computer-use/desktop.png')
+    expect(result.text).not.toContain('base64,')
+    expect(result.imageData).toContain('base64,')
   })
 })

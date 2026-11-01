@@ -36,7 +36,7 @@ import {
 } from '../lib/providers'
 import { highlightSyntax } from '../lib/highlight'
 import { APP_NAME } from '../lib/brand'
-import { imageAttachmentError, providerSupportsVision, withImageContent, withVisionImage, type AttachedImage } from '../lib/vision'
+import { imageAttachmentError, providerSupportsVision, sanitizeComputerScreenshotResult, withImageContent, withVisionImage, type AttachedImage } from '../lib/vision'
 import { toolActivityArgs, toolActivityResult } from '../lib/toolActivity'
 import {
   agentActivityToolLabel, changedLineCounts, reduceAgentActivity, safeActivityFilePath,
@@ -860,14 +860,12 @@ export default function AgentChat() {
       const ok = !!result && typeof result.error !== 'string'
       let resultText = ok ? (result?.result || 'Done') : result?.error || 'No result'
       if (ok && toolCall.name === 'computer_screenshot' && typeof result?.result === 'string') {
-        try {
-          const screenshot = JSON.parse(result.result) as { imageData?: string }
-          if (typeof screenshot.imageData === 'string' && screenshot.imageData.startsWith('data:image/')) {
-            screenshotImagesRef.current = [{ data: screenshot.imageData, name: 'desktop-screenshot.png' }]
-            setComputerScreenshotPreview(screenshot.imageData)
-            resultText = 'Computer screenshot captured and attached to the next model request.'
-          }
-        } catch { /* retain the bounded tool result */ }
+        const screenshot = sanitizeComputerScreenshotResult(result.result)
+        if (screenshot.imageData) {
+          screenshotImagesRef.current = [{ data: screenshot.imageData, name: 'desktop-screenshot.png' }]
+          setComputerScreenshotPreview(screenshot.imageData)
+        }
+        resultText = screenshot.text
       }
       const activityResult = toolActivityResult(toolCall.name, resultText, ok)
       const activitySummary = ok
@@ -918,7 +916,7 @@ export default function AgentChat() {
         }
       }
       const modelResult = toolCall.name === 'computer_screenshot' && ok
-        ? { result: 'Computer screenshot captured and attached to the next model request.' }
+        ? { result: resultText }
         : result || { error: 'The tool returned nothing.' }
       results.push(formatToolResult(
         toolCall.name === 'browser' ? { ...toolCall, args: toolActivityArgs(toolCall.name, toolCall.args) } : toolCall,
