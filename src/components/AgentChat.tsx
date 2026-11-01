@@ -36,7 +36,7 @@ import {
 } from '../lib/providers'
 import { highlightSyntax } from '../lib/highlight'
 import { APP_NAME } from '../lib/brand'
-import { imageAttachmentError, withImageContent } from '../lib/vision'
+import { imageAttachmentError, providerSupportsVision, withImageContent, withVisionImage, type AttachedImage } from '../lib/vision'
 import { toolActivityArgs, toolActivityResult } from '../lib/toolActivity'
 import {
   agentActivityToolLabel, changedLineCounts, reduceAgentActivity, safeActivityFilePath,
@@ -128,7 +128,7 @@ function toolArgsSummary(args: Record<string, any> = {}): string {
     .join(', ')
 }
 
-function ToolPreview({ tool, afterTool }: { tool: { name: string; args?: Record<string, any> }; afterTool?: string }) {
+function ToolPreview({ tool, afterTool, imageData }: { tool: { name: string; args?: Record<string, any> }; afterTool?: string; imageData?: string | null }) {
   const args = tool.args || {}
   const edits = Array.isArray(args.edits) ? args.edits : []
   const singleEdit = (tool.name === 'edit_file' || tool.name === 'vscode_apply_edit' || tool.name === 'vscode_show_diff') &&
@@ -192,6 +192,7 @@ function ToolPreview({ tool, afterTool }: { tool: { name: string; args?: Record<
           </pre>
         )}
         {afterTool && <div style={{ fontSize: 13, whiteSpace: 'pre-wrap' }}>{afterTool}</div>}
+        {tool.name === 'computer_screenshot' && imageData && <img src={imageData} alt="Captured desktop" style={{ display: 'block', maxWidth: '100%', maxHeight: 280, objectFit: 'contain', borderRadius: 6, border: '1px solid var(--border)' }} />}
       </div>
     </div>
   )
@@ -484,6 +485,8 @@ export default function AgentChat() {
   const [availableModels, setAvailableModels] = useState<string[]>([])
   const [dragOver, setDragOver] = useState(false)
   const [pendingImages, setPendingImages] = useState<{ data: string; name: string }[]>([])
+  const [computerScreenshotPreview, setComputerScreenshotPreview] = useState<string | null>(null)
+  const screenshotImagesRef = useRef<AttachedImage[]>([])
   const [voiceStatus, setVoiceStatus] = useState('')
   const [listening, setListening] = useState(false)
   const [showComposerMore, setShowComposerMore] = useState(false)
@@ -855,7 +858,17 @@ export default function AgentChat() {
       const result = await executeTool(toolCall.name, toolCall.args, taskId, activityRunId)
       addToolExecution(settings.activeProvider)
       const ok = !!result && typeof result.error !== 'string'
-      const resultText = ok ? (result?.result || 'Done') : result?.error || 'No result'
+      let resultText = ok ? (result?.result || 'Done') : result?.error || 'No result'
+      if (ok && toolCall.name === 'computer_screenshot' && typeof result?.result === 'string') {
+        try {
+          const screenshot = JSON.parse(result.result) as { imageData?: string }
+          if (typeof screenshot.imageData === 'string' && screenshot.imageData.startsWith('data:image/')) {
+            screenshotImagesRef.current = [{ data: screenshot.imageData, name: 'desktop-screenshot.png' }]
+            setComputerScreenshotPreview(screenshot.imageData)
+            resultText = 'Computer screenshot captured and attached to the next model request.'
+          }
+        } catch { /* retain the bounded tool result */ }
+      }
       const activityResult = toolActivityResult(toolCall.name, resultText, ok)
       const activitySummary = ok
         ? toolCall.name === 'read_file' ? 'File read.'
@@ -904,9 +917,12 @@ export default function AgentChat() {
           setSelectedFile(opened)
         }
       }
+      const modelResult = toolCall.name === 'computer_screenshot' && ok
+        ? { result: 'Computer screenshot captured and attached to the next model request.' }
+        : result || { error: 'The tool returned nothing.' }
       results.push(formatToolResult(
         toolCall.name === 'browser' ? { ...toolCall, args: toolActivityArgs(toolCall.name, toolCall.args) } : toolCall,
-        result || { error: 'The tool returned nothing.' },
+        modelResult,
       ))
     }
     return results.join('\n\n')
@@ -919,7 +935,7 @@ export default function AgentChat() {
    * tool rounds don't keep hitting a provider that is rate limited.
    */
   const callWithFallback = useCallback(async (
-    apiMessages: any[], preferredId?: string, taskKind: AgentTaskKind = 'analysis', stream = true, activityRunId?: string
+    apiMessages: any[], preferredId?: string, taskKind: AgentTaskKind = 'analysis', stream = true, activityRunId?: string, screenshotImages: AttachedImage[] = []
   ): Promise<ChatOutcome> => {
     const current = useStore.getState().settings
     const base = buildProviderChain(current.providers, current.activeProvider, undefined, taskKind, Date.now(), current.taskRouting)
@@ -941,12 +957,13 @@ export default function AgentChat() {
       let result: Awaited<ReturnType<typeof window.api.aiChat>>
       const startedAt = Date.now()
       try {
+        const requestMessages = screenshotImages.reduce((messages, image) => withVisionImage(messages, image, providerSupportsVision(p)), apiMessages)
         result = await window.api.aiChat({
           provider: p.id,
           apiKey: p.apiKey,
           baseUrl: p.baseUrl,
           model: override || p.model,
-          messages: apiMessages,
+          messages: requestMessages,
           stream,
           autoSelect: !override,
           knownModels: p.models,
@@ -1111,7 +1128,9 @@ export default function AgentChat() {
     let answeredBy: string | undefined
     let fallbackNoticeShown = false
     const call = async (): Promise<Extract<ChatOutcome, { content: string }> | null> => {
-      const outcome = await callWithFallback(apiMessages, answeredBy, taskKind, false, activityRunId)
+      const screenshotImages = screenshotImagesRef.current
+      screenshotImagesRef.current = []
+      const outcome = await callWithFallback(apiMessages, answeredBy, taskKind, false, activityRunId, screenshotImages)
       if ('error' in outcome) {
         finish('error', outcome.cancelled ? 'Generation stopped.' : agentTurnTimeoutNotice(outcome.error) || outcome.error)
         return null
@@ -1810,7 +1829,7 @@ export default function AgentChat() {
                         const afterTool = toolEnd >= 0 ? part.slice(toolEnd + 3) : ''
                         try {
                           const tool = parseToolJson(toolJson)
-                          if (tool) return <ToolPreview key={i} tool={tool} afterTool={afterTool} />
+                          if (tool) return <ToolPreview key={i} tool={tool} afterTool={afterTool} imageData={computerScreenshotPreview} />
                           return <span key={i}>```tool{part}</span>
                         } catch {
                           return <span key={i}>```tool{part}</span>

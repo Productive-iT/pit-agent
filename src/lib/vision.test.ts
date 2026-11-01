@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { imageAttachmentError, toAnthropicContent, withImageContent } from './vision'
+import { fitImageSize, imageAttachmentError, providerSupportsVision, shouldDeleteScreenshot, toAnthropicContent, withImageContent, withVisionImage } from './vision'
 
 const image = { name: 'screen.png', data: 'data:image/png;base64,aGVsbG8=' }
 
@@ -32,5 +32,27 @@ describe('image chat content', () => {
     expect(imageAttachmentError([image])).toBeNull()
     expect(imageAttachmentError([{ name: 'a.svg', data: 'data:image/svg+xml;base64,abc=' }])).toMatch(/PNG/)
     expect(imageAttachmentError(Array(5).fill(image))).toMatch(/no more than 4/)
+  })
+  it('caps screenshot dimensions at 1280px on the long side', () => {
+    expect(fitImageSize(2560, 1440)).toEqual({ width: 1280, height: 720 })
+    expect(fitImageSize(800, 600)).toEqual({ width: 800, height: 600 })
+  })
+  it('attaches screenshots for vision providers and explains the fallback for others', () => {
+    const messages = [{ role: 'user', content: 'Inspect the desktop.' }]
+    expect(withVisionImage(messages, image, true)[0].content).toEqual([
+      { type: 'text', text: 'Inspect the desktop.' },
+      { type: 'image_url', image_url: { url: image.data } },
+    ])
+    expect(withVisionImage(messages, image, false)[0].content).toMatch(/does not support image input/)
+  })
+  it('detects known vision models conservatively', () => {
+    expect(providerSupportsVision({ id: 'gemini', model: 'gemini-2.0-flash' })).toBe(true)
+    expect(providerSupportsVision({ id: 'mock-text', model: 'mock-model' })).toBe(false)
+    expect(providerSupportsVision({ id: 'mock-text', supportsVision: true })).toBe(true)
+  })
+  it('expires desktop screenshots after 24 hours', () => {
+    const now = 10_000_000
+    expect(shouldDeleteScreenshot(now - 24 * 60 * 60 * 1000 - 1, now)).toBe(true)
+    expect(shouldDeleteScreenshot(now - 60_000, now)).toBe(false)
   })
 })

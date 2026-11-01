@@ -88,6 +88,7 @@
     "vscode:package": "node scripts/package-vscode-extension.mjs",
     "electron:dev": "vite --config vite.config.ts",
     "electron:build": "npm run vscode:package && vite build && electron-builder",
+    "electron:appimage": "npm run vscode:package && vite build && electron-builder --linux AppImage --x64 --publish never",
     "postinstall": "node scripts/ensure-node-pty-helper.mjs"
   },
   "dependencies": {
