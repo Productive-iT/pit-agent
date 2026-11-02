@@ -26,6 +26,7 @@ export interface LocalModelRecommendation extends LocalModelRecord {
 }
 
 export const CURATED_LOCAL_MODELS = [
+  { name: 'nomic-embed-text-v1.5 Q4 (semantic memory)', repo: 'nomic-ai/nomic-embed-text-v1.5-GGUF', file: 'nomic-embed-text-v1.5.Q4_K_M.gguf', sizeBytes: 270_000_000 },
   { name: 'Qwen2.5 0.5B Instruct Q4', repo: 'Qwen/Qwen2.5-0.5B-Instruct-GGUF', file: 'qwen2.5-0.5b-instruct-q4_k_m.gguf', sizeBytes: 480_000_000 },
   { name: 'Qwen2.5 1.5B Instruct Q4', repo: 'Qwen/Qwen2.5-1.5B-Instruct-GGUF', file: 'qwen2.5-1.5b-instruct-q4_k_m.gguf', sizeBytes: 1_100_000_000 },
   { name: 'Llama 3.2 1B Instruct Q4', repo: 'bartowski/Llama-3.2-1B-Instruct-GGUF', file: 'Llama-3.2-1B-Instruct-Q4_K_M.gguf', sizeBytes: 800_000_000 },

@@ -8,6 +8,7 @@ import { appendDiagnosticsLog } from './diagnostics'
 import { confirmAgentAction } from './approvalDialog'
 import { cleanPartialModels, downloadModelFile, type DownloadRequest } from './localModelsDownload'
 import { listHuggingFaceGgufFiles } from './localModelsHf'
+import { setSemanticEmbedder } from './memoryStore'
 
 type LocalState = { enabled: boolean; contextSize: number; threads: number; idleUnloadMinutes: number; defaultModelId?: string; models: LocalModelRecord[] }
 const defaultState = (): LocalState => ({ enabled: false, contextSize: 4096, threads: Math.max(1, Math.min(os.cpus().length, 8)), idleUnloadMinutes: 15, models: [] })
@@ -15,6 +16,7 @@ let runtime: any = null
 let runtimeModel: any = null
 let runtimeContext: any = null
 let runtimeSession: any = null
+let runtimeEmbeddingContext: any = null
 let runtimeNeedBytes = 0
 const activeDownloads = new Map<string, AbortController>()
 const downloadStatuses = new Map<string, { status: 'starting' | 'downloading' | 'done' | 'error' | 'cancelled'; bytes: number; total: number; error?: string }>()
@@ -57,7 +59,12 @@ async function loadModel(model: LocalModelRecord, state: LocalState, override = 
   if (fit.estimatedNeedBytes > hardware().totalRamBytes) throw new Error('Model needs more memory than total RAM. Choose a smaller quantization or model.')
   const llama = await loadRuntime()
   const llamaInstance = await llama.getLlama()
+  if (!/embed|nomic|bge/i.test(model.name)) setSemanticEmbedder(null)
   runtimeModel = await llamaInstance.loadModel({ modelPath: model.filePath })
+  if (/embed|nomic|bge/i.test(model.name)) {
+    runtimeEmbeddingContext = await runtimeModel.createEmbeddingContext()
+    setSemanticEmbedder(async (text) => (await runtimeEmbeddingContext.getEmbeddingFor(text)).vector, model.id)
+  }
   runtimeContext = await runtimeModel.createContext({ contextSize: state.contextSize, threads: state.threads })
   runtimeSession = new llama.LlamaChatSession({ contextSequence: runtimeContext.getSequence?.() || runtimeContext })
   runtimeNeedBytes = fit.estimatedNeedBytes
@@ -74,6 +81,9 @@ async function unloadLocalModel(): Promise<void> {
   runtimeSession = null; runtimeContext = null; runtimeNeedBytes = 0
   if (runtimeModel?.dispose) await runtimeModel.dispose()
   runtimeModel = null
+  if (runtimeEmbeddingContext?.dispose) await runtimeEmbeddingContext.dispose()
+  runtimeEmbeddingContext = null
+  setSemanticEmbedder(null)
 }
 
 export async function chatLocalModel(prompt: string, onChunk?: (text: string) => void): Promise<string> {

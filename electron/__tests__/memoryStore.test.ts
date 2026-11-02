@@ -53,14 +53,28 @@ describe('local memory store', () => {
     expect(formatMemoryContext(false, result)).toBe('')
     expect(formatMemoryContext(true, result).length).toBeGreaterThan(0)
   })
-  it('uses local semantic vectors when an embedding model is available and falls back otherwise', async () => {
+  it('wires the embedding model for save/query and falls back otherwise', async () => {
     const dir = await setup(); const vectors: Record<string, number[]> = { 'database migration': [1, 0], 'color palette': [0, 1], 'migration': [1, 0] }
-    setSemanticEmbedder((text) => vectors[text] || null)
+    const calls: string[] = []; setSemanticEmbedder((text) => { calls.push(text); return vectors[text] || null }, 'embed-v1')
     await saveMemory(dir, { content: 'database migration' }); await saveMemory(dir, { content: 'color palette' })
     expect((await searchMemories(dir, 'migration', undefined, 8, { semantic: true })).map((item) => item.content)).toEqual(['database migration'])
+    expect(calls).toEqual(['database migration', 'color palette', 'migration'])
     expect(await searchMemories(dir, 'migration', undefined, 8, { semantic: true, threshold: 1.1 })).toEqual([])
     setSemanticEmbedder(null)
     expect((await searchMemories(dir, 'migration', undefined, 8, { semantic: true })).map((item) => item.content)).toEqual(['database migration'])
+  })
+  it('skips vectors from a different embedding model or dimension', async () => {
+    const dir = await setup(); setSemanticEmbedder(() => [1, 0], 'embed-v1'); await saveMemory(dir, { content: 'old model note' })
+    setSemanticEmbedder(() => [1, 0, 0], 'embed-v2')
+    expect(await searchMemories(dir, 'old model note', undefined, 8, { semantic: true })).toEqual([])
+    setSemanticEmbedder(() => [1, 0], 'embed-v1'); const sameModel = await saveMemory(dir, { content: 'same model note' }); expect(sameModel.vectorModelId).toBe('embed-v1')
+    setSemanticEmbedder(() => [1, 0, 0], 'embed-v1'); expect(await searchMemories(dir, 'same model note', undefined, 8, { semantic: true })).toEqual([])
+  })
+  it('does not call the embedder when semantic memory is explicitly off', async () => {
+    const dir = await setup(); let calls = 0; setSemanticEmbedder(() => { calls++; return [1, 0] }, 'embed-v1')
+    await saveMemory(dir, { content: 'plain note', semantic: false })
+    expect(calls).toBe(0)
+    expect((await searchMemories(dir, 'plain note', undefined, 8, { semantic: false })).length).toBe(1)
   })
   it('clears vectors and excludes them from exports', async () => {
     const dir = await setup(); setSemanticEmbedder(() => [1, 0]); const entry = await saveMemory(dir, { content: 'vector note' })

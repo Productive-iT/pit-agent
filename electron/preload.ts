@@ -161,6 +161,7 @@ contextBridge.exposeInMainWorld('api', {
   localModelsDelete: (id: string) => invokeWithTimeout('localModels:delete', id),
   localModelsChat: (prompt: string) => invokeWithTimeout('localModels:chat', prompt),
   memoryExport: (scope?: 'global' | 'workspace', workspace?: string) => invokeWithTimeout('memory:export', scope, workspace),
+  memorySemanticStatus: () => invokeWithTimeout('memory:semanticStatus'),
   connectorCatalog: () => invokeWithTimeout('connectors:catalog'),
   connectorState: () => invokeWithTimeout('connectors:state'),
   connectorConnect: (id: string, endpoint?: string) => invokeWithTimeout('connectors:connect', id, endpoint),
@@ -244,7 +245,7 @@ contextBridge.exposeInMainWorld('api', {
   globalNotesSave: (content: string) => invokeWithTimeout('globalNotes:save', content),
   memoryList: (scope?: 'global' | 'workspace', workspace?: string) => invokeWithTimeout('memory:list', scope, workspace),
   memorySearch: (query: string, workspace?: string) => invokeWithTimeout('memory:search', query, workspace),
-  memorySave: (input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string }) => invokeWithTimeout('memory:save', input),
+  memorySave: (input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string; semantic?: boolean }) => invokeWithTimeout('memory:save', input),
   memoryDelete: (id: string) => invokeWithTimeout('memory:delete', id),
   memoryClear: (scope?: 'global' | 'workspace', workspace?: string) => invokeWithTimeout('memory:clear', scope, workspace),
   workspaceRulesLoad: (workspace: string, mentions: string[] = []) => invokeWithTimeout('workspaceRules:load', workspace, mentions),
@@ -491,8 +492,9 @@ export type ElectronAPI = {
   globalNotesSave: (content: string) => Promise<{ version: 1; updatedAt: number; content: string }>
   memoryList: (scope?: 'global' | 'workspace', workspace?: string) => Promise<Array<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; createdAt: number; updatedAt: number }>>
   memoryExport: (scope?: 'global' | 'workspace', workspace?: string) => Promise<Array<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; createdAt: number; updatedAt: number }>>
+  memorySemanticStatus: () => Promise<{ available: boolean; modelId?: string }>
   memorySearch: (query: string, workspace?: string) => Promise<Array<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; createdAt: number; updatedAt: number }>>
-  memorySave: (input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string }) => Promise<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; createdAt: number; updatedAt: number } | { error: string }>
+  memorySave: (input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string; semantic?: boolean }) => Promise<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; createdAt: number; updatedAt: number } | { error: string }>
   memoryDelete: (id: string) => Promise<{ deleted: boolean }>
   memoryClear: (scope?: 'global' | 'workspace', workspace?: string) => Promise<{ cleared: number }>
   workspaceRulesLoad: (workspace: string, mentions?: string[]) => Promise<WorkspaceRules | { error: string }>

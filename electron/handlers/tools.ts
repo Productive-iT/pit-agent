@@ -453,7 +453,7 @@ export function registerToolHandlers() {
           }
           case 'memory_save': {
             const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }
-            const entry = await saveMemory(path.join(app.getPath('userData'), 'memory'), { scope: tool.args.scope, workspace: tool.workspace, content: String(tool.args.content || '') })
+            const entry = await saveMemory(path.join(app.getPath('userData'), 'memory'), { scope: tool.args.scope, workspace: tool.workspace, content: String(tool.args.content || ''), semantic: policySettings.semanticMemoryEnabled === true })
             return { result: `Saved local memory ${entry.id}.` }
           }
           case 'memory_delete': {
