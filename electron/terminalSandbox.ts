@@ -5,16 +5,23 @@ import { spawnSync } from 'node:child_process'
 
 export type TerminalSandboxMode = 'off' | 'prefer' | 'require'
 export type TerminalSandboxBackend = 'windows-job-object' | 'docker' | 'wsl-bwrap' | 'bubblewrap' | 'sandbox-exec' | 'none'
-export type TerminalSandboxPolicy = { workspace: string; tempDir: string; network: boolean; mode: TerminalSandboxMode }
+export type TerminalSandboxPolicy = { workspace: string; tempDir: string; network: boolean; mode: TerminalSandboxMode; containerName?: string }
 export type SandboxDetection = { backend: TerminalSandboxBackend; available: boolean; isolated: boolean; guarantee: string; distro?: string }
-export type PreparedSandbox = { command: string; cwd: string; env: NodeJS.ProcessEnv; backend: SandboxDetection; isolated: boolean; guardLabel: 'best-effort' | 'os-isolated' }
+export type PreparedSandbox = { command: string; cwd: string; env: NodeJS.ProcessEnv; backend: SandboxDetection; isolated: boolean; guardLabel: 'best-effort' | 'os-isolated'; containerName?: string }
 
 function commandExists(command: string): boolean {
   try { return spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [command], { stdio: 'ignore' }).status === 0 } catch { return false }
 }
+export function dockerImageAvailable(image = 'alpine:3.20'): boolean {
+  if (!commandExists('docker')) return false
+  try { return spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore', timeout: 1500 }).status === 0 } catch { return false }
+}
 function dockerAvailable(): boolean {
   if (!commandExists('docker')) return false
-  try { return spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { stdio: 'ignore', timeout: 1500 }).status === 0 } catch { return false }
+  try {
+    if (spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { stdio: 'ignore', timeout: 1500 }).status !== 0) return false
+    return dockerImageAvailable()
+  } catch { return false }
 }
 function wslBwrapDistro(): string | undefined {
   try {
@@ -62,8 +69,10 @@ function buildBwrap(policy: TerminalSandboxPolicy, command: string): string {
   else binds.push('--unshare-net')
   return `bwrap --die-with-parent --unshare-all --new-session ${binds.join(' ')} --chdir /workspace -- sh -lc ${shellQuote(command)}`
 }
+function dockerQuote(value: string): string { return `"${value.replace(/"/g, '\\"')}"` }
 function buildDocker(policy: TerminalSandboxPolicy, command: string): string {
-  return `docker run --rm --init --network ${policy.network ? 'bridge' : 'none'} --user 1000:1000 --memory 1g --cpus 1 -v ${shellQuote(`${policy.workspace}:/workspace`)} -v ${shellQuote(`${policy.tempDir}:/tmp`)} -w /workspace alpine:3.20 sh -lc ${shellQuote(command)}`
+  const name = policy.containerName || `pit-sbx-${Date.now().toString(36)}`
+  return `docker run --rm --pull never --name ${name} --init --network ${policy.network ? 'bridge' : 'none'} --user 1000:1000 --memory 1g --cpus 1 -v ${dockerQuote(`${policy.workspace}:/workspace`)} -v ${dockerQuote(`${policy.tempDir}:/tmp`)} -w /workspace alpine:3.20 sh -lc ${dockerQuote(command)}`
 }
 function buildWsl(policy: TerminalSandboxPolicy, command: string, distro: string): string {
   const inner = buildBwrap({ ...policy, workspace: wslPath(policy.workspace), tempDir: wslPath(policy.tempDir) }, command)
@@ -86,7 +95,7 @@ export function prepareSandbox(policy: TerminalSandboxPolicy, command: string, d
   const normalizedWorkspace = workspace.toLowerCase().replace(/[\\/]$/, '')
   const normalizedTemp = tempDir.toLowerCase().replace(/[\\/]$/, '')
   if (absoluteTargets.some((target) => { const normalized = target.toLowerCase().replace(/[\\/]$/, ''); return !normalized.startsWith(normalizedWorkspace) && !normalized.startsWith(normalizedTemp) })) return { error: 'Workspace-only policy blocked a path outside the workspace.' }
-  const base = { cwd: workspace, env: filterTerminalEnv(process.env), backend, isolated: backend.isolated, guardLabel: backend.isolated ? 'os-isolated' as const : 'best-effort' as const }
+  const base = { cwd: workspace, env: filterTerminalEnv(process.env), backend, isolated: backend.isolated, guardLabel: backend.isolated ? 'os-isolated' as const : 'best-effort' as const, containerName: backend.backend === 'docker' && policy.mode !== 'off' ? policy.containerName : undefined }
   if (policy.mode === 'off') return { command, ...base }
   if (backend.backend === 'bubblewrap') return { command: buildBwrap({ ...policy, workspace, tempDir }, command), ...base }
   if (backend.backend === 'docker') return { command: buildDocker({ ...policy, workspace, tempDir }, command), ...base }
@@ -95,3 +104,12 @@ export function prepareSandbox(policy: TerminalSandboxPolicy, command: string, d
   return { command, ...base }
 }
 export function defaultSandboxTemp(): string { return path.join(os.tmpdir(), 'vd-agent-sandbox') }
+
+export function cleanupSandboxContainers(): void {
+  if (!commandExists('docker')) return
+  try {
+    const listed = spawnSync('docker', ['ps', '-aq', '--filter', 'name=^pit-sbx-'], { encoding: 'utf8', timeout: 3000 }).stdout || ''
+    const ids = listed.split(/\r?\n/).map((id) => id.trim()).filter(Boolean)
+    if (ids.length) spawnSync('docker', ['rm', '-f', ...ids], { stdio: 'ignore', timeout: 5000 })
+  } catch { /* Docker is optional. */ }
+}

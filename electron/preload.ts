@@ -153,6 +153,7 @@ contextBridge.exposeInMainWorld('api', {
   computerUseStop: () => invokeWithTimeout('computerUse:stop'),
   computerUseEnable: () => invokeWithTimeout('computerUse:enable'),
   computerUseState: () => invokeWithTimeout('computerUse:state'),
+  terminalSandboxPrepareImage: () => invokeWithTimeout('terminalSandbox:prepareImage'),
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:approval-needed', listener); return () => ipcRenderer.removeListener('scheduled-task:approval-needed', listener) },
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:execute', listener); return () => ipcRenderer.removeListener('scheduled-task:execute', listener) },
 
@@ -407,6 +408,7 @@ export type ElectronAPI = {
   computerUseStop: () => Promise<{ success: boolean }>
   computerUseEnable: () => Promise<{ success: boolean }>
   computerUseState: () => Promise<{ stopped: boolean }>
+  terminalSandboxPrepareImage: () => Promise<{ success: boolean; error?: string }>
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => Promise<{ success: true } | { error: string }>

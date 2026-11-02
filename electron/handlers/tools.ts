@@ -9,6 +9,7 @@
  * Agent tools: file ops, git ops, code search, web search, Web3, image/video, speech
  */
 import { app, BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { spawn } from 'node:child_process'
 import { cancelActiveAgentCommands, runAgentCommand } from '../agentCommandRunner'
 import { broadcastCommandActivity } from '../agentActivityBridge'
 import path from 'path'
@@ -42,7 +43,7 @@ import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
-import { defaultSandboxTemp, detectTerminalSandbox } from '../terminalSandbox'
+import { cleanupSandboxContainers, defaultSandboxTemp, detectTerminalSandbox } from '../terminalSandbox'
 
 export { cancelActiveAgentCommands }
 
@@ -167,6 +168,19 @@ async function buildAgentPreview(tool: { name: string; args: Record<string, any>
 
 export function registerToolHandlers() {
   void cleanupComputerScreenshots()
+  cleanupSandboxContainers()
+  ipcMain.handle('terminalSandbox:prepareImage', async (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const approval = await confirmAgentAction(owner, 'Prepare terminal sandbox image', 'Download alpine:3.20 from Docker Hub. This is an opt-in prerequisite for isolated terminal commands.')
+    if (approval.action !== 'approve') return { error: 'Preparation cancelled.' }
+    return await new Promise<{ success: boolean; error?: string }>((resolve) => {
+      const child = spawn('docker', ['pull', 'alpine:3.20'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+      let stderr = ''
+      child.stderr?.on('data', (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-500) })
+      child.once('error', (error) => resolve({ success: false, error: error.message }))
+      child.once('close', (code) => resolve(code === 0 ? { success: true } : { success: false, error: stderr || 'Docker image preparation failed.' }))
+    })
+  })
   ipcMain.handle('computerUse:stop', async () => { emergencyStop(); cancelActiveAgentCommands(); return { success: true } })
   ipcMain.handle('computerUse:enable', async () => { clearEmergencyStop(); return { success: true } })
   ipcMain.handle('computerUse:state', async () => ({ stopped: isEmergencyStopped() }))

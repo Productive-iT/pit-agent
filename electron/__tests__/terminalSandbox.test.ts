@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { blockedNetworkCommand, detectTerminalSandbox, filterTerminalEnv, prepareSandbox, type SandboxDetection } from '../terminalSandbox'
+import { blockedNetworkCommand, detectTerminalSandbox, dockerImageAvailable, filterTerminalEnv, prepareSandbox, type SandboxDetection } from '../terminalSandbox'
 
 describe('terminal sandbox policy', () => {
   it('detects Windows Job Object as resource-only, never isolation', () => {
@@ -43,14 +43,19 @@ describe('terminal sandbox policy', () => {
   it('builds real isolated commands for Docker, WSL, bubblewrap, and macOS', async () => {
     const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pit-sandbox-'))
     const policy = { workspace: root, tempDir: path.join(root, 'tmp'), network: false as const, mode: 'prefer' as const }
-    const docker = prepareSandbox(policy, 'whoami', { backend: 'docker', available: true, isolated: true, guarantee: 'docker' })
-    expect(docker).not.toHaveProperty('error'); expect((docker as any).command).toContain('docker run'); expect((docker as any).command).toContain('--network none')
+    const docker = prepareSandbox({ ...policy, containerName: 'pit-sbx-test-run' }, 'whoami', { backend: 'docker', available: true, isolated: true, guarantee: 'docker' })
+    expect(docker).not.toHaveProperty('error'); expect((docker as any).command).toContain('docker run'); expect((docker as any).command).toContain('--pull never'); expect((docker as any).command).toContain('--name'); expect((docker as any).command).toContain('pit-sbx-test-run'); expect((docker as any).command).toContain('--network none')
     const wsl = prepareSandbox(policy, 'whoami', { backend: 'wsl-bwrap', available: true, isolated: true, distro: 'Ubuntu', guarantee: 'wsl' })
     expect((wsl as any).command).toContain('wsl.exe -d'); expect((wsl as any).command).toContain('--unshare-all')
     const bwrap = prepareSandbox(policy, 'whoami', { backend: 'bubblewrap', available: true, isolated: true, guarantee: 'bwrap' })
     expect((bwrap as any).command).toContain('--new-session'); expect((bwrap as any).command).toContain('--unshare-net')
     const mac = prepareSandbox({ ...policy, network: true }, 'whoami', { backend: 'sandbox-exec', available: true, isolated: true, guarantee: 'mac' })
     expect((mac as any).command).toContain('sandbox-exec'); expect((mac as any).command).toContain('(allow network*)')
+  })
+
+  it('requires the alpine image probe for Docker availability', () => {
+    expect(dockerImageAvailable('pit-agent-image-that-is-not-installed')).toBe(false)
+    expect(dockerImageAvailable('alpine:3.20')).toBe(true)
   })
 
   it('labels Job Object fallback as best effort and Require refuses it', async () => {
