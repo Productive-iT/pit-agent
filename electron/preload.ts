@@ -31,6 +31,10 @@ function invokeWithTimeout(channel: string, ...args: any[]): Promise<any> {
   ])
 }
 
+function invokeWithoutTimeout(channel: string, ...args: any[]): Promise<any> {
+  return ipcRenderer.invoke(channel, ...args)
+}
+
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
   // ═══ App windows and shared state ════════════════════════════════════════════
@@ -142,10 +146,14 @@ contextBridge.exposeInMainWorld('api', {
   localModelsPickFile: () => invokeWithTimeout('localModels:pickFile'),
   localModelsAddFile: (filePath: string, mode: 'copy' | 'reference') => invokeWithTimeout('localModels:addFile', filePath, mode),
   localModelsListHf: (repoOrUrl: string) => invokeWithTimeout('localModels:hfList', repoOrUrl),
-  localModelsDownload: (request: any) => invokeWithTimeout('localModels:download', request),
-  localModelsCancelDownload: (id: string) => invokeWithTimeout('localModels:cancelDownload', id),
+  localModelsDownload: (request: any) => invokeWithoutTimeout('localModels:download', request),
+  localModelsCancel: (id: string) => invokeWithTimeout('localModels:cancel', id),
+  localModelsCancelDownload: (id: string) => invokeWithTimeout('localModels:cancel', id),
+  localModelsDownloadStatus: (id: string) => invokeWithTimeout('localModels:status', id),
   onLocalModelsProgress: (cb: (progress: { id: string; bytes: number; total: number }) => void) => { const listener = (_event: Electron.IpcRendererEvent, progress: { id: string; bytes: number; total: number }) => cb(progress); ipcRenderer.on('localModels:progress', listener); return () => ipcRenderer.removeListener('localModels:progress', listener) },
-  localModelsLoad: (id: string, override?: boolean) => invokeWithTimeout('localModels:load', id, override),
+  onLocalModelsDone: (cb: (payload: { id: string; model: any }) => void) => { const listener = (_event: Electron.IpcRendererEvent, payload: { id: string; model: any }) => cb(payload); ipcRenderer.on('localModels:done', listener); return () => ipcRenderer.removeListener('localModels:done', listener) },
+  onLocalModelsError: (cb: (payload: { id: string; error: string }) => void) => { const listener = (_event: Electron.IpcRendererEvent, payload: { id: string; error: string }) => cb(payload); ipcRenderer.on('localModels:error', listener); return () => ipcRenderer.removeListener('localModels:error', listener) },
+  localModelsLoad: (id: string, override?: boolean) => invokeWithoutTimeout('localModels:load', id, override),
   localModelsUnload: () => invokeWithTimeout('localModels:unload'),
   localModelsDelete: (id: string) => invokeWithTimeout('localModels:delete', id),
   localModelsChat: (prompt: string) => invokeWithTimeout('localModels:chat', prompt),
@@ -412,8 +420,12 @@ export type ElectronAPI = {
   localModelsAddFile: (filePath: string, mode: 'copy' | 'reference') => Promise<any>
   localModelsListHf: (repoOrUrl: string) => Promise<any[]>
   localModelsDownload: (request: any) => Promise<any>
+  localModelsCancel: (id: string) => Promise<{ success: boolean }>
   localModelsCancelDownload: (id: string) => Promise<{ success: boolean }>
+  localModelsDownloadStatus: (id: string) => Promise<any>
   onLocalModelsProgress: (cb: (progress: { id: string; bytes: number; total: number }) => void) => () => void
+  onLocalModelsDone: (cb: (payload: { id: string; model: any }) => void) => () => void
+  onLocalModelsError: (cb: (payload: { id: string; error: string }) => void) => () => void
   localModelsLoad: (id: string, override?: boolean) => Promise<any>
   localModelsUnload: () => Promise<{ success: boolean }>
   localModelsDelete: (id: string) => Promise<any>

@@ -16,6 +16,7 @@ let runtimeContext: any = null
 let runtimeSession: any = null
 let runtimeNeedBytes = 0
 const activeDownloads = new Map<string, AbortController>()
+const downloadStatuses = new Map<string, { status: 'starting' | 'downloading' | 'done' | 'error' | 'cancelled'; bytes: number; total: number; error?: string }>()
 
 function statePath() { return path.join(app.getPath('userData'), 'local-models.json') }
 function modelsDir() { return path.join(app.getPath('userData'), 'models') }
@@ -63,7 +64,7 @@ async function loadModel(model: LocalModelRecord, state: LocalState, override = 
 }
 
 export async function cancelLocalModelActivity(): Promise<void> {
-  for (const controller of activeDownloads.values()) controller.abort()
+  for (const [id, controller] of activeDownloads) { controller.abort(); downloadStatuses.set(id, { ...(downloadStatuses.get(id) || { bytes: 0, total: 0 }), status: 'cancelled' }) }
   activeDownloads.clear()
   await unloadLocalModel()
 }
@@ -89,7 +90,8 @@ export async function chatLocalModel(prompt: string, onChunk?: (text: string) =>
 
 export function registerLocalModelHandlers() {
   void cleanPartialModels(modelsDir()).catch(() => {})
-  ipcMain.handle('localModels:status', async () => {
+  ipcMain.handle('localModels:status', async (_event, downloadId?: string) => {
+    if (downloadId) return downloadStatuses.get(downloadId) || { status: 'error', bytes: 0, total: 0, error: 'Unknown download.' }
     const state = await loadState(); return { enabled: state.enabled, hardware: hardware(), settings: { contextSize: state.contextSize, threads: state.threads, idleUnloadMinutes: state.idleUnloadMinutes }, models: state.models.map((model) => withFit(model, state)), recommendations: recommendModels(hardware(), state.contextSize) }
   })
   ipcMain.handle('localModels:saveSettings', async (_event, patch: Partial<LocalState>) => { const state = await loadState(); const next = { ...state, ...patch, enabled: patch.enabled === true, contextSize: Math.max(512, Math.min(131072, Number(patch.contextSize || state.contextSize))), threads: Math.max(1, Math.min(os.cpus().length, Number(patch.threads || state.threads))), idleUnloadMinutes: Math.max(0, Math.min(240, Number(patch.idleUnloadMinutes ?? state.idleUnloadMinutes))) }; await saveState(next); return { success: true } })
@@ -110,6 +112,45 @@ export function registerLocalModelHandlers() {
     const url = repoOrUrl.startsWith('https://') ? repoOrUrl : `https://huggingface.co/api/models/${repoOrUrl}`; if (!isAllowedHuggingFaceUrl(url)) throw new Error('Only huggingface.co HTTPS URLs are allowed.'); const token = await readHfToken(); const response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} }); if (!response.ok) throw new Error(`Hugging Face returned ${response.status}.`); const data: any = await response.json(); const siblings = Array.isArray(data.siblings) ? data.siblings : []; return siblings.filter((item: any) => typeof item.rfilename === 'string' && item.rfilename.toLowerCase().endsWith('.gguf')).map((item: any) => ({ name: item.rfilename, url: buildHuggingFaceFileUrl(data.id || repoOrUrl, item.rfilename), sizeBytes: Number(item.size || 0), sha256: item.lfs?.oid }))
   })
   ipcMain.handle('localModels:download', async (event, request: { url: string; name: string; sizeBytes?: number; sha256?: string; id?: string }) => {
-    const state = await ensureEnabled(); const safeName = sanitizeModelFileName(request.name); if (!isAllowedHuggingFaceUrl(request.url)) throw new Error('Only huggingface.co HTTPS URLs are allowed.'); if (request.sizeBytes && hardware().freeDiskBytes > 0 && request.sizeBytes > hardware().freeDiskBytes) throw new Error('Not enough free disk space for this model.'); await requireApproval(event, 'Approve local model download', `Download ${safeName} from Hugging Face? This writes a model file to local user data.`); await fs.promises.mkdir(modelsDir(), { recursive: true }); const root = path.resolve(modelsDir()); const partial = path.resolve(root, `${safeName}.part`); const target = path.resolve(root, safeName); if (!partial.startsWith(root + path.sep) || !target.startsWith(root + path.sep)) throw new Error('Model path escapes the local models directory.'); let existing = fs.existsSync(partial) ? (await fs.promises.stat(partial)).size : 0; const token = await readHfToken(); const downloadId = request.id || safeName; const controller = new AbortController(); activeDownloads.set(downloadId, controller); const headers: Record<string, string> = { ...(existing ? { Range: `bytes=${existing}-` } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }; let response = await fetch(request.url, { headers, signal: controller.signal }); if (!isAllowedHuggingFaceUrl(response.url)) { activeDownloads.delete(downloadId); throw new Error('Hugging Face redirected to a disallowed host.') } if (existing && response.status !== 206) { await fs.promises.rm(partial, { force: true }); existing = 0; response = await fetch(request.url, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: controller.signal }); if (!isAllowedHuggingFaceUrl(response.url)) { activeDownloads.delete(downloadId); throw new Error('Hugging Face redirected to a disallowed host.') } } if (existing) { const range = response.headers.get('content-range') || ''; const start = Number(/^bytes (\d+)-/i.exec(range)?.[1] || -1); if (start !== existing) { activeDownloads.delete(downloadId); throw new Error('Resume response did not match the existing partial file.') } } if (!response.ok || !response.body) { activeDownloads.delete(downloadId); throw new Error(`Model download failed (${response.status}).`) } const file = await fs.promises.open(partial, existing ? 'a' : 'w'); const hash = createHash('sha256'); let total = existing; try { if (existing) { const prior = fs.createReadStream(partial, { start: 0, end: existing - 1 }); for await (const chunk of prior) hash.update(chunk as Buffer) } const reader = response.body.getReader(); while (true) { const next = await reader.read(); if (next.done) break; const chunk = Buffer.from(next.value); await file.write(chunk); hash.update(chunk); total += chunk.length; event.sender.send('localModels:progress', { id: downloadId, bytes: total, total: request.sizeBytes || 0 }) } } finally { await file.close(); activeDownloads.delete(downloadId) } if (request.sha256 && hash.digest('hex') !== request.sha256) { await fs.promises.rm(partial, { force: true }); throw new Error('Model checksum did not match Hugging Face metadata.') } await fs.promises.rename(partial, target); const model = { id: createHash('sha1').update(target).digest('hex').slice(0, 12), name: safeName.replace(/\.gguf$/i, ''), filePath: target, sizeBytes: total, source: 'huggingface' as const, sha256: request.sha256 }; state.models = [...state.models.filter((item) => item.filePath !== target), model]; await saveState(state); return withFit(model, state) })
-  ipcMain.handle('localModels:cancelDownload', async (_event, id: string) => { activeDownloads.get(id)?.abort(); activeDownloads.delete(id); await fs.promises.rm(path.join(modelsDir(), `${sanitizeModelFileName(id)}.part`), { force: true }).catch(() => {}); return { success: true } })
+    const state = await ensureEnabled(); const safeName = sanitizeModelFileName(request.name)
+    if (!isAllowedHuggingFaceUrl(request.url)) throw new Error('Only huggingface.co HTTPS URLs are allowed.')
+    if (request.sizeBytes && hardware().freeDiskBytes > 0 && request.sizeBytes > hardware().freeDiskBytes) throw new Error('Not enough free disk space for this model.')
+    await requireApproval(event, 'Approve local model download', `Download ${safeName} from Hugging Face? This writes a model file to local user data.`)
+    const downloadId = request.id || `${safeName}-${Date.now()}`
+    downloadStatuses.set(downloadId, { status: 'starting', bytes: 0, total: request.sizeBytes || 0 })
+    void downloadModelInBackground(event.sender, request, downloadId).catch(() => {})
+    return { downloadId }
+  })
+  ipcMain.handle('localModels:cancel', async (_event, id: string) => { activeDownloads.get(id)?.abort(); activeDownloads.delete(id); await fs.promises.rm(path.join(modelsDir(), `${sanitizeModelFileName(id)}.part`), { force: true }).catch(() => {}); downloadStatuses.set(id, { ...(downloadStatuses.get(id) || { bytes: 0, total: 0 }), status: 'cancelled' }); return { success: true } })
+  ipcMain.handle('localModels:cancelDownload', async (_event, id: string) => { activeDownloads.get(id)?.abort(); activeDownloads.delete(id); await fs.promises.rm(path.join(modelsDir(), `${sanitizeModelFileName(id)}.part`), { force: true }).catch(() => {}); downloadStatuses.set(id, { ...(downloadStatuses.get(id) || { bytes: 0, total: 0 }), status: 'cancelled' }); return { success: true } })
+}
+
+async function downloadModelInBackground(sender: Electron.WebContents, request: { url: string; name: string; sizeBytes?: number; sha256?: string; id?: string }, downloadId: string) {
+  const safeName = sanitizeModelFileName(request.name)
+  const root = path.resolve(modelsDir())
+  const partial = path.resolve(root, `${safeName}.part`)
+  const target = path.resolve(root, safeName)
+  try {
+    const state = await ensureEnabled()
+    await fs.promises.mkdir(root, { recursive: true })
+    if (!partial.startsWith(root + path.sep) || !target.startsWith(root + path.sep)) throw new Error('Model path escapes the local models directory.')
+    const token = await readHfToken()
+    const controller = new AbortController()
+    activeDownloads.set(downloadId, controller)
+    const result = await downloadModelFile(request, { root, token, signal: controller.signal, onProgress: (bytes, total) => { downloadStatuses.set(downloadId, { status: 'downloading', bytes, total }); sender.send('localModels:progress', { id: downloadId, bytes, total }) } })
+    const model = { id: createHash('sha1').update(result.target).digest('hex').slice(0, 12), name: result.safeName.replace(/\.gguf$/i, ''), filePath: result.target, sizeBytes: result.bytes, source: 'huggingface' as const, sha256: request.sha256 }
+    state.models = [...state.models.filter((item) => item.filePath !== result.target), model]
+    await saveState(state)
+    downloadStatuses.set(downloadId, { status: 'done', bytes: result.bytes, total: request.sizeBytes || result.bytes })
+    sender.send('localModels:done', { id: downloadId, model: withFit(model, state) })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Model download failed.'
+    const cancelled = downloadStatuses.get(downloadId)?.status === 'cancelled' || message.includes('aborted')
+    await fs.promises.rm(partial, { force: true }).catch(() => {})
+    activeDownloads.delete(downloadId)
+    downloadStatuses.set(downloadId, { status: cancelled ? 'cancelled' : 'error', bytes: downloadStatuses.get(downloadId)?.bytes || 0, total: request.sizeBytes || 0, ...(cancelled ? {} : { error: message }) })
+    if (!cancelled) sender.send('localModels:error', { id: downloadId, error: message })
+  } finally {
+    activeDownloads.delete(downloadId)
+  }
 }
