@@ -3,10 +3,11 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { createHash } from 'crypto'
-import { buildHuggingFaceFileUrl, estimateMemoryNeed, fitBadge, isAllowedHuggingFaceUrl, isGguf, recommendModels, sanitizeModelFileName, type LocalHardware, type LocalModelRecord } from '../src/lib/localModels'
+import { estimateMemoryNeed, fitBadge, isAllowedHuggingFaceUrl, isGguf, recommendModels, sanitizeModelFileName, type LocalHardware, type LocalModelRecord } from '../src/lib/localModels'
 import { appendDiagnosticsLog } from './diagnostics'
 import { confirmAgentAction } from './approvalDialog'
 import { cleanPartialModels, downloadModelFile, type DownloadRequest } from './localModelsDownload'
+import { listHuggingFaceGgufFiles } from './localModelsHf'
 
 type LocalState = { enabled: boolean; contextSize: number; threads: number; idleUnloadMinutes: number; defaultModelId?: string; models: LocalModelRecord[] }
 const defaultState = (): LocalState => ({ enabled: false, contextSize: 4096, threads: Math.max(1, Math.min(os.cpus().length, 8)), idleUnloadMinutes: 15, models: [] })
@@ -109,7 +110,7 @@ export function registerLocalModelHandlers() {
   ipcMain.handle('localModels:unload', async () => { await unloadLocalModel(); return { success: true } })
   ipcMain.handle('localModels:chat', async (_event, prompt: string) => { try { return { content: await chatLocalModel(prompt) } } catch (error) { return { error: error instanceof Error ? error.message : 'Local model request failed.' } } })
   ipcMain.handle('localModels:hfList', async (_event, repoOrUrl: string) => {
-    const url = repoOrUrl.startsWith('https://') ? repoOrUrl : `https://huggingface.co/api/models/${repoOrUrl}`; if (!isAllowedHuggingFaceUrl(url)) throw new Error('Only huggingface.co HTTPS URLs are allowed.'); const token = await readHfToken(); const response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} }); if (!response.ok) throw new Error(`Hugging Face returned ${response.status}.`); const data: any = await response.json(); const siblings = Array.isArray(data.siblings) ? data.siblings : []; return siblings.filter((item: any) => typeof item.rfilename === 'string' && item.rfilename.toLowerCase().endsWith('.gguf')).map((item: any) => ({ name: item.rfilename, url: buildHuggingFaceFileUrl(data.id || repoOrUrl, item.rfilename), sizeBytes: Number(item.size || 0), sha256: item.lfs?.oid }))
+    return listHuggingFaceGgufFiles(repoOrUrl, async (input, init) => { const token = await readHfToken(); return fetch(input, { ...init, headers: { ...(init?.headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) } }) })
   })
   ipcMain.handle('localModels:download', async (event, request: { url: string; name: string; sizeBytes?: number; sha256?: string; id?: string }) => {
     const state = await ensureEnabled(); const safeName = sanitizeModelFileName(request.name)
