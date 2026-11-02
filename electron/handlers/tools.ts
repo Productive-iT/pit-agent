@@ -42,6 +42,7 @@ import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
+import { defaultSandboxTemp } from '../terminalSandbox'
 
 export { cancelActiveAgentCommands }
 
@@ -162,7 +163,7 @@ async function buildAgentPreview(tool: { name: string; args: Record<string, any>
 
 export function registerToolHandlers() {
   void cleanupComputerScreenshots()
-  ipcMain.handle('computerUse:stop', async () => { emergencyStop(); return { success: true } })
+  ipcMain.handle('computerUse:stop', async () => { emergencyStop(); cancelActiveAgentCommands(); return { success: true } })
   ipcMain.handle('computerUse:enable', async () => { clearEmergencyStop(); return { success: true } })
   ipcMain.handle('computerUse:state', async () => ({ stopped: isEmergencyStopped() }))
   onRepoIndexStatus((status) => {
@@ -607,6 +608,12 @@ export function registerToolHandlers() {
               runId: tool.activityRunId,
               timeoutMs: COMMAND_TIMEOUT_MS,
               knownSecrets,
+              sandbox: {
+                workspace: tool.workspace || tool.args.cwd || process.cwd(),
+                tempDir: defaultSandboxTemp(),
+                network: tool.args.network === true,
+                mode: policySettings.terminalSandboxMode || 'off',
+              },
               onOutput: (output) => {
                 if (!tool.activityRunId) return
                 broadcastCommandActivity(() => BrowserWindow.getAllWindows(), {

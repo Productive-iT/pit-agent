@@ -126,6 +126,8 @@ export interface Settings extends DataToolSettings {
   mcpToolAllowlist?: string[]
   /** Opt-in command policy; this is policy filtering, not an OS sandbox. */
   restrictedCommandMode?: boolean
+  /** Opt-in OS-level terminal sandbox preference. */
+  terminalSandboxMode?: 'off' | 'prefer' | 'require'
   /** Explicit opt-in for the hidden Electron browser tool. */
   browserToolEnabled?: boolean
   /** First-run optional prerequisite checklist has been dismissed. */

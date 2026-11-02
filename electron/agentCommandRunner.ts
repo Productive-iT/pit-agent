@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { maskAgentActivityText, MAX_AGENT_ACTIVITY_DETAIL_CHARS } from '../src/lib/agentActivity'
+import { defaultSandboxTemp, prepareSandbox, type TerminalSandboxPolicy } from './terminalSandbox'
 
 export interface AgentCommandResult {
   error: { code?: number | string | null; killed?: boolean; signal?: string | null; message?: string } | null
@@ -7,13 +8,14 @@ export interface AgentCommandResult {
   stderr: string
 }
 
-interface AgentCommandOptions {
+export interface AgentCommandOptions {
   command: string
   cwd: string
   runId?: string
   timeoutMs: number
   knownSecrets?: string[]
   onOutput?: (tail: string) => void
+  sandbox?: TerminalSandboxPolicy
 }
 
 const activeCommands = new Map<string, Set<ChildProcess>>()
@@ -101,9 +103,16 @@ export function runAgentCommand(options: AgentCommandOptions): Promise<AgentComm
     }
 
     let child: ChildProcess
+    const sandbox = options.sandbox || { workspace: options.cwd, tempDir: defaultSandboxTemp(), network: true, mode: 'off' as const }
+    const prepared = prepareSandbox(sandbox, options.command)
+    if ('error' in prepared) {
+      resolve({ error: { message: prepared.error }, stdout, stderr })
+      return
+    }
     try {
-      child = spawn(options.command, {
-        cwd: options.cwd,
+      child = spawn(prepared.command, {
+        cwd: prepared.cwd,
+        env: prepared.env,
         shell: true,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],

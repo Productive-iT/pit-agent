@@ -194,6 +194,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     if (parsed.permissionMode === 'ask-all-writes') parsed.permissionMode = 'always'
     if (parsed.permissionMode === 'trusted') parsed.permissionMode = 'auto'
     parsed.restrictedCommandMode ??= false
+    parsed.terminalSandboxMode = ['off', 'prefer', 'require'].includes(parsed.terminalSandboxMode) ? parsed.terminalSandboxMode : 'off'
     parsed.browserToolEnabled = parsed.browserToolEnabled === true
     Object.assign(parsed, normalizeDataToolSettings(parsed))
     Object.assign(parsed, normalizeAdvancedSettings(parsed))
@@ -224,6 +225,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       commandAllowlist: [],
       neverRunCommands: [],
       restrictedCommandMode: false,
+      terminalSandboxMode: 'off',
       browserToolEnabled: false,
       ...normalizeDataToolSettings(),
       ...normalizeAdvancedSettings(),
