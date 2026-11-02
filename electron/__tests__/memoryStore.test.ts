@@ -2,12 +2,13 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { clearMemories, deleteMemory, formatMemoryContext, listMemories, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
+import { clearMemories, deleteMemory, exportMemories, formatMemoryContext, listMemories, memoryToolDisabledReason, saveMemory, searchMemories, setSemanticEmbedder } from '../memoryStore'
 import { assessToolPolicy, WRITE_TOOLS } from '../toolPolicy'
 import { buildContext } from '../../src/lib/agent'
 
 const dirs: string[] = []
 afterEach(async () => {
+  setSemanticEmbedder(null)
   const pending = dirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true }))
   await Promise.all(pending)
 })
@@ -51,5 +52,19 @@ describe('local memory store', () => {
     const result = await searchMemories(dir, 'normal'); expect(result.reduce((sum, item) => sum + item.content.length, 0)).toBeLessThanOrEqual(6000)
     expect(formatMemoryContext(false, result)).toBe('')
     expect(formatMemoryContext(true, result).length).toBeGreaterThan(0)
+  })
+  it('uses local semantic vectors when an embedding model is available and falls back otherwise', async () => {
+    const dir = await setup(); const vectors: Record<string, number[]> = { 'database migration': [1, 0], 'color palette': [0, 1], 'migration': [1, 0] }
+    setSemanticEmbedder((text) => vectors[text] || null)
+    await saveMemory(dir, { content: 'database migration' }); await saveMemory(dir, { content: 'color palette' })
+    expect((await searchMemories(dir, 'migration', undefined, 8, { semantic: true })).map((item) => item.content)).toEqual(['database migration'])
+    expect(await searchMemories(dir, 'migration', undefined, 8, { semantic: true, threshold: 1.1 })).toEqual([])
+    setSemanticEmbedder(null)
+    expect((await searchMemories(dir, 'migration', undefined, 8, { semantic: true })).map((item) => item.content)).toEqual(['database migration'])
+  })
+  it('clears vectors and excludes them from exports', async () => {
+    const dir = await setup(); setSemanticEmbedder(() => [1, 0]); const entry = await saveMemory(dir, { content: 'vector note' })
+    expect(entry.vector).toEqual([1, 0]); expect(Object.keys((await exportMemories(dir))[0])).not.toContain('vector')
+    await clearMemories(dir); expect((await listMemories(dir))[0]?.vector).toBeUndefined()
   })
 })

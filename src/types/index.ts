@@ -163,6 +163,8 @@ export interface Settings extends DataToolSettings {
   pinnedNotes?: { version: 1; projects: Record<string, string> }
   /** Opt-in local memory injection. */
   memoryEnabled?: boolean
+  /** Opt-in semantic ranking for local memory; falls back to keyword ranking when unavailable. */
+  semanticMemoryEnabled?: boolean
   /** Opt-in local scheduled tasks. */
   scheduledTasksEnabled?: boolean
   /** Opt-in desktop control; disabled by default. */
@@ -645,5 +647,10 @@ export const AGENT_TOOLS = [
     name: 'memory_delete',
     description: 'Delete one local memory note after normal approval.',
     parameters: { id: 'string' },
+  },
+  {
+    name: 'github_pr_review_comments',
+    description: 'Read GitHub pull request review threads and inline comments (read-only).',
+    parameters: { repo: 'string owner/name', pr: 'number' },
   },
 ] as const

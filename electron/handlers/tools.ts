@@ -45,6 +45,7 @@ import { cancelLocalModelActivity } from '../localModels'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
 import { cleanupSandboxContainers, defaultSandboxTemp, detectTerminalSandbox } from '../terminalSandbox'
+import { fetchGithubPrReviewComments } from '../githubReviewComments'
 
 export { cancelActiveAgentCommands }
 
@@ -440,8 +441,15 @@ export function registerToolHandlers() {
         switch (tool.name) {
           case 'memory_search': {
             const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }
-            const entries = await searchMemories(path.join(app.getPath('userData'), 'memory'), String(tool.args.query || ''), tool.workspace)
+            const entries = await searchMemories(path.join(app.getPath('userData'), 'memory'), String(tool.args.query || ''), tool.workspace, 8, { semantic: policySettings.semanticMemoryEnabled === true })
             return { result: entries.length ? entries.map((entry) => `[${entry.scope}] ${entry.content}`).join('\n') : 'No matching local memories.' }
+          }
+          case 'github_pr_review_comments': {
+            const repo = String(tool.args.repo || '').trim()
+            const pr = Number(tool.args.pr)
+            if (!/^[^/\s]+\/[^/\s]+$/.test(repo) || !Number.isInteger(pr) || pr < 1) return { error: 'github_pr_review_comments requires repo owner/name and a positive PR number.' }
+            const comments = await fetchGithubPrReviewComments(repo, pr)
+            return { result: JSON.stringify(comments) }
           }
           case 'memory_save': {
             const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }

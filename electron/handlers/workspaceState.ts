@@ -4,7 +4,8 @@ import path from 'path'
 import { listCheckpoints, restoreCheckpoint } from '../checkpointStore'
 import { loadGlobalNotes, loadProjectMemory, loadProjectNotes, saveGlobalNotes, saveProjectNotes } from '../projectMemoryStore'
 import { loadWorkspaceRules } from '../workspaceRules'
-import { clearMemories, deleteMemory, listMemories, saveMemory, searchMemories } from '../memoryStore'
+import { clearMemories, deleteMemory, exportMemories, listMemories, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
+import { loadRuntimeSettings } from './settings'
 
 const checkpointsDir = () => path.join(app.getPath('userData'), 'checkpoints')
 const memoriesDir = () => path.join(app.getPath('userData'), 'project-memory')
@@ -41,12 +42,18 @@ export function registerWorkspaceStateHandlers() {
   ipcMain.handle('globalNotes:load', async () => loadGlobalNotes(notesDir()))
   ipcMain.handle('globalNotes:save', async (_event, content: string) => saveGlobalNotes(notesDir(), typeof content === 'string' ? content : ''))
   ipcMain.handle('memory:list', async (_event, scope?: 'global' | 'workspace', workspace?: string) => listMemories(memoryDir(), scope, workspace))
-  ipcMain.handle('memory:search', async (_event, query: string, workspace?: string) => searchMemories(memoryDir(), typeof query === 'string' ? query : '', workspace))
+  ipcMain.handle('memory:search', async (_event, query: string, workspace?: string) => {
+    const settings = await loadRuntimeSettings()
+    const disabled = memoryToolDisabledReason(settings.memoryEnabled === true)
+    if (disabled) return { error: disabled }
+    return searchMemories(memoryDir(), typeof query === 'string' ? query : '', workspace, 8, { semantic: settings.semanticMemoryEnabled === true })
+  })
   ipcMain.handle('memory:save', async (_event, input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string }) => {
     try { return await saveMemory(memoryDir(), input) } catch (error: any) { return { error: error?.message || String(error) } }
   })
   ipcMain.handle('memory:delete', async (_event, id: string) => deleteMemory(memoryDir(), String(id || '')))
   ipcMain.handle('memory:clear', async (_event, scope?: 'global' | 'workspace', workspace?: string) => clearMemories(memoryDir(), scope, workspace))
+  ipcMain.handle('memory:export', async (_event, scope?: 'global' | 'workspace', workspace?: string) => exportMemories(memoryDir(), scope, workspace))
 
   ipcMain.handle('workspaceRules:load', async (_event, workspace: string, mentions: string[] = []) => {
     try {
