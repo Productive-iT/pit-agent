@@ -6,6 +6,7 @@ import { createHash } from 'crypto'
 import { buildHuggingFaceFileUrl, estimateMemoryNeed, fitBadge, isAllowedHuggingFaceUrl, isGguf, recommendModels, sanitizeModelFileName, type LocalHardware, type LocalModelRecord } from '../src/lib/localModels'
 import { appendDiagnosticsLog } from './diagnostics'
 import { confirmAgentAction } from './approvalDialog'
+import { cleanPartialModels, downloadModelFile, type DownloadRequest } from './localModelsDownload'
 
 type LocalState = { enabled: boolean; contextSize: number; threads: number; idleUnloadMinutes: number; defaultModelId?: string; models: LocalModelRecord[] }
 const defaultState = (): LocalState => ({ enabled: false, contextSize: 4096, threads: Math.max(1, Math.min(os.cpus().length, 8)), idleUnloadMinutes: 15, models: [] })
@@ -87,10 +88,7 @@ export async function chatLocalModel(prompt: string, onChunk?: (text: string) =>
 }
 
 export function registerLocalModelHandlers() {
-  void fs.promises.mkdir(modelsDir(), { recursive: true }).then(async () => {
-    const entries = await fs.promises.readdir(modelsDir(), { withFileTypes: true })
-    await Promise.all(entries.filter((entry) => entry.isFile() && entry.name.endsWith('.part')).map((entry) => fs.promises.rm(path.join(modelsDir(), entry.name), { force: true })))
-  }).catch(() => {})
+  void cleanPartialModels(modelsDir()).catch(() => {})
   ipcMain.handle('localModels:status', async () => {
     const state = await loadState(); return { enabled: state.enabled, hardware: hardware(), settings: { contextSize: state.contextSize, threads: state.threads, idleUnloadMinutes: state.idleUnloadMinutes }, models: state.models.map((model) => withFit(model, state)), recommendations: recommendModels(hardware(), state.contextSize) }
   })
