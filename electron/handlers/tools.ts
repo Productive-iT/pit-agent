@@ -9,6 +9,7 @@
  * Agent tools: file ops, git ops, code search, web search, Web3, image/video, speech
  */
 import { app, BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { spawn } from 'node:child_process'
 import { cancelActiveAgentCommands, runAgentCommand } from '../agentCommandRunner'
 import { broadcastCommandActivity } from '../agentActivityBridge'
 import path from 'path'
@@ -42,6 +43,7 @@ import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
+import { cleanupSandboxContainers, defaultSandboxTemp, detectTerminalSandbox } from '../terminalSandbox'
 
 export { cancelActiveAgentCommands }
 
@@ -136,7 +138,11 @@ function bundledOcrLanguagePath(): string {
 type AgentPreview = { detail: string; editable?: string; hunks?: ReviewHunk[] }
 
 async function buildAgentPreview(tool: { name: string; args: Record<string, any> }): Promise<AgentPreview | undefined> {
-  if (tool.name === 'run_command') return { detail: `Exact command:\n${String(tool.args.command || '')}`, editable: String(tool.args.command || '') }
+  if (tool.name === 'run_command') {
+    const backend = detectTerminalSandbox()
+    const isolation = backend.isolated ? 'isolated: yes' : 'isolated: no (best-effort guards/resource limits only)'
+    return { detail: `Exact command:\n${String(tool.args.command || '')}\n\nBackend: ${backend.backend}\n${isolation}`, editable: String(tool.args.command || '') }
+  }
   if (tool.name === 'write_file' || tool.name === 'create_file') {
     const hunks = await buildReviewHunks(tool)
     return { detail: describeReviewHunks(hunks), editable: String(tool.args.content || ''), hunks }
@@ -162,7 +168,20 @@ async function buildAgentPreview(tool: { name: string; args: Record<string, any>
 
 export function registerToolHandlers() {
   void cleanupComputerScreenshots()
-  ipcMain.handle('computerUse:stop', async () => { emergencyStop(); return { success: true } })
+  cleanupSandboxContainers()
+  ipcMain.handle('terminalSandbox:prepareImage', async (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const approval = await confirmAgentAction(owner, 'Prepare terminal sandbox image', 'Download alpine:3.20 from Docker Hub. This is an opt-in prerequisite for isolated terminal commands.')
+    if (approval.action !== 'approve') return { error: 'Preparation cancelled.' }
+    return await new Promise<{ success: boolean; error?: string }>((resolve) => {
+      const child = spawn('docker', ['pull', 'alpine:3.20'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+      let stderr = ''
+      child.stderr?.on('data', (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-500) })
+      child.once('error', (error) => resolve({ success: false, error: error.message }))
+      child.once('close', (code) => resolve(code === 0 ? { success: true } : { success: false, error: stderr || 'Docker image preparation failed.' }))
+    })
+  })
+  ipcMain.handle('computerUse:stop', async () => { emergencyStop(); cancelActiveAgentCommands(); return { success: true } })
   ipcMain.handle('computerUse:enable', async () => { clearEmergencyStop(); return { success: true } })
   ipcMain.handle('computerUse:state', async () => ({ stopped: isEmergencyStopped() }))
   onRepoIndexStatus((status) => {
@@ -607,6 +626,12 @@ export function registerToolHandlers() {
               runId: tool.activityRunId,
               timeoutMs: COMMAND_TIMEOUT_MS,
               knownSecrets,
+              sandbox: {
+                workspace: tool.workspace || tool.args.cwd || process.cwd(),
+                tempDir: defaultSandboxTemp(),
+                network: tool.args.network === true,
+                mode: policySettings.terminalSandboxMode || 'off',
+              },
               onOutput: (output) => {
                 if (!tool.activityRunId) return
                 broadcastCommandActivity(() => BrowserWindow.getAllWindows(), {

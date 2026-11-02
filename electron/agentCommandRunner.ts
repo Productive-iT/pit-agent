@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { maskAgentActivityText, MAX_AGENT_ACTIVITY_DETAIL_CHARS } from '../src/lib/agentActivity'
+import { defaultSandboxTemp, prepareSandbox, type TerminalSandboxPolicy } from './terminalSandbox'
 
 export interface AgentCommandResult {
   error: { code?: number | string | null; killed?: boolean; signal?: string | null; message?: string } | null
@@ -7,16 +8,18 @@ export interface AgentCommandResult {
   stderr: string
 }
 
-interface AgentCommandOptions {
+export interface AgentCommandOptions {
   command: string
   cwd: string
   runId?: string
   timeoutMs: number
   knownSecrets?: string[]
   onOutput?: (tail: string) => void
+  sandbox?: TerminalSandboxPolicy
 }
 
 const activeCommands = new Map<string, Set<ChildProcess>>()
+const activeContainers = new Map<string, Set<string>>()
 const MAX_CAPTURE_CHARS = 1_000_000
 const OUTPUT_EVENT_INTERVAL_MS = 220
 const intentionallyCancelled = new WeakSet<ChildProcess>()
@@ -47,8 +50,33 @@ export function cancelActiveAgentCommands(runId?: string): void {
     for (const child of children || []) {
       killAgentChild(child)
     }
+    for (const name of activeContainers.get(id) || []) killSandboxContainer(name)
     if (!children?.size) activeCommands.delete(id)
+    if (!activeContainers.get(id)?.size) activeContainers.delete(id)
   }
+}
+
+function killSandboxContainer(name: string): void {
+  try {
+    const killer = spawn('docker', ['kill', name], { windowsHide: true, stdio: 'ignore' })
+    killer.once('close', () => { try { spawn('docker', ['rm', '-f', name], { windowsHide: true, stdio: 'ignore' }).unref() } catch { /* already gone */ } })
+    killer.once('error', () => { try { spawn('docker', ['rm', '-f', name], { windowsHide: true, stdio: 'ignore' }).unref() } catch { /* already gone */ } })
+    killer.unref()
+  } catch { /* Docker is optional. */ }
+}
+
+function trackContainer(runId: string | undefined, name: string | undefined): void {
+  if (!runId || !name) return
+  const containers = activeContainers.get(runId) || new Set<string>()
+  containers.add(name)
+  activeContainers.set(runId, containers)
+}
+
+function untrackContainer(runId: string | undefined, name: string | undefined): void {
+  if (!runId || !name) return
+  const containers = activeContainers.get(runId)
+  containers?.delete(name)
+  if (containers?.size === 0) activeContainers.delete(runId)
 }
 
 function killAgentChild(child: ChildProcess): void {
@@ -101,9 +129,16 @@ export function runAgentCommand(options: AgentCommandOptions): Promise<AgentComm
     }
 
     let child: ChildProcess
+    const sandbox = { ...(options.sandbox || { workspace: options.cwd, tempDir: defaultSandboxTemp(), network: true, mode: 'off' as const }), containerName: options.sandbox?.containerName || (options.runId ? `pit-sbx-${options.runId.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 48)}` : undefined) }
+    const prepared = prepareSandbox(sandbox, options.command)
+    if ('error' in prepared) {
+      resolve({ error: { message: prepared.error }, stdout, stderr })
+      return
+    }
     try {
-      child = spawn(options.command, {
-        cwd: options.cwd,
+      child = spawn(prepared.command, {
+        cwd: prepared.cwd,
+        env: prepared.env,
         shell: true,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -114,12 +149,14 @@ export function runAgentCommand(options: AgentCommandOptions): Promise<AgentComm
     }
 
     track(options.runId, child)
+    trackContainer(options.runId, prepared.containerName)
     child.stdout?.on('data', (chunk) => onChunk('stdout', chunk))
     child.stderr?.on('data', (chunk) => onChunk('stderr', chunk))
     child.once('error', (error) => { spawnError = error })
     timeout = setTimeout(() => {
       timedOut = true
       killAgentChild(child)
+      if (prepared.containerName) killSandboxContainer(prepared.containerName)
     }, options.timeoutMs)
 
     const settle = (code: number | null, signal: NodeJS.Signals | null) => {
@@ -129,6 +166,7 @@ export function runAgentCommand(options: AgentCommandOptions): Promise<AgentComm
       if (outputTimer) clearTimeout(outputTimer)
       emitOutput(true)
       untrack(options.runId, child)
+      untrackContainer(options.runId, prepared.containerName)
       let error: AgentCommandResult['error'] = null
       if (spawnError) error = { message: spawnError.message }
       else if (timedOut) error = { code: null, killed: true, signal: signal || 'SIGTERM', message: 'Command timed out' }
