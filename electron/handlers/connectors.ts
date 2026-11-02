@@ -22,6 +22,13 @@ async function writeTokens(tokens: Record<string, string>) {
   await fs.mkdir(path.dirname(tokenFile()), { recursive: true })
   await fs.writeFile(tokenFile(), safeStorage.encryptString(JSON.stringify(tokens)).toString('base64'), 'utf8')
 }
+export async function disconnectConnectorRecord(id: string, deps: { read: () => Promise<Record<string, string>>; write: (tokens: Record<string, string>) => Promise<void>; revoke: (endpoint: string, token: string, clientId: string) => Promise<void> } = { read: readTokens, write: writeTokens, revoke: revokeOAuthToken }): Promise<{ success: boolean; connected: boolean }> {
+  const tokens = await deps.read(); const token = tokens[id]
+  if (token) {
+    try { const parsed = JSON.parse(token) as { revokeEndpoint?: string; accessToken?: string; clientId?: string }; if (parsed.revokeEndpoint && parsed.accessToken) await deps.revoke(parsed.revokeEndpoint, parsed.accessToken, parsed.clientId || 'pit-agent') } catch { /* local wipe remains authoritative */ }
+  }
+  delete tokens[id]; await deps.write(tokens); return { success: true, connected: false }
+}
 async function refreshStoredToken(id: string, force = false): Promise<string | undefined> {
   const tokens = await readTokens(); const raw = tokens[id]; if (!raw) return undefined
   const current = JSON.parse(raw) as { accessToken: string; refreshToken?: string; expiresAt?: number; tokenEndpoint?: string; clientId?: string }
@@ -37,9 +44,7 @@ export function registerConnectorHandlers() {
     return Object.keys(tokens).map((id) => ({ id, connected: true }))
   })
   ipcMain.handle('connectors:disconnect', async (_event, id: string) => {
-    const tokens = await readTokens(); const token = tokens[id]
-    if (token) { try { const parsed = JSON.parse(token) as { revokeEndpoint?: string; accessToken?: string; clientId?: string }; if (parsed.revokeEndpoint && parsed.accessToken) await revokeOAuthToken(parsed.revokeEndpoint, parsed.accessToken, parsed.clientId || 'pit-agent') } catch { /* revoke best effort; local wipe is authoritative */ } }
-    delete tokens[id]; await writeTokens(tokens); return { success: true }
+    return disconnectConnectorRecord(id)
   })
   ipcMain.handle('connectors:connect', async (_event, id: string, endpoint?: string) => {
     const runtimeSettings = await loadRuntimeSettings()
