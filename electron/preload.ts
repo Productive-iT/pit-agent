@@ -31,6 +31,13 @@ function invokeWithTimeout(channel: string, ...args: any[]): Promise<any> {
   ])
 }
 
+function invokeWithoutTimeout(channel: string, ...args: any[]): Promise<any> {
+  return ipcRenderer.invoke(channel, ...args)
+}
+
+export const __testInvokeWithTimeout = invokeWithTimeout
+export const __testInvokeWithoutTimeout = invokeWithoutTimeout
+
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
   // ═══ App windows and shared state ════════════════════════════════════════════
@@ -135,6 +142,24 @@ contextBridge.exposeInMainWorld('api', {
   saveSettings: (settings: any) => invokeWithTimeout('settings:save', settings),
   ollamaModels: () => invokeWithTimeout('ollama:models'),
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => invokeWithTimeout('ollama:pullSmallModel', request),
+  localModelsStatus: () => invokeWithTimeout('localModels:status'),
+  localModelsSaveSettings: (patch: any) => invokeWithTimeout('localModels:saveSettings', patch),
+  localModelsSetHfToken: (token: string) => invokeWithTimeout('localModels:setHfToken', token),
+  localModelsClearHfToken: () => invokeWithTimeout('localModels:clearHfToken'),
+  localModelsPickFile: () => invokeWithTimeout('localModels:pickFile'),
+  localModelsAddFile: (filePath: string, mode: 'copy' | 'reference') => invokeWithTimeout('localModels:addFile', filePath, mode),
+  localModelsListHf: (repoOrUrl: string) => invokeWithTimeout('localModels:hfList', repoOrUrl),
+  localModelsDownload: (request: any) => invokeWithoutTimeout('localModels:download', request),
+  localModelsCancel: (id: string) => invokeWithTimeout('localModels:cancel', id),
+  localModelsCancelDownload: (id: string) => invokeWithTimeout('localModels:cancel', id),
+  localModelsDownloadStatus: (id: string) => invokeWithTimeout('localModels:status', id),
+  onLocalModelsProgress: (cb: (progress: { id: string; bytes: number; total: number }) => void) => { const listener = (_event: Electron.IpcRendererEvent, progress: { id: string; bytes: number; total: number }) => cb(progress); ipcRenderer.on('localModels:progress', listener); return () => ipcRenderer.removeListener('localModels:progress', listener) },
+  onLocalModelsDone: (cb: (payload: { id: string; model: any }) => void) => { const listener = (_event: Electron.IpcRendererEvent, payload: { id: string; model: any }) => cb(payload); ipcRenderer.on('localModels:done', listener); return () => ipcRenderer.removeListener('localModels:done', listener) },
+  onLocalModelsError: (cb: (payload: { id: string; error: string }) => void) => { const listener = (_event: Electron.IpcRendererEvent, payload: { id: string; error: string }) => cb(payload); ipcRenderer.on('localModels:error', listener); return () => ipcRenderer.removeListener('localModels:error', listener) },
+  localModelsLoad: (id: string, override?: boolean) => invokeWithoutTimeout('localModels:load', id, override),
+  localModelsUnload: () => invokeWithTimeout('localModels:unload'),
+  localModelsDelete: (id: string) => invokeWithTimeout('localModels:delete', id),
+  localModelsChat: (prompt: string) => invokeWithTimeout('localModels:chat', prompt),
   connectorCatalog: () => invokeWithTimeout('connectors:catalog'),
   connectorState: () => invokeWithTimeout('connectors:state'),
   connectorConnect: (id: string, endpoint?: string) => invokeWithTimeout('connectors:connect', id, endpoint),
@@ -390,6 +415,24 @@ export type ElectronAPI = {
   loadSettings: () => Promise<Settings>
   saveSettings: (settings: Settings) => Promise<{ success: boolean } | { error: string }>
   ollamaModels: () => Promise<{ models: string[] } | { error: string }>
+  localModelsStatus: () => Promise<any>
+  localModelsSaveSettings: (patch: any) => Promise<{ success: boolean } | { error: string }>
+  localModelsSetHfToken: (token: string) => Promise<{ success: boolean; configured?: boolean }>
+  localModelsClearHfToken: () => Promise<{ success: boolean }>
+  localModelsPickFile: () => Promise<{ path?: string; cancelled?: boolean }>
+  localModelsAddFile: (filePath: string, mode: 'copy' | 'reference') => Promise<any>
+  localModelsListHf: (repoOrUrl: string) => Promise<any[]>
+  localModelsDownload: (request: any) => Promise<any>
+  localModelsCancel: (id: string) => Promise<{ success: boolean }>
+  localModelsCancelDownload: (id: string) => Promise<{ success: boolean }>
+  localModelsDownloadStatus: (id: string) => Promise<any>
+  onLocalModelsProgress: (cb: (progress: { id: string; bytes: number; total: number }) => void) => () => void
+  onLocalModelsDone: (cb: (payload: { id: string; model: any }) => void) => () => void
+  onLocalModelsError: (cb: (payload: { id: string; error: string }) => void) => () => void
+  localModelsLoad: (id: string, override?: boolean) => Promise<any>
+  localModelsUnload: () => Promise<{ success: boolean }>
+  localModelsDelete: (id: string) => Promise<any>
+  localModelsChat: (prompt: string) => Promise<{ content: string } | { error: string }>
   connectorCatalog: () => Promise<any[]>
   connectorState: () => Promise<Array<{ id: string; connected: boolean }>>
   connectorConnect: (id: string, endpoint?: string) => Promise<{ success: boolean; accountLabel?: string; error?: string }>

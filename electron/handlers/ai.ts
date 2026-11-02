@@ -21,6 +21,7 @@ import {
 } from '../../src/lib/modelSelect'
 import type { TeamTokenBudget } from '../../src/types'
 import { toAnthropicContent } from '../../src/lib/vision'
+import { chatLocalModel } from '../localModels'
 
 type ChatConfig = {
   provider: string
@@ -234,6 +235,11 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
     activeControllers.add(controller)
 
     try {
+      if (config.provider === 'pit_local') {
+        const prompt = config.messages.filter((message: any) => message.role === 'user').map((message: any) => String(message.content)).join('\n\n')
+        const content = await chatLocalModel(prompt, (token) => { for (const window of getWindows()) if (!window.isDestroyed()) window.webContents.send('ai:stream', token) })
+        return { content, model: config.model || 'built-in-local' }
+      }
       if (config.provider === 'anthropic') {
         const result = await completeAnthropic(getWindows, config, controller.signal)
         return 'error' in result ? result : { ...result, model: config.model }

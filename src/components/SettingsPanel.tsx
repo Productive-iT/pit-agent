@@ -159,6 +159,7 @@ export default function SettingsPanel() {
   }
 
   addRow(rows, 'Models', 'Provider catalog', 'Providers and API keys', 'Configure cloud providers and local OpenAI-compatible models. Keys stay in the OS credential store.', <span>Configure below</span>)
+  addRow(rows, 'Models', 'Local models', 'Built-in local GGUF models', 'Load GGUF files without Ollama, with hardware-fit recommendations and safe download controls.', <button onClick={() => setPage('Models')}>Configure</button>)
   for (const provider of settings.providers) addRow(rows, 'Models', 'Provider catalog', provider.name, `Model: ${provider.model}. Configure key, endpoint, and live models below.`, <span>Configure below</span>)
   addRow(rows, 'Models', 'Model policy', 'Allow paid models', 'Include paid IDs alongside tagged free models in Auto.', toggle('allowPaidModels', 'Allow paid models'))
   addRow(rows, 'Models', 'Model policy', 'Response effort', 'Default reasoning effort for agent replies.', select('responseEffort', 'Response effort', settings.responseEffort || 'medium', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]))

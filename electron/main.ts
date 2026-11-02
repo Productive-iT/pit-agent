@@ -39,6 +39,7 @@ import { registerLspHandlers } from './handlers/lsp'
 import { registerPrerequisiteHandlers } from './handlers/prerequisites'
 import { registerConnectorHandlers } from './handlers/connectors'
 import { registerScheduledTaskHandlers } from './handlers/scheduledTasks'
+import { registerLocalModelHandlers } from './localModels'
 import { closeBrowserSessions } from './browserTool'
 import { appendDiagnosticsLog } from './diagnostics'
 import { SingleIdeWindow } from './ideWindow'
@@ -409,6 +410,7 @@ app.whenReady().then(() => {
   registerPrerequisiteHandlers(getMainWindow)
   registerConnectorHandlers()
   registerScheduledTaskHandlers(getRendererWindows)
+  registerLocalModelHandlers()
   // The renderer owns the single accessible menu bar; avoid a duplicate native menu.
   Menu.setApplicationMenu(null)
 

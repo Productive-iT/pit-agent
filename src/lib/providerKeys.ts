@@ -5,7 +5,7 @@
  * @license Proprietary. See LICENSE.
  */
 
-export const LOCAL_PLACEHOLDER_KEYS = new Set(['ollama', 'lm-studio', 'llama-cpp'])
+export const LOCAL_PLACEHOLDER_KEYS = new Set(['ollama', 'lm-studio', 'llama-cpp', 'pit-local'])
 
 export type KeyedProvider = {
   apiKey?: string
