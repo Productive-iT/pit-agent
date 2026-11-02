@@ -124,6 +124,9 @@ export interface Settings extends DataToolSettings {
   neverRunCommands?: string[]
   /** Explicit per-MCP-tool approval exceptions; empty by default. */
   mcpToolAllowlist?: string[]
+  /** Public Microsoft identity platform client id; never a client secret. */
+  microsoft365ClientId?: string
+  microsoft365Tenant?: string
   /** Opt-in command policy; this is policy filtering, not an OS sandbox. */
   restrictedCommandMode?: boolean
   /** Opt-in OS-level terminal sandbox preference. */
