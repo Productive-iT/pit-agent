@@ -3,6 +3,21 @@ export const MICROSOFT365_SCOPES = ['Mail.Read', 'Mail.Send', 'Calendars.ReadWri
 export type Microsoft365Tool = 'outlook_search' | 'outlook_read' | 'outlook_draft' | 'outlook_send' | 'calendar_list' | 'calendar_create' | 'onedrive_search' | 'onedrive_read'
 export const MICROSOFT365_WRITE_TOOLS = new Set<Microsoft365Tool>(['outlook_draft', 'outlook_send', 'calendar_create'])
 
+type SendArgs = { to: string[]; cc: string[]; subject: string; body: string; contentType: 'Text' | 'HTML' }
+type CalendarArgs = { title: string; start: string; end: string; attendees: string[] }
+
+function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  return Object.keys(value).every((key) => keys.includes(key)) && keys.every((key) => key in value)
+}
+function requireSendArgs(args: Record<string, unknown>): SendArgs {
+  if (!exactKeys(args, ['to', 'cc', 'subject', 'body', 'contentType']) || !Array.isArray(args.to) || !Array.isArray(args.cc) || typeof args.subject !== 'string' || typeof args.body !== 'string' || !['Text', 'HTML'].includes(String(args.contentType)) || [...args.to, ...args.cc].some((item) => typeof item !== 'string')) throw new Error('Invalid Microsoft 365 mail arguments.')
+  return args as unknown as SendArgs
+}
+function requireCalendarArgs(args: Record<string, unknown>): CalendarArgs {
+  if (!exactKeys(args, ['title', 'start', 'end', 'attendees']) || typeof args.title !== 'string' || typeof args.start !== 'string' || typeof args.end !== 'string' || !Array.isArray(args.attendees) || args.attendees.some((item) => typeof item !== 'string')) throw new Error('Invalid Microsoft 365 calendar arguments.')
+  return args as unknown as CalendarArgs
+}
+
 export interface GraphRequestOptions {
   token: string
   baseUrl?: string
@@ -17,10 +32,10 @@ function graphPath(tool: Microsoft365Tool, args: Record<string, unknown>): { met
   switch (tool) {
     case 'outlook_search': return { method: 'GET', path: `/v1.0/me/messages?$search=${query}` }
     case 'outlook_read': return { method: 'GET', path: `/v1.0/me/messages/${id}` }
-    case 'outlook_draft': return { method: 'POST', path: '/v1.0/me/messages', body: { message: args.message || args } }
-    case 'outlook_send': return { method: 'POST', path: '/v1.0/me/sendMail', body: { message: args.message || args, saveToSentItems: true } }
+    case 'outlook_draft': { const mail = requireSendArgs(args); return { method: 'POST', path: '/v1.0/me/messages', body: { subject: mail.subject, body: { contentType: mail.contentType, content: mail.body }, toRecipients: mail.to.map((address) => ({ emailAddress: { address } })), ccRecipients: mail.cc.map((address) => ({ emailAddress: { address } })) } } }
+    case 'outlook_send': { const mail = requireSendArgs(args); return { method: 'POST', path: '/v1.0/me/sendMail', body: { message: { subject: mail.subject, body: { contentType: mail.contentType, content: mail.body }, toRecipients: mail.to.map((address) => ({ emailAddress: { address } })), ccRecipients: mail.cc.map((address) => ({ emailAddress: { address } })) }, saveToSentItems: true } } }
     case 'calendar_list': return { method: 'GET', path: '/v1.0/me/calendarView' }
-    case 'calendar_create': return { method: 'POST', path: '/v1.0/me/events', body: args.event || args }
+    case 'calendar_create': { const event = requireCalendarArgs(args); return { method: 'POST', path: '/v1.0/me/events', body: { subject: event.title, start: { dateTime: event.start, timeZone: 'UTC' }, end: { dateTime: event.end, timeZone: 'UTC' }, attendees: event.attendees.map((address) => ({ emailAddress: { address }, type: 'required' })) } } }
     case 'onedrive_search': return { method: 'GET', path: `/v1.0/me/drive/root/search(q='${query.replace(/'/g, "''")}')` }
     case 'onedrive_read': return { method: 'GET', path: `/v1.0/me/drive/items/${id}` }
   }
