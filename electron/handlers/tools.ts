@@ -42,7 +42,7 @@ import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
-import { defaultSandboxTemp } from '../terminalSandbox'
+import { defaultSandboxTemp, detectTerminalSandbox } from '../terminalSandbox'
 
 export { cancelActiveAgentCommands }
 
@@ -137,7 +137,11 @@ function bundledOcrLanguagePath(): string {
 type AgentPreview = { detail: string; editable?: string; hunks?: ReviewHunk[] }
 
 async function buildAgentPreview(tool: { name: string; args: Record<string, any> }): Promise<AgentPreview | undefined> {
-  if (tool.name === 'run_command') return { detail: `Exact command:\n${String(tool.args.command || '')}`, editable: String(tool.args.command || '') }
+  if (tool.name === 'run_command') {
+    const backend = detectTerminalSandbox()
+    const isolation = backend.isolated ? 'isolated: yes' : 'isolated: no (best-effort guards/resource limits only)'
+    return { detail: `Exact command:\n${String(tool.args.command || '')}\n\nBackend: ${backend.backend}\n${isolation}`, editable: String(tool.args.command || '') }
+  }
   if (tool.name === 'write_file' || tool.name === 'create_file') {
     const hunks = await buildReviewHunks(tool)
     return { detail: describeReviewHunks(hunks), editable: String(tool.args.content || ''), hunks }
