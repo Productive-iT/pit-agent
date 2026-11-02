@@ -244,7 +244,14 @@ export function registerToolHandlers() {
           const policyKey = `${String(tool.args.serverId || '')}:${String(tool.args.toolName || '')}`
           const explicitlyAllowed = Array.isArray(policySettings.mcpToolAllowlist) && policySettings.mcpToolAllowlist.includes(policyKey)
           if (!destructive) decision.needsApproval = false
-          if (destructive && !explicitlyAllowed) { decision.needsApproval = true; decision.reason = 'This MCP tool may write, send, or delete data and requires approval.' }
+          if (destructive && !explicitlyAllowed) {
+            decision.needsApproval = true
+            if (String(tool.args.serverId || '') === 'microsoft365') {
+              const payload = tool.args.arguments && typeof tool.args.arguments === 'object' ? tool.args.arguments as Record<string, unknown> : {}
+              const detail = [payload.to || payload.recipients, payload.subject, payload.body].filter((value) => value !== undefined && value !== '').map((value) => String(value).slice(0, 500)).join(' · ')
+              decision.reason = detail ? `Microsoft 365 write approval required: ${detail}` : 'Microsoft 365 write approval required.'
+            } else decision.reason = 'This MCP tool may write, send, or delete data and requires approval.'
+          }
           if (explicitlyAllowed) decision.needsApproval = false
         }
 

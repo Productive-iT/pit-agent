@@ -20,6 +20,7 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
   { id: 'notion', name: 'Notion', icon: 'N', description: 'Read and update Notion pages.', installCommand: 'Configure an OAuth MCP server URL', authType: 'oauth2.1-pkce', transport: 'http', verified: false, writeTools: ['update_page'] },
   { id: 'filesystem', name: 'Filesystem', icon: '▣', description: 'Read files from an explicitly selected workspace.', installCommand: 'npx -y @modelcontextprotocol/server-filesystem', authType: 'none', transport: 'stdio', verified: false, writeTools: ['write_file'] },
   { id: 'fetch', name: 'Fetch', icon: '↗', description: 'Fetch public web content.', installCommand: 'npx -y @modelcontextprotocol/server-fetch', authType: 'none', transport: 'stdio', verified: false },
+  { id: 'microsoft365', name: 'Microsoft 365', icon: 'M365', description: 'Outlook mail, calendar and OneDrive via Microsoft Graph.', installCommand: 'Configure your Azure app client ID (public client) and Graph endpoint', authType: 'oauth2.1-pkce', transport: 'http', verified: false, writeTools: ['outlook_draft', 'outlook_send', 'calendar_create'] },
 ]
 
 export function validateConnectorCatalog(entries: unknown): entries is ConnectorCatalogEntry[] {

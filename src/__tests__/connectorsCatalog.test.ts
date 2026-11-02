@@ -5,7 +5,7 @@ import { buildOAuthAuthorizationUrl, createPkcePair } from '../lib/oauthPkce'
 describe('connector catalog', () => {
   it('contains the curated entries and validates its schema', () => {
     expect(validateConnectorCatalog(CONNECTOR_CATALOG)).toBe(true)
-    expect(CONNECTOR_CATALOG.map((entry) => entry.id)).toEqual(['github', 'google', 'slack', 'notion', 'filesystem', 'fetch'])
+    expect(CONNECTOR_CATALOG.map((entry) => entry.id)).toEqual(['github', 'google', 'slack', 'notion', 'filesystem', 'fetch', 'microsoft365'])
   })
   it('creates S256 PKCE authorization requests without secrets', () => {
     const pair = createPkcePair()
