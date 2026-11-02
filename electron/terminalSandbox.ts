@@ -32,7 +32,7 @@ export function detectTerminalSandbox(platform = process.platform): SandboxDetec
     if (dockerAvailable()) return { backend: 'docker', available: true, isolated: true, guarantee: 'Docker container isolation with workspace bind mount, non-root user, CPU/memory limits, and network policy.' }
     const distro = wslBwrapDistro()
     if (distro) return { backend: 'wsl-bwrap', available: true, isolated: true, distro, guarantee: 'WSL2 bubblewrap isolation with workspace/temp bind mounts and network namespace policy.' }
-    return { backend: 'windows-job-object', available: true, isolated: false, guarantee: 'Resource limits only: process-tree termination and bounded execution; no filesystem or network isolation.' }
+    return { backend: 'windows-job-object', available: true, isolated: false, guarantee: 'Resource-limits fallback label only: current process-tree termination and command timeout; no filesystem or network isolation.' }
   }
   if (platform === 'linux' && commandExists('bwrap')) return { backend: 'bubblewrap', available: true, isolated: true, guarantee: 'Bubblewrap OS isolation with all namespaces unshared and workspace/temp bind mounts.' }
   if (platform === 'darwin' && commandExists('sandbox-exec')) return { backend: 'sandbox-exec', available: true, isolated: true, guarantee: 'Deny-by-default macOS profile with workspace/temp writes and policy-controlled network.' }
