@@ -35,6 +35,9 @@ function invokeWithoutTimeout(channel: string, ...args: any[]): Promise<any> {
   return ipcRenderer.invoke(channel, ...args)
 }
 
+export const __testInvokeWithTimeout = invokeWithTimeout
+export const __testInvokeWithoutTimeout = invokeWithoutTimeout
+
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
   // ═══ App windows and shared state ════════════════════════════════════════════

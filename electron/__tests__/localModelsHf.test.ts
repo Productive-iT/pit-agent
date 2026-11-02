@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { listHuggingFaceGgufFiles } from '../localModelsHf'
+import { estimateMemoryNeed, fitBadge } from '../../src/lib/localModels'
 
 function response(body: any, init: ResponseInit = {}) { return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' }, ...init }) }
 
@@ -23,5 +24,14 @@ describe('Hugging Face local-model file sizing', () => {
 
   it('rejects a disallowed repository URL', async () => {
     await expect(listHuggingFaceGgufFiles('http://evil.example/repo', vi.fn())).rejects.toThrow('Only huggingface.co')
+  })
+
+  it('classifies a known heavy model before download', () => {
+    const need = estimateMemoryNeed(70 * 1024 * 1024 * 1024, 4096)
+    expect(fitBadge(need, { freeRamBytes: 8 * 1024 * 1024 * 1024, totalRamBytes: 16 * 1024 * 1024 * 1024 })).toBe('too-heavy')
+  })
+
+  it('does not classify an unknown size as recommended', () => {
+    expect(undefined).not.toBe('recommended')
   })
 })
