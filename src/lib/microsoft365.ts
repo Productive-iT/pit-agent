@@ -10,11 +10,15 @@ function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key)) && keys.every((key) => key in value)
 }
 function requireSendArgs(args: Record<string, unknown>): SendArgs {
-  if (!exactKeys(args, ['to', 'cc', 'subject', 'body', 'contentType']) || !Array.isArray(args.to) || !Array.isArray(args.cc) || typeof args.subject !== 'string' || typeof args.body !== 'string' || !['Text', 'HTML'].includes(String(args.contentType)) || [...args.to, ...args.cc].some((item) => typeof item !== 'string')) throw new Error('Invalid Microsoft 365 mail arguments.')
+  const emails = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item))
+  const cc = Array.isArray(args.cc) && args.cc.every((item) => typeof item === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item))
+  if (!exactKeys(args, ['to', 'cc', 'subject', 'body', 'contentType']) || !emails(args.to) || !cc || typeof args.subject !== 'string' || typeof args.body !== 'string' || !['Text', 'HTML'].includes(String(args.contentType))) throw new Error('Invalid Microsoft 365 mail arguments.')
   return args as unknown as SendArgs
 }
 function requireCalendarArgs(args: Record<string, unknown>): CalendarArgs {
-  if (!exactKeys(args, ['title', 'start', 'end', 'attendees']) || typeof args.title !== 'string' || typeof args.start !== 'string' || typeof args.end !== 'string' || !Array.isArray(args.attendees) || args.attendees.some((item) => typeof item !== 'string')) throw new Error('Invalid Microsoft 365 calendar arguments.')
+  const date = (value: unknown) => typeof value === 'string' && !Number.isNaN(Date.parse(value))
+  const attendees = Array.isArray(args.attendees) && args.attendees.every((item) => typeof item === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item))
+  if (!exactKeys(args, ['title', 'start', 'end', 'attendees']) || typeof args.title !== 'string' || !date(args.start) || !date(args.end) || !attendees) throw new Error('Invalid Microsoft 365 calendar arguments.')
   return args as unknown as CalendarArgs
 }
 

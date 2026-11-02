@@ -26,6 +26,12 @@ describe('Microsoft 365 Graph connector contract', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('rejects bad email addresses, dates, and extra fields', async () => {
+    const fetchMock = vi.fn()
+    await expect(callMicrosoft365Graph('outlook_draft', { to: ['bad'], cc: [], subject: 'x', body: 'x', contentType: 'Text' }, { token: 'fake-token', fetchImpl: fetchMock })).rejects.toThrow('Invalid Microsoft 365 mail arguments')
+    await expect(callMicrosoft365Graph('calendar_create', { title: 'x', start: 'not-a-date', end: '2026-11-02T11:00:00Z', attendees: [], extra: true }, { token: 'fake-token', fetchImpl: fetchMock })).rejects.toThrow('Invalid Microsoft 365 calendar arguments')
+  })
+
   it('builds strict calendar payloads', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
     await callMicrosoft365Graph('calendar_create', { title: 'Review', start: '2026-11-02T10:00:00', end: '2026-11-02T11:00:00', attendees: ['vir.158@gmail.com'] }, { token: 'fake-token', fetchImpl: fetchMock })
