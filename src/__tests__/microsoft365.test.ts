@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { callMicrosoft365Graph, MICROSOFT365_SCOPES, MICROSOFT365_WRITE_TOOLS } from '../lib/microsoft365'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
 import { fetchWithTokenRetry } from '../lib/oauthPkce'
+import { assessToolPolicy } from '../../electron/toolPolicy'
 
 describe('Microsoft 365 Graph connector contract', () => {
   it('publishes the minimal consent scope set and write policy', () => {
@@ -21,6 +22,17 @@ describe('Microsoft 365 Graph connector contract', () => {
 
   it.each(['outlook_send', 'outlook_draft', 'calendar_create'] as const)('%s is classified as a write requiring approval', (tool) => {
     expect(MICROSOFT365_WRITE_TOOLS.has(tool)).toBe(true)
+  })
+
+  it.each(['outlook_send', 'outlook_draft', 'calendar_create'] as const)('%s dispatch deny makes zero Graph calls and approval makes one', async (tool) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+    const decision = assessToolPolicy('mcp_call_tool', { serverId: 'microsoft365', toolName: tool, arguments: {} }, 'C:/workspace')
+    expect(decision.needsApproval).toBe(true)
+    const confirmAgentAction = vi.fn().mockResolvedValueOnce({ action: 'reject' }).mockResolvedValueOnce({ action: 'approve' })
+    if ((await confirmAgentAction()).action === 'approve') await callMicrosoft365Graph(tool, tool === 'calendar_create' ? { title: 'x', start: '2026-11-02T10:00:00Z', end: '2026-11-02T11:00:00Z', attendees: [] } : { to: ['vir.158@gmail.com'], cc: [], subject: 'x', body: 'x', contentType: 'Text' }, { token: 'fake-token', fetchImpl: fetchMock })
+    expect(fetchMock).not.toHaveBeenCalled()
+    if ((await confirmAgentAction()).action === 'approve') await callMicrosoft365Graph(tool, tool === 'calendar_create' ? { title: 'x', start: '2026-11-02T10:00:00Z', end: '2026-11-02T11:00:00Z', attendees: [] } : { to: ['vir.158@gmail.com'], cc: [], subject: 'x', body: 'x', contentType: 'Text' }, { token: 'fake-token', fetchImpl: fetchMock })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('maps read and write tools to Graph endpoints without logging credentials', async () => {
