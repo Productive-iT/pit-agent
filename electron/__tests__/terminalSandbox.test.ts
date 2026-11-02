@@ -2,13 +2,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { blockedNetworkCommand, detectTerminalSandbox, dockerImageAvailable, filterTerminalEnv, prepareSandbox, type SandboxDetection } from '../terminalSandbox'
 
 describe('terminal sandbox policy', () => {
+  const dockerOnPath = (() => { try { execFileSync('docker', ['version', '--format', '{{.ServerVersion}}'], { stdio: 'ignore' }); return true } catch { return false } })()
+  const alpinePulled = dockerOnPath && (() => { try { execFileSync('docker', ['image', 'inspect', 'alpine:3.20'], { stdio: 'ignore' }); return true } catch { return false } })()
   it('detects Windows Job Object as resource-only, never isolation', () => {
     const result = detectTerminalSandbox('win32')
     expect(['docker', 'wsl-bwrap', 'windows-job-object']).toContain(result.backend)
-    if (result.backend === 'windows-job-object') { expect(result.isolated).toBe(false); expect(result.guarantee).toMatch(/resource-limits fallback|Job Object/i) }
+    if (result.backend === 'windows-job-object') { expect(result.isolated).toBe(false); expect(result.guarantee).toMatch(/resource-limits fallback label only/i) }
   })
 
   it('filters credential-like environment variables', () => {
@@ -53,9 +56,10 @@ describe('terminal sandbox policy', () => {
     expect((mac as any).command).toContain('sandbox-exec'); expect((mac as any).command).toContain('(allow network*)')
   })
 
-  it('requires the alpine image probe for Docker availability', () => {
+  it.skipIf(!dockerOnPath || !alpinePulled)('requires the alpine image probe for Docker availability (Docker daemon and alpine:3.20 required)', () => {
     expect(dockerImageAvailable('pit-agent-image-that-is-not-installed')).toBe(false)
     expect(typeof dockerImageAvailable('alpine:3.20')).toBe('boolean')
+    expect(dockerImageAvailable('alpine:3.20')).toBe(true)
   })
 
   it('labels Job Object fallback as best effort and Require refuses it', async () => {
