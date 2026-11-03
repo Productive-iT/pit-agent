@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SemanticEmbeddingSlot } from '../semanticEmbedding'
+import { SemanticEmbeddingSlot, prefixedEmbedding } from '../semanticEmbedding'
 
 describe('independent semantic embedding slot', () => {
   it('keeps the embedder while chat models load and unload', async () => {
@@ -50,5 +50,14 @@ describe('independent semantic embedding slot', () => {
 
   it('returns null while no embedding model is selected', async () => {
     const slot = new SemanticEmbeddingSlot(); expect(await slot.embed('query')).toBeNull()
+  })
+
+  it('applies document and query prefixes exactly once at the slot boundary', async () => {
+    const slot = new SemanticEmbeddingSlot(); const seen: string[] = []
+    await slot.load({ modelId: 'nomic', embed: async (text) => { seen.push(text); return [1, 0] } })
+    const prefixed = prefixedEmbedding(slot, { document: 'search_document: ', query: 'search_query: ' })
+    await prefixed.document('Navya studies in class 5')
+    await prefixed.query('which grade is my kid')
+    expect(seen).toEqual(['search_document: Navya studies in class 5', 'search_query: which grade is my kid'])
   })
 })

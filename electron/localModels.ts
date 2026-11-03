@@ -9,7 +9,7 @@ import { confirmAgentAction } from './approvalDialog'
 import { cleanPartialModels, downloadModelFile, type DownloadRequest } from './localModelsDownload'
 import { listHuggingFaceGgufFiles } from './localModelsHf'
 import { setSemanticEmbedder } from './memoryStore'
-import { SemanticEmbeddingSlot } from './semanticEmbedding'
+import { SemanticEmbeddingSlot, prefixedEmbedding } from './semanticEmbedding'
 import { loadRuntimeSettings } from './handlers/settings'
 
 type LocalState = { enabled: boolean; contextSize: number; threads: number; idleUnloadMinutes: number; defaultModelId?: string; models: LocalModelRecord[] }
@@ -113,9 +113,10 @@ export async function ensureSemanticEmbedding(): Promise<void> {
   const context = await model.createEmbeddingContext()
   audit(`Embedding createEmbeddingContext completed in ${Date.now() - contextStarted}ms`)
   const prefix = embeddingPrefixForModel(selected)
-  await embeddingSlot.load({ modelId: selected.id, embed: async (text) => { const started = Date.now(); const result = await context.getEmbeddingFor(`${prefix?.document || ''}${text}`); audit(`Embedding getEmbeddingFor completed in ${Date.now() - started}ms`); return result.vector }, dispose: async () => { await context.dispose?.(); await model.dispose?.() } })
+  await embeddingSlot.load({ modelId: selected.id, embed: async (text) => { const started = Date.now(); const result = await context.getEmbeddingFor(text); audit(`Embedding getEmbeddingFor completed in ${Date.now() - started}ms`); return result.vector }, dispose: async () => { await context.dispose?.(); await model.dispose?.() } })
   embeddingModel = selected
-  setSemanticEmbedder((text) => embeddingSlot.embed(text), selected.id, prefix ? (text) => embeddingSlot.embed(`${prefix.query}${text}`) : undefined)
+  const prefixed = prefixedEmbedding(embeddingSlot, prefix)
+  setSemanticEmbedder(prefixed.document, selected.id, prefixed.query)
 }
 
 let semanticLoadPromise: Promise<void> | null = null

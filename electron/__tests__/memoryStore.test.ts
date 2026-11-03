@@ -16,6 +16,11 @@ afterEach(async () => {
 
 describe('local memory store', () => {
   async function setup() { const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pit-memory-')); dirs.push(dir); return dir }
+  it('saves keyword-only immediately when semantic indexing is deferred', async () => {
+    const dir = await setup(); setSemanticEmbedder(async () => await new Promise<number[]>(() => {}), 'never')
+    const started = Date.now(); const entry = await saveMemory(dir, { scope: 'global', content: 'Office PC is Office-Vir', semantic: false })
+    expect(Date.now() - started).toBeLessThan(200); expect(entry.vector).toBeUndefined()
+  })
   it('normalizes cosine similarity and rejects zero or mismatched vectors', () => {
     expect(cosine([2, 0], [4, 0])).toBe(1)
     expect(cosine([1, 0], [0, 1])).toBe(0)

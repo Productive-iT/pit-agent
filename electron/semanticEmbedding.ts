@@ -4,6 +4,13 @@ export type EmbeddingRuntime = {
   dispose?: () => Promise<void> | void
 }
 
+export function prefixedEmbedding(slot: SemanticEmbeddingSlot, prefixes?: { document: string; query: string }) {
+  return {
+    document: (text: string) => slot.embed(`${prefixes?.document || ''}${text}`),
+    query: (text: string) => slot.embed(`${prefixes?.query || ''}${text}`),
+  }
+}
+
 /** Independent embedding slot; chat model lifecycle must not own this state. */
 export class SemanticEmbeddingSlot {
   private runtime: EmbeddingRuntime | null = null
