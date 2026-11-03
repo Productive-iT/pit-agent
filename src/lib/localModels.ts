@@ -18,6 +18,7 @@ export interface LocalModelRecord {
   source: 'file' | 'huggingface'
   sha256?: string
   loaded?: boolean
+  embeddingPrefix?: { document: string; query: string }
 }
 
 export interface LocalModelRecommendation extends LocalModelRecord {
@@ -26,12 +27,16 @@ export interface LocalModelRecommendation extends LocalModelRecord {
 }
 
 export const CURATED_LOCAL_MODELS = [
-  { name: 'nomic-embed-text-v1.5 Q4 (semantic memory)', repo: 'nomic-ai/nomic-embed-text-v1.5-GGUF', file: 'nomic-embed-text-v1.5.Q4_K_M.gguf', sizeBytes: 270_000_000 },
+  { name: 'nomic-embed-text-v1.5 Q4 (semantic memory)', repo: 'nomic-ai/nomic-embed-text-v1.5-GGUF', file: 'nomic-embed-text-v1.5.Q4_K_M.gguf', sizeBytes: 270_000_000, embeddingPrefix: { document: 'search_document: ', query: 'search_query: ' } },
   { name: 'Qwen2.5 0.5B Instruct Q4', repo: 'Qwen/Qwen2.5-0.5B-Instruct-GGUF', file: 'qwen2.5-0.5b-instruct-q4_k_m.gguf', sizeBytes: 480_000_000 },
   { name: 'Qwen2.5 1.5B Instruct Q4', repo: 'Qwen/Qwen2.5-1.5B-Instruct-GGUF', file: 'qwen2.5-1.5b-instruct-q4_k_m.gguf', sizeBytes: 1_100_000_000 },
   { name: 'Llama 3.2 1B Instruct Q4', repo: 'bartowski/Llama-3.2-1B-Instruct-GGUF', file: 'Llama-3.2-1B-Instruct-Q4_K_M.gguf', sizeBytes: 800_000_000 },
   { name: 'Llama 3.2 3B Instruct Q4', repo: 'bartowski/Llama-3.2-3B-Instruct-GGUF', file: 'Llama-3.2-3B-Instruct-Q4_K_M.gguf', sizeBytes: 2_000_000_000 },
 ]
+
+export function embeddingPrefixForModel(model: Pick<LocalModelRecord, 'name'>): { document: string; query: string } | undefined {
+  return /nomic-embed/i.test(model.name) ? { document: 'search_document: ', query: 'search_query: ' } : undefined
+}
 
 export function isGguf(buffer: Uint8Array): boolean {
   return buffer.length >= 4 && buffer[0] === 0x47 && buffer[1] === 0x47 && buffer[2] === 0x55 && buffer[3] === 0x46

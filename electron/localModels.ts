@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { createHash } from 'crypto'
-import { estimateMemoryNeed, fitBadge, isAllowedHuggingFaceUrl, isGguf, recommendModels, sanitizeModelFileName, type LocalHardware, type LocalModelRecord } from '../src/lib/localModels'
+import { embeddingPrefixForModel, estimateMemoryNeed, fitBadge, isAllowedHuggingFaceUrl, isGguf, recommendModels, sanitizeModelFileName, type LocalHardware, type LocalModelRecord } from '../src/lib/localModels'
 import { appendDiagnosticsLog } from './diagnostics'
 import { confirmAgentAction } from './approvalDialog'
 import { cleanPartialModels, downloadModelFile, type DownloadRequest } from './localModelsDownload'
@@ -15,6 +15,7 @@ import { loadRuntimeSettings } from './handlers/settings'
 type LocalState = { enabled: boolean; contextSize: number; threads: number; idleUnloadMinutes: number; defaultModelId?: string; models: LocalModelRecord[] }
 const defaultState = (): LocalState => ({ enabled: false, contextSize: 4096, threads: Math.max(1, Math.min(os.cpus().length, 8)), idleUnloadMinutes: 15, models: [] })
 let runtime: any = null
+let llamaInstancePromise: Promise<any> | null = null
 let runtimeModel: any = null
 let runtimeContext: any = null
 let runtimeSession: any = null
@@ -55,13 +56,20 @@ async function loadRuntime() {
   if (runtime) return runtime
   try { runtime = await import('node-llama-cpp'); return runtime } catch { throw new Error('Built-in local runtime is unavailable in this build.') }
 }
+async function getLlamaInstance(llama: any): Promise<any> {
+  if (!llamaInstancePromise) {
+    const started = Date.now()
+    llamaInstancePromise = llama.getLlama().then((value: any) => { audit(`Embedding/chat getLlama completed in ${Date.now() - started}ms`); return value })
+  }
+  return llamaInstancePromise
+}
 async function loadModel(model: LocalModelRecord, state: LocalState, override = false) {
   const fit = withFit(model, state)
   if (fit.fit === 'too-heavy' && !override) { audit(`Heavy model load cancelled: ${model.id}`); throw new Error(`Model needs approximately ${Math.ceil(fit.estimatedNeedBytes / 1_073_741_824 * 10) / 10} GB but only ${Math.ceil(hardware().freeRamBytes / 1_073_741_824 * 10) / 10} GB RAM is free. Cancelled.`) }
   if (fit.fit === 'too-heavy' && override) audit(`Heavy model override accepted: ${model.id}`)
   if (fit.estimatedNeedBytes > hardware().totalRamBytes) throw new Error('Model needs more memory than total RAM. Choose a smaller quantization or model.')
   const llama = await loadRuntime()
-  const llamaInstance = await llama.getLlama()
+  const llamaInstance = await getLlamaInstance(llama)
   runtimeModel = await llamaInstance.loadModel({ modelPath: model.filePath })
   runtimeContext = await runtimeModel.createContext({ contextSize: state.contextSize, threads: state.threads })
   runtimeSession = new llama.LlamaChatSession({ contextSequence: runtimeContext.getSequence?.() || runtimeContext })
@@ -97,12 +105,29 @@ export async function ensureSemanticEmbedding(): Promise<void> {
   if (!selected) { await unloadSemanticEmbedding(); return }
   if (embeddingModel?.id === selected.id && embeddingSlot.loaded) return
   const llama = await loadRuntime()
-  const llamaInstance = await llama.getLlama()
+  const llamaInstance = await getLlamaInstance(llama)
+  const loadStarted = Date.now()
   const model = await llamaInstance.loadModel({ modelPath: selected.filePath })
+  audit(`Embedding loadModel completed in ${Date.now() - loadStarted}ms`)
+  const contextStarted = Date.now()
   const context = await model.createEmbeddingContext()
-  await embeddingSlot.load({ modelId: selected.id, embed: async (text) => (await context.getEmbeddingFor(text)).vector, dispose: async () => { await context.dispose?.(); await model.dispose?.() } })
+  audit(`Embedding createEmbeddingContext completed in ${Date.now() - contextStarted}ms`)
+  const prefix = embeddingPrefixForModel(selected)
+  await embeddingSlot.load({ modelId: selected.id, embed: async (text) => { const started = Date.now(); const result = await context.getEmbeddingFor(`${prefix?.document || ''}${text}`); audit(`Embedding getEmbeddingFor completed in ${Date.now() - started}ms`); return result.vector }, dispose: async () => { await context.dispose?.(); await model.dispose?.() } })
   embeddingModel = selected
-  setSemanticEmbedder((text) => embeddingSlot.embed(text), selected.id)
+  setSemanticEmbedder((text) => embeddingSlot.embed(text), selected.id, prefix ? (text) => embeddingSlot.embed(`${prefix.query}${text}`) : undefined)
+}
+
+let semanticLoadPromise: Promise<void> | null = null
+let semanticLoadNotice = ''
+export function semanticLoadNoticeForUi(): string { return semanticLoadNotice }
+export function ensureSemanticEmbeddingInBackground(): void {
+  if (semanticLoadPromise) return
+  semanticLoadNotice = ''
+  semanticLoadPromise = Promise.race([
+    ensureSemanticEmbedding(),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Embedding model load timed out; using keyword search until it is available.')), 30_000)),
+  ]).catch((error) => { semanticLoadNotice = error instanceof Error ? error.message : 'Embedding model unavailable; using keyword search.' }).finally(() => { semanticLoadPromise = null })
 }
 
 export async function chatLocalModel(prompt: string, onChunk?: (text: string) => void): Promise<string> {
@@ -168,7 +193,7 @@ async function downloadModelInBackground(sender: Electron.WebContents, request: 
     const controller = new AbortController()
     activeDownloads.set(downloadId, controller)
     const result = await downloadModelFile(request, { root, token, signal: controller.signal, onProgress: (bytes, total) => { downloadStatuses.set(downloadId, { status: 'downloading', bytes, total }); sender.send('localModels:progress', { id: downloadId, bytes, total }) } })
-    const model = { id: createHash('sha1').update(result.target).digest('hex').slice(0, 12), name: result.safeName.replace(/\.gguf$/i, ''), filePath: result.target, sizeBytes: result.bytes, source: 'huggingface' as const, sha256: request.sha256 }
+    const model = { id: createHash('sha1').update(result.target).digest('hex').slice(0, 12), name: result.safeName.replace(/\.gguf$/i, ''), filePath: result.target, sizeBytes: result.bytes, source: 'huggingface' as const, sha256: request.sha256, embeddingPrefix: embeddingPrefixForModel({ name: result.safeName.replace(/\.gguf$/i, '') }) }
     state.models = [...state.models.filter((item) => item.filePath !== result.target), model]
     await saveState(state)
     downloadStatuses.set(downloadId, { status: 'done', bytes: result.bytes, total: request.sizeBytes || result.bytes })

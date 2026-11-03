@@ -17,15 +17,22 @@ function normalizeWorkspace(workspace?: string) { return workspace ? path.resolv
 export type SemanticEmbedder = (text: string) => Promise<number[] | null> | number[] | null
 let semanticEmbedder: SemanticEmbedder | null = null
 let semanticEmbedderModelId: string | null = null
+let semanticQueryEmbedder: SemanticEmbedder | null = null
 const REEMBED_LIMIT_PER_MINUTE = 4
 let reembedWindowStarted = 0
 let reembedCount = 0
 const pendingReembeds = new Set<Promise<void>>()
-export function setSemanticEmbedder(embedder: SemanticEmbedder | null, modelId: string | null = null): void { semanticEmbedder = embedder; semanticEmbedderModelId = modelId }
+export function setSemanticEmbedder(embedder: SemanticEmbedder | null, modelId: string | null = null, queryEmbedder?: SemanticEmbedder | null): void { semanticEmbedder = embedder; semanticEmbedderModelId = modelId; semanticQueryEmbedder = queryEmbedder || embedder }
 export function resetSemanticReembedRateLimitForTests(): void { reembedWindowStarted = 0; reembedCount = 0 }
 export async function waitForSemanticReembedsForTests(): Promise<void> { await Promise.all([...pendingReembeds]) }
 export function semanticMemoryStatus(): { available: boolean; modelId?: string } { return semanticEmbedder ? { available: true, modelId: semanticEmbedderModelId || undefined } : { available: false } }
-function cosine(a: number[], b: number[]): number { return a.reduce((sum, value, index) => sum + value * (b[index] || 0), 0) }
+export function cosine(a: number[], b: number[]): number {
+  if (!a.length || a.length !== b.length) return 0
+  const dot = a.reduce((sum, value, index) => sum + value * b[index], 0)
+  const aNorm = Math.sqrt(a.reduce((sum, value) => sum + value * value, 0))
+  const bNorm = Math.sqrt(b.reduce((sum, value) => sum + value * value, 0))
+  return aNorm === 0 || bNorm === 0 ? 0 : dot / (aNorm * bNorm)
+}
 export function validateMemoryContent(value: unknown): string {
   const content = typeof value === 'string' ? value.trim() : ''
   if (!content) throw new Error('Memory content is required.')
@@ -70,7 +77,7 @@ export async function exportMemories(base: string, scope?: MemoryScope, workspac
 }
 export async function searchMemories(base: string, query: string, workspace?: string, limit = 8, options: { semantic?: boolean; threshold?: number } = {}) {
   const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean); const entries = await listMemories(base, undefined, workspace)
-  const queryVector = options.semantic && semanticEmbedder && query.trim() ? await semanticEmbedder(query) : undefined
+  const queryVector = options.semantic && semanticQueryEmbedder && query.trim() ? await semanticQueryEmbedder(query) : undefined
   const now = Date.now()
   if (now - reembedWindowStarted >= 60_000) { reembedWindowStarted = now; reembedCount = 0 }
   const mismatched = semanticEmbedder && options.semantic ? entries.filter((entry) => !entry.vector || entry.vectorModelId !== semanticEmbedderModelId) : []

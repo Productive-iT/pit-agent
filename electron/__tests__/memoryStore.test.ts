@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { clearMemories, deleteMemory, exportMemories, formatMemoryContext, listMemories, memoryToolDisabledReason, resetSemanticReembedRateLimitForTests, saveMemory, searchMemories, setSemanticEmbedder, waitForSemanticReembedsForTests } from '../memoryStore'
+import { clearMemories, cosine, deleteMemory, exportMemories, formatMemoryContext, listMemories, memoryToolDisabledReason, resetSemanticReembedRateLimitForTests, saveMemory, searchMemories, setSemanticEmbedder, waitForSemanticReembedsForTests } from '../memoryStore'
 import { assessToolPolicy, WRITE_TOOLS } from '../toolPolicy'
 import { buildContext } from '../../src/lib/agent'
 
@@ -16,6 +16,12 @@ afterEach(async () => {
 
 describe('local memory store', () => {
   async function setup() { const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pit-memory-')); dirs.push(dir); return dir }
+  it('normalizes cosine similarity and rejects zero or mismatched vectors', () => {
+    expect(cosine([2, 0], [4, 0])).toBe(1)
+    expect(cosine([1, 0], [0, 1])).toBe(0)
+    expect(cosine([1], [1, 0])).toBe(0)
+    expect(cosine([0, 0], [1, 0])).toBe(0)
+  })
   it('supports CRUD and isolates workspace scope', async () => {
     const dir = await setup(); const a = path.join(dir, 'a'); const b = path.join(dir, 'b')
     const one = await saveMemory(dir, { scope: 'workspace', workspace: a, content: 'alpha package script' }); await saveMemory(dir, { scope: 'workspace', workspace: b, content: 'beta package script' }); await saveMemory(dir, { scope: 'global', content: 'shared note' })
@@ -76,6 +82,13 @@ describe('local memory store', () => {
     await saveMemory(dir, { content: 'plain note', semantic: false })
     expect(calls).toBe(0)
     expect((await searchMemories(dir, 'plain note', undefined, 8, { semantic: false })).length).toBe(1)
+  })
+  it('uses separate document and query prefixes for embedding models', async () => {
+    const dir = await setup(); const calls: string[] = []
+    setSemanticEmbedder((text) => { calls.push(`d:${text}`); return [1, 0] }, 'nomic', (text) => { calls.push(`q:${text}`); return [1, 0] })
+    await saveMemory(dir, { content: 'Navya studies in class 5' })
+    await searchMemories(dir, 'which grade is my kid', undefined, 8, { semantic: true })
+    expect(calls).toEqual(['d:Navya studies in class 5', 'q:which grade is my kid'])
   })
   it('re-embeds mismatched entries in the background with a rate cap', async () => {
     const dir = await setup(); resetSemanticReembedRateLimitForTests(); let calls = 0
