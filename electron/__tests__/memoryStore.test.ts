@@ -2,12 +2,13 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { clearMemories, deleteMemory, exportMemories, formatMemoryContext, listMemories, memoryToolDisabledReason, resetSemanticReembedRateLimitForTests, saveMemory, searchMemories, setSemanticEmbedder } from '../memoryStore'
+import { clearMemories, deleteMemory, exportMemories, formatMemoryContext, listMemories, memoryToolDisabledReason, resetSemanticReembedRateLimitForTests, saveMemory, searchMemories, setSemanticEmbedder, waitForSemanticReembedsForTests } from '../memoryStore'
 import { assessToolPolicy, WRITE_TOOLS } from '../toolPolicy'
 import { buildContext } from '../../src/lib/agent'
 
 const dirs: string[] = []
 afterEach(async () => {
+  await waitForSemanticReembedsForTests()
   setSemanticEmbedder(null)
   const pending = dirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true }))
   await Promise.all(pending)

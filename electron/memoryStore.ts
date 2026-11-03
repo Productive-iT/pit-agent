@@ -20,8 +20,10 @@ let semanticEmbedderModelId: string | null = null
 const REEMBED_LIMIT_PER_MINUTE = 4
 let reembedWindowStarted = 0
 let reembedCount = 0
+const pendingReembeds = new Set<Promise<void>>()
 export function setSemanticEmbedder(embedder: SemanticEmbedder | null, modelId: string | null = null): void { semanticEmbedder = embedder; semanticEmbedderModelId = modelId }
 export function resetSemanticReembedRateLimitForTests(): void { reembedWindowStarted = 0; reembedCount = 0 }
+export async function waitForSemanticReembedsForTests(): Promise<void> { await Promise.all([...pendingReembeds]) }
 export function semanticMemoryStatus(): { available: boolean; modelId?: string } { return semanticEmbedder ? { available: true, modelId: semanticEmbedderModelId || undefined } : { available: false } }
 function cosine(a: number[], b: number[]): number { return a.reduce((sum, value, index) => sum + value * (b[index] || 0), 0) }
 export function validateMemoryContent(value: unknown): string {
@@ -75,12 +77,13 @@ export async function searchMemories(base: string, query: string, workspace?: st
   const reembedder = semanticEmbedder
   for (const entry of mismatched.slice(0, Math.max(0, REEMBED_LIMIT_PER_MINUTE - reembedCount))) {
     reembedCount += 1
-    void Promise.resolve(reembedder?.(entry.content)).then(async (vector) => {
+    const task = Promise.resolve(reembedder?.(entry.content)).then(async (vector) => {
       if (!vector) return
       const state = await read(base); const current = state.entries.find((item) => item.id === entry.id)
       if (!current || !semanticEmbedder || semanticEmbedderModelId === undefined) return
       current.vector = vector; current.vectorModelId = semanticEmbedderModelId || undefined; current.updatedAt = Date.now(); await write(base, state)
-    }).catch(() => {})
+    }).catch(() => {}).finally(() => { pendingReembeds.delete(task) })
+    pendingReembeds.add(task)
   }
   const ranked = entries.map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.content.toLocaleLowerCase().includes(term) ? 1 : 0), 0), semanticScore: queryVector && entry.vector && entry.vectorModelId === semanticEmbedderModelId && entry.vector.length === queryVector.length ? cosine(queryVector, entry.vector) : undefined })).filter((item) => queryVector && semanticEmbedder ? ((item.semanticScore || 0) >= (options.threshold ?? 0.12) || (item.semanticScore === undefined && item.score > 0)) : (!terms.length || item.score > 0)).sort((a, b) => (b.entry.scope === 'workspace' ? 1 : 0) - (a.entry.scope === 'workspace' ? 1 : 0) || (b.semanticScore ?? b.score) - (a.semanticScore ?? a.score) || b.entry.updatedAt - a.entry.updatedAt)
   let used = 0; const result: MemoryEntry[] = []
