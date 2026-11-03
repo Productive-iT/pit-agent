@@ -165,6 +165,7 @@ export interface Settings extends DataToolSettings {
   memoryEnabled?: boolean
   /** Opt-in semantic ranking for local memory; falls back to keyword ranking when unavailable. */
   semanticMemoryEnabled?: boolean
+  semanticMemoryModelId?: string
   /** Opt-in local scheduled tasks. */
   scheduledTasksEnabled?: boolean
   /** Opt-in desktop control; disabled by default. */

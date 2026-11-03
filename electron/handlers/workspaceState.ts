@@ -6,6 +6,7 @@ import { loadGlobalNotes, loadProjectMemory, loadProjectNotes, saveGlobalNotes, 
 import { loadWorkspaceRules } from '../workspaceRules'
 import { clearMemories, deleteMemory, exportMemories, listMemories, memoryToolDisabledReason, saveMemory, searchMemories, semanticMemoryStatus } from '../memoryStore'
 import { loadRuntimeSettings } from './settings'
+import { ensureSemanticEmbedding } from '../localModels'
 
 const checkpointsDir = () => path.join(app.getPath('userData'), 'checkpoints')
 const memoriesDir = () => path.join(app.getPath('userData'), 'project-memory')
@@ -46,15 +47,16 @@ export function registerWorkspaceStateHandlers() {
     const settings = await loadRuntimeSettings()
     const disabled = memoryToolDisabledReason(settings.memoryEnabled === true)
     if (disabled) return { error: disabled }
+    if (settings.semanticMemoryEnabled === true) await ensureSemanticEmbedding()
     return searchMemories(memoryDir(), typeof query === 'string' ? query : '', workspace, 8, { semantic: settings.semanticMemoryEnabled === true })
   })
   ipcMain.handle('memory:save', async (_event, input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string; semantic?: boolean }) => {
-    try { return await saveMemory(memoryDir(), input) } catch (error: any) { return { error: error?.message || String(error) } }
+    try { const settings = await loadRuntimeSettings(); if (settings.semanticMemoryEnabled === true) await ensureSemanticEmbedding(); return await saveMemory(memoryDir(), input) } catch (error: any) { return { error: error?.message || String(error) } }
   })
   ipcMain.handle('memory:delete', async (_event, id: string) => deleteMemory(memoryDir(), String(id || '')))
   ipcMain.handle('memory:clear', async (_event, scope?: 'global' | 'workspace', workspace?: string) => clearMemories(memoryDir(), scope, workspace))
   ipcMain.handle('memory:export', async (_event, scope?: 'global' | 'workspace', workspace?: string) => exportMemories(memoryDir(), scope, workspace))
-  ipcMain.handle('memory:semanticStatus', async () => semanticMemoryStatus())
+  ipcMain.handle('memory:semanticStatus', async () => { await ensureSemanticEmbedding(); return semanticMemoryStatus() })
 
   ipcMain.handle('workspaceRules:load', async (_event, workspace: string, mentions: string[] = []) => {
     try {

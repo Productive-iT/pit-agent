@@ -206,6 +206,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.workspaceRulesEnabled = parsed.workspaceRulesEnabled === true
     parsed.memoryEnabled = parsed.memoryEnabled === true
     parsed.semanticMemoryEnabled = parsed.semanticMemoryEnabled === true
+    parsed.semanticMemoryModelId = typeof parsed.semanticMemoryModelId === 'string' && parsed.semanticMemoryModelId.trim() ? parsed.semanticMemoryModelId.trim() : undefined
     parsed.scheduledTasksEnabled = parsed.scheduledTasksEnabled === true
     parsed.mcp = normalizeMcpSettings(parsed.mcp)
     parsed.pricingTable = normalizePricingTable(parsed.pricingTable)
@@ -238,6 +239,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       workspaceRulesEnabled: false,
       memoryEnabled: false,
       semanticMemoryEnabled: false,
+      semanticMemoryModelId: undefined,
       scheduledTasksEnabled: false,
       mcp: normalizeMcpSettings({}),
       pricingTable: normalizePricingTable({}),

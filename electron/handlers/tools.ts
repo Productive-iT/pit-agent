@@ -42,6 +42,7 @@ import {
 import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 import { cancelLocalModelActivity } from '../localModels'
+import { ensureSemanticEmbedding } from '../localModels'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
 import { cleanupSandboxContainers, defaultSandboxTemp, detectTerminalSandbox } from '../terminalSandbox'
@@ -441,6 +442,7 @@ export function registerToolHandlers() {
         switch (tool.name) {
           case 'memory_search': {
             const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }
+            if (policySettings.semanticMemoryEnabled === true) await ensureSemanticEmbedding()
             const entries = await searchMemories(path.join(app.getPath('userData'), 'memory'), String(tool.args.query || ''), tool.workspace, 8, { semantic: policySettings.semanticMemoryEnabled === true })
             return { result: entries.length ? entries.map((entry) => `[${entry.scope}] ${entry.content}`).join('\n') : 'No matching local memories.' }
           }
@@ -453,6 +455,7 @@ export function registerToolHandlers() {
           }
           case 'memory_save': {
             const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }
+            if (policySettings.semanticMemoryEnabled === true) await ensureSemanticEmbedding()
             const entry = await saveMemory(path.join(app.getPath('userData'), 'memory'), { scope: tool.args.scope, workspace: tool.workspace, content: String(tool.args.content || ''), semantic: policySettings.semanticMemoryEnabled === true })
             return { result: `Saved local memory ${entry.id}.` }
           }

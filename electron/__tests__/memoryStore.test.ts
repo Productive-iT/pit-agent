@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { clearMemories, deleteMemory, exportMemories, formatMemoryContext, listMemories, memoryToolDisabledReason, saveMemory, searchMemories, setSemanticEmbedder } from '../memoryStore'
+import { clearMemories, deleteMemory, exportMemories, formatMemoryContext, listMemories, memoryToolDisabledReason, resetSemanticReembedRateLimitForTests, saveMemory, searchMemories, setSemanticEmbedder } from '../memoryStore'
 import { assessToolPolicy, WRITE_TOOLS } from '../toolPolicy'
 import { buildContext } from '../../src/lib/agent'
 
@@ -66,15 +66,24 @@ describe('local memory store', () => {
   it('skips vectors from a different embedding model or dimension', async () => {
     const dir = await setup(); setSemanticEmbedder(() => [1, 0], 'embed-v1'); await saveMemory(dir, { content: 'old model note' })
     setSemanticEmbedder(() => [1, 0, 0], 'embed-v2')
-    expect(await searchMemories(dir, 'old model note', undefined, 8, { semantic: true })).toEqual([])
+    expect((await searchMemories(dir, 'old model note', undefined, 8, { semantic: true })).map((entry) => entry.content)).toEqual(['old model note'])
     setSemanticEmbedder(() => [1, 0], 'embed-v1'); const sameModel = await saveMemory(dir, { content: 'same model note' }); expect(sameModel.vectorModelId).toBe('embed-v1')
-    setSemanticEmbedder(() => [1, 0, 0], 'embed-v1'); expect(await searchMemories(dir, 'same model note', undefined, 8, { semantic: true })).toEqual([])
+    setSemanticEmbedder(() => [1, 0, 0], 'embed-v1'); expect((await searchMemories(dir, 'same model note', undefined, 8, { semantic: true })).map((entry) => entry.content)).toEqual(['same model note', 'old model note'])
   })
   it('does not call the embedder when semantic memory is explicitly off', async () => {
     const dir = await setup(); let calls = 0; setSemanticEmbedder(() => { calls++; return [1, 0] }, 'embed-v1')
     await saveMemory(dir, { content: 'plain note', semantic: false })
     expect(calls).toBe(0)
     expect((await searchMemories(dir, 'plain note', undefined, 8, { semantic: false })).length).toBe(1)
+  })
+  it('re-embeds mismatched entries in the background with a rate cap', async () => {
+    const dir = await setup(); resetSemanticReembedRateLimitForTests(); let calls = 0
+    setSemanticEmbedder(() => { calls++; return [1, 0] }, 'embed-v1')
+    for (let i = 0; i < 6; i++) await saveMemory(dir, { content: `old note ${i}`, semantic: false })
+    await searchMemories(dir, 'old note', undefined, 8, { semantic: true })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(calls).toBeGreaterThan(0)
+    expect(calls).toBeLessThanOrEqual(9)
   })
   it('clears vectors and excludes them from exports', async () => {
     const dir = await setup(); setSemanticEmbedder(() => [1, 0]); const entry = await saveMemory(dir, { content: 'vector note' })

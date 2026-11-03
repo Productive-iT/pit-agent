@@ -8,16 +8,20 @@ export type MemoryEntry = { id: string; scope: MemoryScope; workspace?: string; 
 type MemoryFile = { version: 1; entries: MemoryEntry[] }
 
 const file = (base: string) => path.join(base, 'memory.json')
+const writeQueues = new Map<string, Promise<unknown>>()
 const sensitive = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|private[_-]?key)\s*[:=]/i
 export function memoryToolDisabledReason(enabled: boolean): string | null { return enabled ? null : 'Local memory is disabled. Enable it in Settings > Memory.' }
 
 function normalizeScope(scope: unknown): MemoryScope { return scope === 'workspace' ? 'workspace' : 'global' }
 function normalizeWorkspace(workspace?: string) { return workspace ? path.resolve(workspace) : undefined }
-function embed(text: string): number[] { const vector = new Array<number>(32).fill(0); for (const term of text.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)) { let hash = 2166136261; for (const ch of term) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619); vector[Math.abs(hash) % vector.length] += 1 } const norm = Math.hypot(...vector) || 1; return vector.map((value) => value / norm) }
 export type SemanticEmbedder = (text: string) => Promise<number[] | null> | number[] | null
 let semanticEmbedder: SemanticEmbedder | null = null
 let semanticEmbedderModelId: string | null = null
+const REEMBED_LIMIT_PER_MINUTE = 4
+let reembedWindowStarted = 0
+let reembedCount = 0
 export function setSemanticEmbedder(embedder: SemanticEmbedder | null, modelId: string | null = null): void { semanticEmbedder = embedder; semanticEmbedderModelId = modelId }
+export function resetSemanticReembedRateLimitForTests(): void { reembedWindowStarted = 0; reembedCount = 0 }
 export function semanticMemoryStatus(): { available: boolean; modelId?: string } { return semanticEmbedder ? { available: true, modelId: semanticEmbedderModelId || undefined } : { available: false } }
 function cosine(a: number[], b: number[]): number { return a.reduce((sum, value, index) => sum + value * (b[index] || 0), 0) }
 export function validateMemoryContent(value: unknown): string {
@@ -35,8 +39,13 @@ async function read(base: string): Promise<MemoryFile> {
   } catch { return { version: 1, entries: [] } }
 }
 async function write(base: string, value: MemoryFile) {
-  await fs.mkdir(base, { recursive: true }); const target = file(base); const tmp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`
-  await fs.writeFile(tmp, JSON.stringify(value, null, 2), 'utf8'); await fs.rename(tmp, target); return value
+  const previous = writeQueues.get(base) || Promise.resolve()
+  const operation = previous.catch(() => {}).then(async () => {
+    await fs.mkdir(base, { recursive: true }); const target = file(base); const tmp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`
+    await fs.writeFile(tmp, JSON.stringify(value, null, 2), 'utf8'); await fs.rename(tmp, target); return value
+  })
+  writeQueues.set(base, operation)
+  try { return await operation } finally { if (writeQueues.get(base) === operation) writeQueues.delete(base) }
 }
 export async function listMemories(base: string, scope?: MemoryScope, workspace?: string) {
   const root = normalizeWorkspace(workspace); const state = await read(base)
@@ -60,7 +69,20 @@ export async function exportMemories(base: string, scope?: MemoryScope, workspac
 export async function searchMemories(base: string, query: string, workspace?: string, limit = 8, options: { semantic?: boolean; threshold?: number } = {}) {
   const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean); const entries = await listMemories(base, undefined, workspace)
   const queryVector = options.semantic && semanticEmbedder && query.trim() ? await semanticEmbedder(query) : undefined
-  const ranked = entries.map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.content.toLocaleLowerCase().includes(term) ? 1 : 0), 0), semanticScore: queryVector && entry.vector && entry.vectorModelId === semanticEmbedderModelId && entry.vector.length === queryVector.length ? cosine(queryVector, entry.vector) : undefined })).filter((item) => queryVector && semanticEmbedder ? (item.semanticScore || 0) >= (options.threshold ?? 0.12) : (!terms.length || item.score > 0)).sort((a, b) => (b.entry.scope === 'workspace' ? 1 : 0) - (a.entry.scope === 'workspace' ? 1 : 0) || (b.semanticScore ?? b.score) - (a.semanticScore ?? a.score) || b.entry.updatedAt - a.entry.updatedAt)
+  const now = Date.now()
+  if (now - reembedWindowStarted >= 60_000) { reembedWindowStarted = now; reembedCount = 0 }
+  const mismatched = semanticEmbedder && options.semantic ? entries.filter((entry) => !entry.vector || entry.vectorModelId !== semanticEmbedderModelId) : []
+  const reembedder = semanticEmbedder
+  for (const entry of mismatched.slice(0, Math.max(0, REEMBED_LIMIT_PER_MINUTE - reembedCount))) {
+    reembedCount += 1
+    void Promise.resolve(reembedder?.(entry.content)).then(async (vector) => {
+      if (!vector) return
+      const state = await read(base); const current = state.entries.find((item) => item.id === entry.id)
+      if (!current || !semanticEmbedder || semanticEmbedderModelId === undefined) return
+      current.vector = vector; current.vectorModelId = semanticEmbedderModelId || undefined; current.updatedAt = Date.now(); await write(base, state)
+    }).catch(() => {})
+  }
+  const ranked = entries.map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.content.toLocaleLowerCase().includes(term) ? 1 : 0), 0), semanticScore: queryVector && entry.vector && entry.vectorModelId === semanticEmbedderModelId && entry.vector.length === queryVector.length ? cosine(queryVector, entry.vector) : undefined })).filter((item) => queryVector && semanticEmbedder ? ((item.semanticScore || 0) >= (options.threshold ?? 0.12) || (item.semanticScore === undefined && item.score > 0)) : (!terms.length || item.score > 0)).sort((a, b) => (b.entry.scope === 'workspace' ? 1 : 0) - (a.entry.scope === 'workspace' ? 1 : 0) || (b.semanticScore ?? b.score) - (a.semanticScore ?? a.score) || b.entry.updatedAt - a.entry.updatedAt)
   let used = 0; const result: MemoryEntry[] = []
   for (const item of ranked.slice(0, limit)) { if (used + item.entry.content.length > 6000) break; result.push(item.entry); used += item.entry.content.length }
   return result
