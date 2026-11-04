@@ -13,4 +13,9 @@ describe('settings dedupe contract', () => {
     // They intentionally remain separate saved values; no migration is required.
     expect(['goal', 'composerGoal']).toEqual(expect.arrayContaining(['goal', 'composerGoal']))
   })
+
+  it('keeps hunk review in Source Control rather than Tools & Approvals', () => {
+    const hunk = SETTINGS_COMMANDS.find((item) => item.label === 'Review hunks before applying edits')
+    expect(hunk?.category).toBe('Settings · Source Control')
+  })
 })
