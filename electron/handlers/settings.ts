@@ -23,6 +23,7 @@ import { listLocalOllamaModels, pullSmallOllamaModel } from '../ollamaModels'
 import { normalizeMcpSettings } from '../../src/lib/mcpSettings'
 import { normalizePricingTable } from '../../src/lib/costTable'
 import { clearEmergencyStop } from '../computerUse'
+import { normalizeMemorySettings } from '../../src/lib/memorySettings'
 
 /** Resolve settings after app.setPath('userData') has been applied by the launcher. */
 export function settingsPath(): string { return path.join(app.getPath('userData'), 'settings.json') }
@@ -205,6 +206,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.hunkReviewEnabled = parsed.hunkReviewEnabled === true
     parsed.workspaceRulesEnabled = parsed.workspaceRulesEnabled === true
     parsed.memoryEnabled = parsed.memoryEnabled === true
+    parsed.memory = normalizeMemorySettings(parsed.memory)
     parsed.semanticMemoryEnabled = parsed.semanticMemoryEnabled === true
     parsed.semanticMemoryModelId = typeof parsed.semanticMemoryModelId === 'string' && parsed.semanticMemoryModelId.trim() ? parsed.semanticMemoryModelId.trim() : undefined
     parsed.scheduledTasksEnabled = parsed.scheduledTasksEnabled === true
@@ -238,6 +240,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       hunkReviewEnabled: false,
       workspaceRulesEnabled: false,
       memoryEnabled: false,
+      memory: normalizeMemorySettings(),
       semanticMemoryEnabled: false,
       semanticMemoryModelId: undefined,
       scheduledTasksEnabled: false,
@@ -315,6 +318,7 @@ export function registerSettingsHandlers() {
         browserToolEnabled: settings.browserToolEnabled === true,
         setupChecklistDismissed: settings.setupChecklistDismissed === true,
         workspaceRulesEnabled: settings.workspaceRulesEnabled === true,
+        memory: normalizeMemorySettings(settings.memory),
         mcp: normalizeMcpSettings(settings.mcp),
         pricingTable: normalizePricingTable(settings.pricingTable),
         providers: settings.providers?.map((provider: any) => {

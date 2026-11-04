@@ -7,6 +7,7 @@ import { loadWorkspaceRules } from '../workspaceRules'
 import { clearMemories, deleteMemory, exportMemories, listMemories, memoryToolDisabledReason, saveMemory, searchMemories, semanticMemoryStatus } from '../memoryStore'
 import { loadRuntimeSettings } from './settings'
 import { ensureSemanticEmbeddingInBackground, semanticLoadNoticeForUi } from '../localModels'
+import { normalizeMemorySettings } from '../../src/lib/memorySettings'
 
 const checkpointsDir = () => path.join(app.getPath('userData'), 'checkpoints')
 const memoriesDir = () => path.join(app.getPath('userData'), 'project-memory')
@@ -48,7 +49,8 @@ export function registerWorkspaceStateHandlers() {
     const disabled = memoryToolDisabledReason(settings.memoryEnabled === true)
     if (disabled) return { error: disabled }
     if (settings.semanticMemoryEnabled === true) ensureSemanticEmbeddingInBackground()
-    return searchMemories(memoryDir(), typeof query === 'string' ? query : '', workspace, 8, { semantic: settings.semanticMemoryEnabled === true })
+    const memory = normalizeMemorySettings(settings.memory)
+    return searchMemories(memoryDir(), typeof query === 'string' ? query : '', workspace, memory.topK, { semantic: settings.semanticMemoryEnabled === true, topK: memory.topK, threshold: memory.minScore })
   })
   ipcMain.handle('memory:save', async (_event, input: { id?: string; scope?: 'global' | 'workspace'; workspace?: string; content: string; semantic?: boolean }) => {
     try {

@@ -163,6 +163,8 @@ export interface Settings extends DataToolSettings {
   pinnedNotes?: { version: 1; projects: Record<string, string> }
   /** Opt-in local memory injection. */
   memoryEnabled?: boolean
+  /** Local memory retrieval controls; defaults to topK=5 and minScore=0.55. */
+  memory?: { topK: number; minScore: number }
   /** Opt-in semantic ranking for local memory; falls back to keyword ranking when unavailable. */
   semanticMemoryEnabled?: boolean
   semanticMemoryModelId?: string
