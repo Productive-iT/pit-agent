@@ -30,7 +30,7 @@ describe('Settings navigation and persistence', () => {
     expect(screen.getByText('Load AGENTS.md rules into chat context')).toBeInTheDocument()
     expect(screen.queryByText('Run mode')).not.toBeInTheDocument()
     fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'hunk review' } })
-    expect(screen.getAllByText('Review agent patches per hunk')).toHaveLength(2)
+    expect(screen.getAllByText('Review agent patches per hunk')).toHaveLength(1)
   })
 
   it('keeps opt-in defaults off and persists the selected agent preference', async () => {

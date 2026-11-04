@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import type { ProviderConfig } from '../types'
-import { getProviderCategory } from '../lib/providers'
+import { getProviderCategory, providerIsConfigured } from '../lib/providers'
+import { SMALL_OLLAMA_MODEL, SMALL_OLLAMA_SIZE } from '../../electron/ollamaModels'
 import { estimateMemoryNeed, fitBadge } from '../lib/localModels'
+import { DEFAULT_PRICING_TABLE, normalizePricingTable } from '../lib/costTable'
 
 export function formatHuggingFaceListError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error || '')
@@ -20,8 +22,9 @@ function ModelCard({ provider, active, onSave, onSelect }: { provider: ProviderC
     <div className="pit-settings-card">
       <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Default model</strong><span>{active ? 'Used for new agent conversations.' : 'Select this provider as the active default.'}</span></div><div className="pit-settings-control"><input aria-label={`${provider.name} model`} value={model} onChange={(event) => setModel(event.target.value)} /><button onClick={onSelect}>{active ? 'Active' : 'Use'}</button></div></div>
       <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Endpoint</strong><span>OpenAI-compatible base URL for this provider.</span></div><div className="pit-settings-control"><input aria-label={`${provider.name} endpoint`} value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} /></div></div>
-      <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>{local ? 'Local connection' : 'API key'}</strong><span>{local ? 'Credentials stay on this machine.' : 'Stored in the OS credential store and never shown.'}</span></div><div className="pit-settings-control">{local ? <span>OS local</span> : <input aria-label={`${provider.name} API key`} type="password" value={key} placeholder={provider.hasKey ? 'Stored securely' : 'Not configured'} onChange={(event) => setKey(event.target.value)} />}</div></div>
-      <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Save provider</strong><span>Persist model and endpoint; a typed key is passed to secure storage.</span></div><div className="pit-settings-control"><button onClick={() => { void onSave({ ...provider, model, baseUrl }, key) }}>Save</button></div></div>
+      <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>{local ? 'Local connection' : 'API key'}</strong><span>{local ? 'Credentials stay on this machine.' : 'Stored in the OS credential store and never shown.'}</span></div><div className="pit-settings-control">{local ? <span>OS local</span> : <input aria-label={`${provider.name} API key`} type="password" value={key} placeholder={provider.hasKey ? 'Stored securely' : 'Enter your API key...'} onChange={(event) => setKey(event.target.value)} />}</div></div>
+      <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Provider setup status</strong><span>Configuration and health evidence for this provider.</span></div><div className="pit-settings-control"><span role="status" aria-label="Provider setup status">{providerIsConfigured(provider) ? `${getProviderCategory(provider) === 'local' && !localProviderHasHealthEvidence(provider) ? '⚠' : '✓'} ${providerStatusLabel(provider)} · ${provider.model}` : 'Not configured'}</span></div></div>
+      <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Save provider</strong><span>Persist model and endpoint; a typed key is passed to secure storage.</span></div><div className="pit-settings-control"><button onClick={() => { void onSave({ ...provider, model, baseUrl }, key) }}>Save Changes</button></div></div>
     </div>
   </section>
 }
@@ -29,6 +32,15 @@ function ModelCard({ provider, active, onSave, onSelect }: { provider: ProviderC
 function bytes(value: number): string { if (!value) return 'Unknown size'; const units = ['B', 'KB', 'MB', 'GB']; let n = value; let i = 0; while (n >= 1024 && i < units.length - 1) { n /= 1024; i += 1 }; return `${n.toFixed(i ? 1 : 0)} ${units[i]}` }
 
 function fitLabel(fit: string): string { return fit === 'recommended' ? 'Recommended' : fit === 'possible' ? 'Possible / slow' : 'Too heavy' }
+
+function localProviderHasHealthEvidence(provider: ProviderConfig): boolean {
+  return getProviderCategory(provider) === 'local' && (provider.performance?.successes || 0) > 0
+}
+
+function providerStatusLabel(provider: ProviderConfig): string {
+  if (getProviderCategory(provider) !== 'local') return 'API key set'
+  return localProviderHasHealthEvidence(provider) ? 'Local provider verified' : 'Configured · not verified'
+}
 
 export default function ModelsNativePage() {
   const { settings, setSettings } = useStore()
@@ -41,6 +53,11 @@ export default function ModelsNativePage() {
   const [download, setDownload] = useState<{ id: string; bytes: number; total: number; error?: string } | null>(null)
   const [downloadCandidate, setDownloadCandidate] = useState<any | null>(null)
   const [downloadUnderstood, setDownloadUnderstood] = useState(false)
+  const [pricingText, setPricingText] = useState(() => JSON.stringify(settings.pricingTable || DEFAULT_PRICING_TABLE, null, 2))
+  const [pricingMessage, setPricingMessage] = useState('')
+  const [installedModels, setInstalledModels] = useState<string[]>([])
+  const [pullConsent, setPullConsent] = useState(false)
+  const [pulling, setPulling] = useState(false)
   useEffect(() => { void window.api.localModelsStatus?.().then(setLocal).catch(() => {}) }, [])
   useEffect(() => {
     const offProgress = window.api.onLocalModelsProgress?.((progress) => { if (!download || progress.id === download.id) setDownload({ id: progress.id, bytes: progress.bytes, total: progress.total }) })
@@ -67,10 +84,25 @@ export default function ModelsNativePage() {
     await window.api.saveSettings(next)
     setSettings(next)
   }
+  const savePricingTable = async () => {
+    try {
+      const table = normalizePricingTable(JSON.parse(pricingText))
+      const next = { ...settings, pricingTable: table }
+      const result = await window.api.saveSettings(next)
+      if ('error' in result) { setPricingMessage(result.error); return }
+      setSettings(next)
+      setPricingText(JSON.stringify(table, null, 2))
+      setPricingMessage('Local pricing table saved. All values are estimates.')
+    } catch {
+      setPricingMessage('Pricing table must be valid JSON with inputPerMillion and outputPerMillion numbers.')
+    }
+  }
   return <div className="pit-settings-models-native">
     <header><h2>Models</h2><p>Providers, default model, secure API keys, and local Ollama models.</p></header>
     <section className="pit-settings-group" aria-label="Model policy"><h3>Model policy</h3><div className="pit-settings-card"><div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Default provider</strong><span>Provider used when a new agent starts.</span></div><div className="pit-settings-control"><span>{settings.providers.find((p) => p.id === settings.activeProvider)?.name || 'None'}</span></div></div><div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Ollama</strong><span>Local OpenAI-compatible models remain opt-in and run on localhost.</span></div><div className="pit-settings-control"><span>{settings.providers.some((p) => p.id === 'ollama') ? 'Available below' : 'Not configured'}</span></div></div></div></section>
     {settings.providers.map((provider) => <ModelCard key={provider.id} provider={provider} active={provider.id === settings.activeProvider} onSelect={() => { void selectProvider(provider.id) }} onSave={saveProvider} />)}
+    <section className="pit-settings-group" aria-label="Ollama models"><h3>Ollama models</h3><div className="pit-settings-card"><div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Local Ollama</strong><span>The saved placeholder key only records the local provider. Install the Ollama runtime separately, start it, and download the selected model; saving this entry does not test the server or model.</span></div><div className="pit-settings-control"><button onClick={async () => { const result = await window.api.ollamaModels(); setInstalledModels('models' in result ? result.models : []) }}>Detect installed models</button></div></div>{installedModels.map((model) => <div className="pit-settings-row" key={model}><div className="pit-settings-row-copy"><strong>{model}</strong></div></div>)}<div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Suggested small model</strong><span>Pull {SMALL_OLLAMA_MODEL} ({SMALL_OLLAMA_SIZE}) only after explicit consent.</span></div><div className="pit-settings-control pit-settings-stack"><label><input type="checkbox" aria-label="I agree to download" checked={pullConsent} onChange={(event) => setPullConsent(event.target.checked)} /> I agree to download</label><button disabled={!pullConsent || pulling} onClick={async () => { setPulling(true); const result = await window.api.ollamaPullSmallModel({ consent: pullConsent, model: SMALL_OLLAMA_MODEL }); setPulling(false); if ('error' in result) setPricingMessage(result.error); else setInstalledModels((current) => Array.from(new Set([...current, SMALL_OLLAMA_MODEL]))) }}>{pulling ? 'Downloading…' : `Pull small model (${SMALL_OLLAMA_SIZE})`}</button></div></div></div></section>
+    <section className="pit-settings-group" aria-label="Local pricing table"><h3>Local pricing table</h3><div className="pit-settings-card"><div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Token and cost estimates</strong><span>Local estimates only; no pricing service or network call is used.</span></div><div className="pit-settings-control pit-settings-stack"><textarea className="input" aria-label="Local pricing table" value={pricingText} onChange={(event) => setPricingText(event.target.value)} rows={7} style={{ width: '100%', fontFamily: 'monospace', fontSize: 11, resize: 'vertical' }} /><button onClick={() => { void savePricingTable() }}>Save local pricing</button>{pricingMessage && <div role="status">{pricingMessage}</div>}</div></div></div></section>
     <section className="pit-settings-group" aria-label="Local models"><h3>Local models</h3><div className="pit-settings-card">
       <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Enable built-in local models</strong><span>Runs GGUF files inside PIT Agent with no Ollama, LM Studio or Python. Off by default.</span></div><div className="pit-settings-control"><label htmlFor="enable-built-in-local-models"><span className="sr-only">Enable built-in local models</span><input id="enable-built-in-local-models" aria-label="Enable built-in local models" type="checkbox" checked={local.enabled === true} onChange={(event) => { void saveLocal({ enabled: event.target.checked }) }} /></label></div></div>
       <div className="pit-settings-row"><div className="pit-settings-row-copy"><strong>Hardware fit</strong><span>{bytes(local.hardware?.freeRamBytes)} free of {bytes(local.hardware?.totalRamBytes)} RAM · {local.hardware?.cpuCores || '—'} CPU cores · {bytes(local.hardware?.freeDiskBytes)} free disk · GPU/VRAM unknown unless detected.</span></div><div className="pit-settings-control"><span>{local.enabled ? 'Ready' : 'Disabled'}</span></div></div>
