@@ -88,6 +88,25 @@ describe('local memory store', () => {
     expect(calls).toBe(0)
     expect((await searchMemories(dir, 'plain note', undefined, 8, { semantic: false })).length).toBe(1)
   })
+  it('filters semantic results by normalized score and caps the context at topK', async () => {
+    const dir = await setup(); const queryVector = [1, 0]
+    const vectors: Record<string, number[]> = {
+      'My daughter Navya studies in class 5': [0.676, Math.sqrt(1 - 0.676 ** 2)],
+      'Prefer Hindi replies': [0.515, Math.sqrt(1 - 0.515 ** 2)],
+      'Office PC is Office-Vir': [0.497, Math.sqrt(1 - 0.497 ** 2)],
+    }
+    setSemanticEmbedder((text) => vectors[text] || queryVector, 'nomic', () => queryVector)
+    await saveMemory(dir, { content: 'My daughter Navya studies in class 5' })
+    await saveMemory(dir, { content: 'Prefer Hindi replies' })
+    await saveMemory(dir, { content: 'Office PC is Office-Vir' })
+    expect((await searchMemories(dir, 'which grade is my kid', undefined, 8, { semantic: true, topK: 5, threshold: 0.55 })).map((entry) => entry.content)).toEqual(['My daughter Navya studies in class 5'])
+    expect((await searchMemories(dir, '', undefined, 8, { semantic: false, topK: 1 })).length).toBe(1)
+  })
+  it('caps keyword-only fallback at topK', async () => {
+    const dir = await setup()
+    for (let i = 0; i < 6; i++) await saveMemory(dir, { content: `keyword note ${i}` })
+    expect((await searchMemories(dir, 'keyword', undefined, 8, { semantic: false, topK: 3 })).length).toBe(3)
+  })
   it('uses separate document and query prefixes for embedding models', async () => {
     const dir = await setup(); const calls: string[] = []
     setSemanticEmbedder((text) => { calls.push(`d:${text}`); return [1, 0] }, 'nomic', (text) => { calls.push(`q:${text}`); return [1, 0] })

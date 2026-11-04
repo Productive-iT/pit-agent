@@ -75,9 +75,12 @@ export async function exportMemories(base: string, scope?: MemoryScope, workspac
   const entries = await listMemories(base, scope, workspace)
   return entries.map(({ vector: _vector, vectorModelId: _vectorModelId, ...entry }) => entry)
 }
-export async function searchMemories(base: string, query: string, workspace?: string, limit = 8, options: { semantic?: boolean; threshold?: number } = {}) {
+export async function searchMemories(base: string, query: string, workspace?: string, limit = 8, options: { semantic?: boolean; threshold?: number; topK?: number } = {}) {
   const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean); const entries = await listMemories(base, undefined, workspace)
   const queryVector = options.semantic && semanticQueryEmbedder && query.trim() ? await semanticQueryEmbedder(query) : undefined
+  const topK = Math.max(1, Math.min(50, Math.trunc(options.topK ?? limit)))
+  // Keep caller-provided thresholds above 1 effective (no normalized cosine can pass them).
+  const threshold = Math.max(0, options.threshold ?? 0.55)
   const now = Date.now()
   if (now - reembedWindowStarted >= 60_000) { reembedWindowStarted = now; reembedCount = 0 }
   const mismatched = semanticEmbedder && options.semantic ? entries.filter((entry) => !entry.vector || entry.vectorModelId !== semanticEmbedderModelId) : []
@@ -92,9 +95,9 @@ export async function searchMemories(base: string, query: string, workspace?: st
     }).catch(() => {}).finally(() => { pendingReembeds.delete(task) })
     pendingReembeds.add(task)
   }
-  const ranked = entries.map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.content.toLocaleLowerCase().includes(term) ? 1 : 0), 0), semanticScore: queryVector && entry.vector && entry.vectorModelId === semanticEmbedderModelId && entry.vector.length === queryVector.length ? cosine(queryVector, entry.vector) : undefined })).filter((item) => queryVector && semanticEmbedder ? ((item.semanticScore || 0) >= (options.threshold ?? 0.12) || (item.semanticScore === undefined && item.score > 0)) : (!terms.length || item.score > 0)).sort((a, b) => (b.entry.scope === 'workspace' ? 1 : 0) - (a.entry.scope === 'workspace' ? 1 : 0) || (b.semanticScore ?? b.score) - (a.semanticScore ?? a.score) || b.entry.updatedAt - a.entry.updatedAt)
+  const ranked = entries.map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.content.toLocaleLowerCase().includes(term) ? 1 : 0), 0), semanticScore: queryVector && entry.vector && entry.vectorModelId === semanticEmbedderModelId && entry.vector.length === queryVector.length ? cosine(queryVector, entry.vector) : undefined })).filter((item) => queryVector && semanticEmbedder ? ((item.semanticScore !== undefined && item.semanticScore >= threshold) || (item.semanticScore === undefined && item.score > 0)) : (!terms.length || item.score > 0)).sort((a, b) => (b.semanticScore ?? b.score) - (a.semanticScore ?? a.score) || (b.entry.scope === 'workspace' ? 1 : 0) - (a.entry.scope === 'workspace' ? 1 : 0) || b.entry.updatedAt - a.entry.updatedAt)
   let used = 0; const result: MemoryEntry[] = []
-  for (const item of ranked.slice(0, limit)) { if (used + item.entry.content.length > 6000) break; result.push(item.entry); used += item.entry.content.length }
+  for (const item of ranked.slice(0, topK)) { if (used + item.entry.content.length > 6000) break; result.push(item.entry); used += item.entry.content.length }
   return result
 }
 

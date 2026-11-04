@@ -43,6 +43,7 @@ import { dataToolDisabledReason } from '../../src/lib/dataToolSettings'
 import { blockReason, clearEmergencyStop, computerActionDetail, computerUseEnabled, createRateLimiter, emergencyStop, executeComputerAction, isEmergencyStopped, type ComputerActionName } from '../computerUse'
 import { cancelLocalModelActivity } from '../localModels'
 import { ensureSemanticEmbeddingInBackground } from '../localModels'
+import { normalizeMemorySettings } from '../../src/lib/memorySettings'
 import { fitImageSize, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_LONG_SIDE, shouldDeleteScreenshot } from '../../src/lib/vision'
 import { deleteMemory, memoryToolDisabledReason, saveMemory, searchMemories } from '../memoryStore'
 import { cleanupSandboxContainers, defaultSandboxTemp, detectTerminalSandbox } from '../terminalSandbox'
@@ -443,7 +444,8 @@ export function registerToolHandlers() {
           case 'memory_search': {
             const disabled = memoryToolDisabledReason(policySettings.memoryEnabled === true); if (disabled) return { error: disabled }
             if (policySettings.semanticMemoryEnabled === true) ensureSemanticEmbeddingInBackground()
-            const entries = await searchMemories(path.join(app.getPath('userData'), 'memory'), String(tool.args.query || ''), tool.workspace, 8, { semantic: policySettings.semanticMemoryEnabled === true })
+            const memory = normalizeMemorySettings(policySettings.memory)
+            const entries = await searchMemories(path.join(app.getPath('userData'), 'memory'), String(tool.args.query || ''), tool.workspace, memory.topK, { semantic: policySettings.semanticMemoryEnabled === true, topK: memory.topK, threshold: memory.minScore })
             return { result: entries.length ? entries.map((entry) => `[${entry.scope}] ${entry.content}`).join('\n') : 'No matching local memories.' }
           }
           case 'github_pr_review_comments': {
