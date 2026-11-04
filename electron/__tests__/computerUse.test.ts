@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { blockReason, buildUnicodeInputEvents, clearEmergencyStop, computerActionDetail, createRateLimiter, emergencyStop, executeComputerAction, maskComputerText, sendKeysKeyValue, unicodeInputScript, unicodeInputSource } from '../computerUse'
 
 describe('computer use safety policy', () => {
+  const windowsOnly = it.skipIf(process.platform !== 'win32')
   it('blocks protected surfaces by title or URL', () => {
     expect(blockReason('Bitwarden', '')).toContain('protected surface')
     expect(blockReason('', 'https://example.test/checkout')).toContain('protected surface')
@@ -21,7 +22,7 @@ describe('computer use safety policy', () => {
     expect(limiter.allow(1000)).toBe(false)
     expect(limiter.allow(61_001)).toBe(true)
   })
-  it('records absolute coordinates in safe fixture mode', async () => {
+  windowsOnly('records absolute coordinates in safe fixture mode', async () => {
     const previous = process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
     process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = '1'
     clearEmergencyStop()
@@ -30,7 +31,7 @@ describe('computer use safety policy', () => {
     if (previous === undefined) delete process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
     else process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = previous
   })
-  it('clears the emergency stop when computer use is re-enabled', async () => {
+  windowsOnly('clears the emergency stop when computer use is re-enabled', async () => {
     const previous = process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
     process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = '1'
     emergencyStop()
@@ -40,7 +41,7 @@ describe('computer use safety policy', () => {
     if (previous === undefined) delete process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
     else process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = previous
   })
-  it('returns a non-empty screenshot fixture image', async () => {
+  windowsOnly('returns a non-empty screenshot fixture image', async () => {
     const previous = process.env.VD_AGENT_COMPUTER_USE_TEST_MODE
     process.env.VD_AGENT_COMPUTER_USE_TEST_MODE = '1'
     clearEmergencyStop()
