@@ -22,6 +22,19 @@ const scan = async (needleValues) => {
   await walk(userData); return { files, matches }
 }
 const launch = () => electron.launch({ executablePath: electronPath, args: [repo, `--user-data-dir=${userData}`, '--vd-qa-dialogs'], cwd: repo, env })
+const waitForApprovalWindow = async (app) => {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const windows = await app.windows()
+    const candidate = windows.at(-1)
+    if (candidate && windows.length > 1) {
+      await candidate.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => {})
+      return candidate
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error('approval window did not open within 10 seconds')
+}
 let app = await launch(); let page = await app.firstWindow()
 try {
   await page.waitForLoadState('domcontentloaded'); await page.waitForTimeout(1200)
@@ -61,10 +74,10 @@ try {
   assert.equal(configured.success, true); assert.equal((await page.evaluate(() => window.api.loadSettings())).mcp?.enabled, true)
   const readResult = await page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'read_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
   assert.match(String(readResult.result || ''), /fixture note/)
-  const approvalWindowPromise = app.waitForEvent('window', { timeout: 10_000 }); const deniedPromise = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }));
-  const approvalWindow = await approvalWindowPromise; await approvalWindow.waitForLoadState('domcontentloaded'); await approvalWindow.close(); const deniedResult = await deniedPromise; assert.equal(fixture.stats.sends, 0); assert.match(String(deniedResult.error || 'User declined send_note'), /declined/i)
-  const secondApprovalPromise = app.waitForEvent('window', { timeout: 10_000 }); const allowPromise = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }));
-  const secondApproval = await secondApprovalPromise; await secondApproval.waitForLoadState('domcontentloaded'); await secondApproval.getByText('Approve', { exact: true }).click(); const allowedResult = await allowPromise; assert.match(String(allowedResult.result || ''), /sent/)
+  const deniedPromise = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }));
+  const approvalWindow = await waitForApprovalWindow(app); await approvalWindow.close(); const deniedResult = await deniedPromise; assert.equal(fixture.stats.sends, 0); assert.match(String(deniedResult.error || 'User declined send_note'), /declined/i)
+  const allowPromise = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }));
+  const secondApproval = await waitForApprovalWindow(app); await secondApproval.getByText('Approve', { exact: true }).click(); const allowedResult = await allowPromise; assert.match(String(allowedResult.result || ''), /sent/)
   assert.equal(fixture.stats.sends, 1)
   await page.getByRole('button', { name: 'Tools & Approvals', exact: true }).click(); await page.waitForTimeout(250)
   const allows = page.locator('textarea[aria-label="Connector tool allows"]'); await allows.fill('github:send_note'); await page.waitForTimeout(400)
@@ -82,8 +95,8 @@ try {
   await page.locator('textarea[aria-label="Connector tool allows"]').fill(''); await page.waitForTimeout(400)
   await app.close(); app = await launch(); page = await app.firstWindow(); await page.waitForTimeout(1000); await page.getByRole('button', { name: /Customize \/ Settings|Settings/ }).first().click(); await page.waitForTimeout(300); await page.getByRole('button', { name: 'Tools & Approvals', exact: true }).click(); await page.waitForTimeout(250)
   assert.equal(await page.locator('textarea[aria-label="Connector tool allows"]').inputValue(), '')
-  const restoredPromptPromise = app.waitForEvent('window', { timeout: 10_000 }); const promptAfterRemoval = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }));
-  const restoredPrompt = await restoredPromptPromise; await restoredPrompt.waitForLoadState('domcontentloaded'); await restoredPrompt.close(); await promptAfterRemoval; assert.equal(fixture.stats.sends, 2)
+  const promptAfterRemoval = page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }));
+  const restoredPrompt = await waitForApprovalWindow(app); await restoredPrompt.close(); await promptAfterRemoval; assert.equal(fixture.stats.sends, 2)
   await page.getByRole('button', { name: 'Scheduled Tasks', exact: true }).click(); await page.waitForTimeout(300)
   const schedulerToggle = page.getByRole('checkbox', { name: 'Enable scheduled tasks' }); await schedulerToggle.click(); await page.waitForTimeout(300); assert.equal(await schedulerToggle.isChecked(), true)
   await page.getByRole('spinbutton', { name: 'Scheduled task rate cap' }).fill('10')
