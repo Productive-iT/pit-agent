@@ -91,6 +91,9 @@ function killAgentChild(child: ChildProcess): void {
     } catch { /* Fall through to the direct child signal. */ }
   }
   try { child.kill('SIGTERM') } catch { /* Exit may have raced with Stop. */ }
+  if (process.platform !== 'win32') {
+    try { process.kill(-child.pid, 'SIGTERM') } catch { /* Process group may already have exited. */ }
+  }
 }
 
 /** Runs the approved command while keeping only bounded output and publishing a redacted live tail. */
@@ -140,6 +143,7 @@ export function runAgentCommand(options: AgentCommandOptions): Promise<AgentComm
         cwd: prepared.cwd,
         env: prepared.env,
         shell: true,
+        detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })

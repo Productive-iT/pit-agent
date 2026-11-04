@@ -135,7 +135,9 @@
     "yazl": "^3.3.1"
   },
   "overrides": {
+    "@simple-git/argv-parser": "^2.0.1",
     "js-yaml": "^4.3.2",
+    "simple-git": "^4.0.2",
     "undici": "^8.10.2"
   },
   "build": {

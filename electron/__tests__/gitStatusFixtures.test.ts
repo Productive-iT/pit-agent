@@ -19,7 +19,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  fs.rmSync(root, { recursive: true, force: true })
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
 })
 
 async function commitFile(content: string) {
@@ -38,7 +38,7 @@ describe('git status fixtures used by the Git panel', () => {
       expect(status.isClean()).toBe(true)
       expect(status.conflicted).toEqual([])
     } finally {
-      fs.rmSync(empty, { recursive: true, force: true })
+      fs.rmSync(empty, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
     }
   })
 

@@ -11,7 +11,10 @@ const electronPath = createRequire(import.meta.url)('electron')
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pit-computer-use-'))
 const userData = path.join(root, 'user-data')
 await fs.mkdir(userData, { recursive: true })
-const env = { ...process.env, VD_AGENT_DISABLE_ENV_IMPORT: '1', VD_AGENT_COMPUTER_USE_TEST_MODE: '1' }
+// CI enables auto-approval for the broad smoke suite; this E2E must create the
+// real approval dialogs so deny/approve and the emergency-stop path are tested.
+const { VD_AGENT_AUTO_APPROVE_TOOLS: _autoApprove, ...baseEnv } = process.env
+const env = { ...baseEnv, VD_AGENT_DISABLE_ENV_IMPORT: '1', VD_AGENT_COMPUTER_USE_TEST_MODE: '1' }
 const app = await electron.launch({ executablePath: electronPath, args: [repo, `--user-data-dir=${userData}`], cwd: repo, env })
 const page = await app.firstWindow()
 try {

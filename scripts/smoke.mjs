@@ -70,6 +70,12 @@ if (!fs.existsSync(englishOcrAsset) || !fs.statSync(englishOcrAsset).isFile() ||
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'vd-agent-smoke-data-'))
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'vd-agent-smoke-ws-'))
+// Reset only known fixture paths before launch so reruns never inherit a prior smoke chat.
+for (const fixturePath of [
+  path.join(userData, 'conversations', 'smoke-session.json'),
+  path.join(userData, 'conversations', 'smoke-session.json.bak'),
+  path.join(userData, 'checkpoints', 'smoke-session'),
+]) fs.rmSync(fixturePath, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
 fs.writeFileSync(path.join(workspace, 'smoke-editor.ts'), 'export const SMOKE_EDITOR_MARKER = 42\n')
 fs.writeFileSync(path.join(workspace, 'checkpoint-smoke.txt'), 'before checkpoint\n')
 const results = []
