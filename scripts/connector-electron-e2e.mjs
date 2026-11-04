@@ -15,7 +15,10 @@ const output = path.join(repo, '.work', 'after', 'connectors', 'e2e')
 await fs.mkdir(output, { recursive: true }); await fs.mkdir(userData, { recursive: true })
 const fixture = await createMockOAuthMcpServer({ tokenTtlSeconds: 5 })
 const cancelFixture = await createMockOAuthMcpServer({ tokenTtlSeconds: 5, authorizeDelayMs: 2_000 })
-const env = { ...process.env, VD_AGENT_DISABLE_ENV_IMPORT: '1', VD_AGENT_QA_DIALOGS: '1' }
+// The CI smoke job enables global auto-approval for the broad smoke suite. This
+// approval-specific harness must opt out so the real approval window is created.
+const { VD_AGENT_AUTO_APPROVE_TOOLS: _autoApprove, ...baseEnv } = process.env
+const env = { ...baseEnv, VD_AGENT_DISABLE_ENV_IMPORT: '1', VD_AGENT_QA_DIALOGS: '1' }
 const scan = async (needleValues) => {
   let files = 0; let matches = 0
   const walk = async (dir) => { for (const entry of await fs.readdir(dir, { withFileTypes: true })) { const full = path.join(dir, entry.name); if (entry.isDirectory()) await walk(full); else { files++; const data = await fs.readFile(full).catch(() => Buffer.alloc(0)); for (const needle of needleValues) if (needle && data.includes(Buffer.from(needle))) matches++ } } }
