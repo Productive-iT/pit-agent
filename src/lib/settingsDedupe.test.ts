@@ -15,7 +15,7 @@ describe('settings dedupe contract', () => {
   })
 
   it('keeps hunk review in Source Control rather than Tools & Approvals', () => {
-    const hunk = SETTINGS_COMMANDS.find((item) => item.label === 'Review hunks before applying edits')
+    const hunk = SETTINGS_COMMANDS.find((item) => item.label === 'hunkReviewEnabled')
     expect(hunk?.category).toBe('Settings · Source Control')
   })
 })
