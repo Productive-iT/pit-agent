@@ -233,7 +233,7 @@ export function registerToolHandlers() {
         const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
         // Keep the model's read-only workflow moving in safe modes. Terminal commands,
         // writes, computer use, browser and MCP tools remain on their existing approval paths.
-        if (shouldAutoApproveReadOnlyTool(tool.name, permissionMode)) decision.needsApproval = false
+        if (decision.outsideWorkspace.length === 0 && shouldAutoApproveReadOnlyTool(tool.name, permissionMode)) decision.needsApproval = false
         const isComputerTool = /^computer_(?:screenshot|click|type|key|scroll)$/.test(tool.name)
         if (isComputerTool) {
           if (!computerUseEnabled(policySettings)) return { error: 'Computer use is disabled. Enable it in Settings > Computer use.' }

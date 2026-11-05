@@ -19,6 +19,13 @@ describe('tool policy', () => {
     expect(shouldAutoApproveReadOnlyTool('read_file', 'ask-all-writes')).toBe(false)
   })
 
+  it('keeps outside-workspace reads on the approval path', () => {
+    const outside = assessToolPolicy('read_file', { path: path.resolve(workspace, '..', 'private.txt') }, workspace)
+    expect(outside.outsideWorkspace).toHaveLength(1)
+    expect(outside.needsApproval).toBe(true)
+    expect(shouldAutoApproveReadOnlyTool('read_file', 'ask-risky')).toBe(true)
+  })
+
   it('allows read-only workspace tools without a dialog', () => {
     const decision = assessToolPolicy('read_file', { path: path.join(workspace, 'src/a.ts') }, workspace)
     expect(decision).toMatchObject({ risk: 'read', needsApproval: false, outsideWorkspace: [] })
