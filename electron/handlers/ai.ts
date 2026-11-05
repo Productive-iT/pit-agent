@@ -22,6 +22,7 @@ import {
 import type { TeamTokenBudget } from '../../src/types'
 import { toAnthropicContent } from '../../src/lib/vision'
 import { chatLocalModel } from '../localModels'
+import { DEFAULT_AI_REQUEST_TIMEOUT_MS, providerHttpError } from '../aiRequest'
 
 type ChatConfig = {
   provider: string
@@ -89,9 +90,7 @@ function isAbort(err: any, controller?: AbortController) {
 }
 
 async function toError(response: Response, apiKey: string): Promise<ChatError> {
-  const body = redactKey(await response.text().catch(() => ''), apiKey)
-  const error = `API error (${response.status}): ${body.slice(0, 300)}`
-  return { error, status: response.status, kind: classifyModelError(error, response.status) }
+  return providerHttpError(response.status, await response.text().catch(() => ''), (body) => redactKey(body, apiKey))
 }
 
 async function listProviderModels(baseUrl: string, apiKey: string): Promise<string[]> {
@@ -122,9 +121,11 @@ async function readSse(
   const decoder = new TextDecoder()
   let buffer = ''
   let full = ''
+  let chunks = 0
   while (true) {
     const { done, value } = await reader.read()
     if (done) break
+    chunks += 1
     buffer += decoder.decode(value, { stream: true })
     const lines = buffer.split('\n')
     buffer = lines.pop() || ''
@@ -138,9 +139,14 @@ async function readSse(
           full += token
           for (const window of getWindows()) if (!window.isDestroyed()) window.webContents.send('ai:stream', token)
         }
-      } catch { /* partial SSE chunk */ }
+      } catch {
+        // A provider may split JSON across reads; retain the buffer and record only
+        // the parser state so diagnostics never expose prompts, keys, or response text.
+        console.debug('[ai] ignored incomplete SSE event', { chunks, bufferedBytes: buffer.length })
+      }
     }
   }
+  console.info('[ai] stream ended', { chunks, contentLength: full.length })
   return full
 }
 
@@ -150,6 +156,7 @@ async function completeAnthropic(
   signal: AbortSignal
 ): Promise<ChatSuccess | ChatError> {
   const system = config.messages.filter((m: any) => m.role === 'system').map((m: any) => m.content).join('\n\n')
+  console.info('[ai] request sent', { provider: config.provider, model: config.model, stream: !!config.stream })
   const response = await fetch(`${trimBase(config.baseUrl)}/v1/messages`, {
     method: 'POST',
     signal,
@@ -168,6 +175,7 @@ async function completeAnthropic(
         .map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: toAnthropicContent(m.content) })),
     }),
   })
+  console.info('[ai] response received', { provider: config.provider, model: config.model, status: response.status })
 
   if (!response.ok) return toError(response, config.apiKey)
 
@@ -193,6 +201,7 @@ async function completeOpenAI(
   signal: AbortSignal
 ): Promise<ChatSuccess | ChatError> {
   try {
+    console.info('[ai] request sent', { provider: config.provider, model, stream: !!config.stream })
     const response = await fetch(`${trimBase(config.baseUrl)}/chat/completions`, {
       method: 'POST',
       signal,
@@ -207,6 +216,7 @@ async function completeOpenAI(
         stream: !!config.stream,
       }),
     })
+    console.info('[ai] response received', { provider: config.provider, model, status: response.status })
 
     if (!response.ok) return toError(response, config.apiKey)
 
@@ -232,6 +242,9 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
   ipcMain.handle('ai:chat', async (_event, config: ChatConfig) => {
     config = { ...config, apiKey: await resolveProviderApiKey(config.provider, config.apiKey) }
     const controller = new AbortController()
+    const timeoutMs = Number(process.env.VD_AGENT_CHAT_TIMEOUT_MS) > 0 ? Number(process.env.VD_AGENT_CHAT_TIMEOUT_MS) : DEFAULT_AI_REQUEST_TIMEOUT_MS
+    let timedOut = false
+    const timeout = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
     activeControllers.add(controller)
 
     try {
@@ -242,6 +255,7 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
       }
       if (config.provider === 'anthropic') {
         const result = await completeAnthropic(getWindows, config, controller.signal)
+        if (timedOut) return { error: `Model response timed out after ${Math.ceil(timeoutMs / 1000)}s. Retry or switch models.`, kind: 'other' }
         return 'error' in result ? result : { ...result, model: config.model }
       }
 
@@ -276,13 +290,16 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
         () => controller.signal.aborted,
         (model, failure) => coolDownModel(config.baseUrl, config.apiKey, model, failure.error, failure.status)
       )
+      if (timedOut) return { error: `Model response timed out after ${Math.ceil(timeoutMs / 1000)}s. Retry or switch models.`, kind: 'other' }
       const catalog = rankModels(availableModels(config.baseUrl, config.apiKey, discovered), { budget: config.modelBudget, preferFree: config.preferFreeModels }).slice(0, 40)
       return catalog.length > 0 ? { ...result, models: catalog } : result
     } catch (err: any) {
+      if (timedOut) return { error: `Model response timed out after ${Math.ceil(timeoutMs / 1000)}s. Retry or switch models.`, kind: 'other' }
       if (isAbort(err, controller)) return { error: 'Cancelled', kind: 'cancelled' }
       const error = redactKey(String(err?.message || err), config.apiKey)
       return { error, kind: classifyModelError(error) }
     } finally {
+      clearTimeout(timeout)
       activeControllers.delete(controller)
     }
   })
