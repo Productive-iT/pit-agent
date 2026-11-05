@@ -497,6 +497,7 @@ export default function AgentChat() {
   const [contextPaths, setContextPaths] = useState<string[]>([])
   const [goalEditorOpen, setGoalEditorOpen] = useState(false)
   const [goalDraft, setGoalDraft] = useState('')
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null)
   const [pendingPlan, setPendingPlan] = useState<{ job: QueuedQuery } | null>(null)
   const [activityRuns, setActivityRuns] = useState<Map<string, AgentActivityRun>>(() => new Map())
   const activityRunsRef = useRef<Map<string, AgentActivityRun>>(new Map())
@@ -1105,6 +1106,7 @@ export default function AgentChat() {
 
     const finish = (status: 'done' | 'error', notice?: string) => {
       if (notice) addMessage({ id: `${Date.now()}-notice`, role: 'system', content: notice, timestamp: Date.now() })
+      if (status === 'error') setLastFailedPrompt(text)
       const finalStatus = status === 'done' && useStore.getState().cancelRequested ? 'cancelled' : status
       if (finalStatus === 'error') publishActivity({ type: 'error', runId: activityRunId, message: safeActivityFailureReason(notice || 'The run failed.'), timestamp: Date.now() })
       const currentRun = activityRunsRef.current.get(activityRunId)
@@ -1835,6 +1837,11 @@ export default function AgentChat() {
                           return <span key={i}>```tool{part}</span>
                         }
                       })}
+                      {msg.role === 'system' && lastFailedPrompt && /timed out|rate limit|did not respond|retry/i.test(msg.content) && (
+                        <button className="btn btn-sm btn-primary" style={{ marginTop: 8 }} onClick={() => { const prompt = lastFailedPrompt; setLastFailedPrompt(null); sendMessage(prompt) }}>
+                          Retry
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
