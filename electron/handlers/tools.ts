@@ -19,7 +19,7 @@ import { loadRuntimeSettings } from './settings'
 import { confirmAgentAction } from '../approvalDialog'
 import { geminiGenerateContentRequest } from '../geminiRequest'
 import { COMMAND_TIMEOUT_MS, formatCommandResult, resolveToolArgs } from '../toolSupport'
-import { assessToolPolicy, checkpointTargets, resolvesInsideWorkspace, toolApprovalDetail, type PermissionMode } from '../toolPolicy'
+import { assessToolPolicy, checkpointTargets, resolvesInsideWorkspace, shouldAutoApproveReadOnlyTool, toolApprovalDetail, type PermissionMode } from '../toolPolicy'
 import { appendAuditEvent } from '../auditLog'
 import { createCheckpoint, finalizeCheckpoint, listCheckpoints, type WorkspaceCheckpoint } from '../checkpointStore'
 import { archiveOutputPaths, extractZipArchive, inspectZipArchive, type ArchiveInspection } from '../archiveStore'
@@ -231,6 +231,9 @@ export function registerToolHandlers() {
         audit('requested')
         const commandPolicy = { commandAllowlist: policySettings.commandAllowlist, neverRunCommands: policySettings.neverRunCommands }
         const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
+        // Keep the model's read-only workflow moving in safe modes. Terminal commands,
+        // writes, computer use, browser and MCP tools remain on their existing approval paths.
+        if (shouldAutoApproveReadOnlyTool(tool.name, permissionMode)) decision.needsApproval = false
         const isComputerTool = /^computer_(?:screenshot|click|type|key|scroll)$/.test(tool.name)
         if (isComputerTool) {
           if (!computerUseEnabled(policySettings)) return { error: 'Computer use is disabled. Enable it in Settings > Computer use.' }

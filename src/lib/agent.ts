@@ -12,7 +12,7 @@
 import { AGENT_TOOLS } from '../types'
 import { APP_NAME, AUTHOR_NAME, AUTHOR_URL, REPO_URL } from './brand'
 
-export const MAX_TOOL_ROUNDS = 10
+export const MAX_TOOL_ROUNDS = 15
 export const MAX_TOOL_RESULT_CHARS = 12_000
 export const MAX_CONTEXT_FILE_CHARS = 6_000
 export const MAX_HISTORY_MESSAGES = 20
