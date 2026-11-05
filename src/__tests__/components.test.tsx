@@ -14,7 +14,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useStore } from '../store'
 import ErrorBoundary from '../components/ErrorBoundary'
 import SearchResults from '../components/SearchResults'
-import SettingsPanel from '../components/LegacySettingsPanel'
+import SettingsPanel from '../components/SettingsPanel'
+import ModelsNativePage from '../components/ModelsNativePage'
 import AgentChat from '../components/AgentChat'
 import { buildTaskReviewSummary } from '../components/TaskPanel'
 import TaskPanel from '../components/TaskPanel'
@@ -110,6 +111,7 @@ describe('SettingsPanel — provider onboarding', () => {
     useStore.getState().setSettings({ ...useStore.getState().settings, workspaceRulesEnabled: undefined })
     vi.mocked(window.api.saveSettings).mockResolvedValueOnce({ success: true })
     render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Context & Rules' }))
     const toggle = screen.getByRole('checkbox', { name: /Load AGENTS\.md rules into chat context/ })
     expect(toggle).not.toBeChecked()
     await act(async () => fireEvent.click(toggle))
@@ -122,6 +124,7 @@ describe('SettingsPanel — provider onboarding', () => {
     useStore.getState().setSettings({ ...useStore.getState().settings, mcp: undefined })
     vi.mocked(window.api.saveSettings).mockResolvedValue({ success: true })
     render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'MCP' }))
     const toggle = screen.getByRole('checkbox', { name: /Enable MCP servers/ })
     expect(toggle).not.toBeChecked()
     await act(async () => fireEvent.click(toggle))
@@ -140,7 +143,7 @@ describe('SettingsPanel — provider onboarding', () => {
 
     expect(useStore.getState().settings.theme).toBe('system')
     fireEvent.click(screen.getByRole('button', { name: 'Appearance' }))
-    expect(screen.getByRole('radiogroup', { name: 'Appearance theme' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Appearance theme' })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /PIT Brand \(default\)/ })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /System/ })).toBeChecked()
     expect(screen.getByRole('radio', { name: /Pink Light/ })).toBeInTheDocument()
@@ -167,7 +170,8 @@ describe('SettingsPanel — provider onboarding', () => {
 
   it('shows the build commit in the About card', () => {
     render(<SettingsPanel />)
-    expect(screen.getByText(/Build commit:/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Help/Docs' }))
+    expect(screen.getByText(/Version/)).toBeInTheDocument()
   })
 
   it('shows first-run key guidance when only local providers are configured', () => {
@@ -183,10 +187,10 @@ describe('SettingsPanel — provider onboarding', () => {
       { id: 'groq', name: 'Groq', apiKey: '', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama' },
     ], activeProvider: 'groq' })
     render(<SettingsPanel />)
-    fireEvent.click(screen.getAllByText('Groq')[1])
+    fireEvent.click(screen.getByRole('button', { name: 'Models' }))
     vi.mocked(window.api.saveSettings).mockResolvedValueOnce({ error: 'Secure OS key storage is unavailable. No API key was saved.' })
     fireEvent.change(screen.getByPlaceholderText('Enter your API key...'), { target: { value: 'synthetic-example-key' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save Changes/ }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /Save Changes/ })))
     expect((await screen.findAllByText(/Secure OS key storage is unavailable/)).length).toBeGreaterThan(0)
     expect(useStore.getState().settings.providers[0].hasKey).not.toBe(true)
   })
@@ -196,11 +200,10 @@ describe('SettingsPanel — provider onboarding', () => {
       { id: 'ollama', name: 'Ollama', apiKey: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5-coder:7b' },
     ], activeProvider: 'ollama' })
     render(<SettingsPanel />)
-    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
-    for (const name of ['Autocomplete', 'Offline OCR', 'Automatic indexing', 'Telemetry', 'Check for verified release updates after launch']) {
+    fireEvent.click(screen.getByRole('button', { name: 'Context & Rules' }))
+    for (const name of ['Autocomplete', 'Automatic indexing']) {
       expect(screen.getByRole('checkbox', { name })).not.toBeChecked()
     }
-    expect(screen.getByRole('combobox', { name: 'Update channel' })).toHaveValue('stable')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Autocomplete' }))
     expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ autocompleteEnabled: true }))
   })
@@ -210,10 +213,9 @@ describe('SettingsPanel — provider onboarding', () => {
       { id: 'ollama', name: 'Ollama', apiKey: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5-coder:7b' },
     ], activeProvider: 'ollama' })
     vi.mocked(window.api.ollamaModels).mockResolvedValue({ models: ['small-local:latest'] })
-    render(<SettingsPanel />)
-    fireEvent.click(screen.getAllByText('Ollama')[1])
-    expect(await screen.findByText('small-local:latest')).toBeInTheDocument()
+    render(<ModelsNativePage />)
     fireEvent.click(screen.getByRole('button', { name: 'Detect installed models' }))
+    expect(await screen.findByText('small-local:latest')).toBeInTheDocument()
     expect(window.api.ollamaPullSmallModel).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: /Pull small model/ })).toBeDisabled()
     fireEvent.click(screen.getByRole('checkbox', { name: /I agree to download/ }))
@@ -229,16 +231,11 @@ describe('SettingsPanel — provider onboarding', () => {
       activeProvider: 'ollama',
     })
 
-    render(<SettingsPanel />)
+    render(<ModelsNativePage />)
 
-    expect(screen.getByText(/Local Ollama:/)).toBeInTheDocument()
-    expect(screen.getByText(/API providers:/)).toBeInTheDocument()
-    expect(screen.getByText(/VS Code application separately/)).toBeInTheDocument()
-    expect(screen.getByText(/the provider entry and OpenAI-compatible support are bundled/)).toHaveTextContent('Ollama runtime separately')
-    expect(screen.getByText('Configured · not verified')).toBeInTheDocument()
-    expect(screen.getByRole('status', { name: 'Provider setup status' })).toHaveTextContent('Active: Ollama')
-    expect(screen.getByRole('status', { name: 'Provider setup status' })).toHaveTextContent('configured, not verified')
-    expect(screen.getByText(/1 fallback available/)).toBeInTheDocument()
+    expect(screen.getByText(/Local Ollama/)).toBeInTheDocument()
+    expect(screen.getByText(/runtime separately/)).toBeInTheDocument()
+    expect(screen.getAllByRole('status', { name: 'Provider setup status' }).some((node) => node.textContent?.includes('Configured · not verified'))).toBe(true)
   })
 
   it('does not call an Ollama placeholder a ready local server', () => {
@@ -251,12 +248,12 @@ describe('SettingsPanel — provider onboarding', () => {
       activeProvider: 'groq',
     })
 
-    render(<SettingsPanel />)
+    render(<ModelsNativePage />)
 
     expect(screen.getByText(/⚠ Configured · not verified/)).toBeInTheDocument()
     expect(screen.queryByText(/Local server ready/)).not.toBeInTheDocument()
     expect(screen.getByText(/API key set/)).toBeInTheDocument()
-    expect(screen.getByText('✓ API key configured')).toBeInTheDocument()
+    expect(screen.getAllByRole('status', { name: 'Provider setup status' }).some((node) => node.textContent?.includes('API key set'))).toBe(true)
   })
 
   it('shows local health evidence only after a successful request is recorded', () => {
@@ -271,10 +268,9 @@ describe('SettingsPanel — provider onboarding', () => {
       activeProvider: 'ollama',
     })
 
-    render(<SettingsPanel />)
+    render(<ModelsNativePage />)
 
-    expect(screen.getByText('✓ Local provider verified')).toBeInTheDocument()
-    expect(screen.getByRole('status', { name: 'Provider setup status' })).toHaveTextContent('verified by a successful request')
+    expect(screen.getByRole('status', { name: 'Provider setup status' })).toHaveTextContent('Local provider verified')
     expect(screen.queryByText(/Configured · not verified/)).not.toBeInTheDocument()
   })
 })

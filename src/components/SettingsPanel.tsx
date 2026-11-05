@@ -178,7 +178,6 @@ export default function SettingsPanel() {
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Connector tool allows', 'One serverId:toolName per line. Allowed connector writes skip future prompts; remove a line to restore approval.', <textarea aria-label="Connector tool allows" placeholder="server-id:send_note" rows={4} value={(settings.mcpToolAllowlist || []).join('\n')} onChange={(event) => { void save({ mcpToolAllowlist: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) }) }} />)
   addRow(rows, 'Tools & Approvals', 'Protection', 'File-deletion protection', 'Agent file deletion requires dangerous-action approval.', <span>Always on</span>)
   addRow(rows, 'Tools & Approvals', 'Protection', 'Outside-workspace protection', 'Mutations outside the open workspace are blocked by the desktop process.', <span>Always on</span>)
-  addRow(rows, 'Tools & Approvals', 'Protection', 'Review agent patches per hunk', 'Opt in to accepting or rejecting individual patch hunks.', toggle('hunkReviewEnabled', 'Review agent patches per hunk'))
   for (const { key, label, detail } of DATA_TOOL_SETTINGS) addRow(rows, 'Tools & Approvals', 'Data tools', label, detail, toggle(key, label))
 
   addRow(rows, 'Context & Rules', 'Rules', 'Custom rules', 'Instructions appended to every system prompt.', <textarea aria-label="Custom rules" value={settings.customRules || ''} rows={4} onChange={(event) => { void save({ customRules: event.target.value }) }} />)
@@ -213,8 +212,6 @@ export default function SettingsPanel() {
   addRow(rows, 'Privacy & Logs', 'Export', 'Export conversations', 'Save a session as JSON or Markdown from Sessions.', <button onClick={() => setActivePanel('sessions')}>Open Sessions</button>)
 
   addRow(rows, 'Beta', 'Opt-in features', 'Offline OCR', 'Use local OCR tools after explicit approval.', toggle('ocrToolEnabled', 'Offline OCR'))
-  addRow(rows, 'Beta', 'Opt-in features', 'Automatic indexing', 'Index local context automatically.', toggle('indexingEnabled', 'Automatic indexing in Beta'))
-  addRow(rows, 'Beta', 'Opt-in features', 'Autocomplete', 'Enable completion features.', toggle('autocompleteEnabled', 'Autocomplete in Beta'))
   addRow(rows, 'Beta', 'Opt-in features', 'Beta update channel', 'Receive beta updates when update checks are enabled.', <input type="checkbox" aria-label="Beta update channel" checked={settings.updateChannel === 'beta'} onChange={(event) => { void save({ updateChannel: event.target.checked ? 'beta' : 'stable' }) }} />)
 
   addRow(rows, 'Help/Docs', 'Help', 'Documentation', 'Read setup, security, privacy, and usage guides.', <a href={REPO_URL + '/blob/main/README.md'} target="_blank" rel="noopener noreferrer">Open docs ↗</a>)

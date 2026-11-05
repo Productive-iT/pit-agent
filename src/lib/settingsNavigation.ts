@@ -9,7 +9,7 @@ export type SettingsPage = typeof SETTINGS_PAGES[number]
 export type SettingsSearchItem = { page: SettingsPage; title: string; description: string }
 
 export const SETTINGS_COMMANDS = [
-  ['hunkReviewEnabled', 'Review hunks before applying edits', 'Agents'],
+  ['hunkReviewEnabled', 'Review hunks before applying edits', 'Source Control'],
   ['autoVerifyFix', 'Automatically verify fixes', 'Agents'],
   ['AGENTS.md', 'Workspace and repository rules', 'Context & Rules'],
   ['MCP servers', 'Manage, enable, test and inspect MCP servers', 'MCP'],
