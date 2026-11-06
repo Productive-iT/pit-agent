@@ -34,6 +34,7 @@ import { AGENT_TOOLS, type AgentTaskKind, type ChatMessage, type AgentStep, type
 import {
   applyDiscoveredModel, buildProviderChain, classifyAgentTask, providerIsConfigured, providerPrefersFreeModels, recordProviderOutcome, refreshProviderModelCatalog,
 } from '../lib/providers'
+import { isFreeModel } from '../lib/modelSelect'
 import { highlightSyntax } from '../lib/highlight'
 import { APP_NAME } from '../lib/brand'
 import { imageAttachmentError, providerSupportsVision, sanitizeComputerScreenshotResult, withImageContent, withVisionImage, type AttachedImage } from '../lib/vision'
@@ -939,7 +940,10 @@ export default function AgentChat() {
     const current = useStore.getState().settings
     const base = buildProviderChain(current.providers, current.activeProvider, undefined, taskKind, Date.now(), current.taskRouting)
     const preferred = base.find((p) => p.id === preferredId)
-    const chain = preferred ? [preferred, ...base.filter((p) => p !== preferred)] : base
+    const explicitPaidOverride = modelOverride && !isFreeModel(modelOverride)
+    const chain = explicitPaidOverride
+      ? (base.find((p) => p.id === current.activeProvider) ? [base.find((p) => p.id === current.activeProvider)!] : base)
+      : (preferred ? [preferred, ...base.filter((p) => p !== preferred)] : base)
     if (chain.length === 0) return { error: noProviderNotice() }
 
     const failed: ProviderAttempt[] = []

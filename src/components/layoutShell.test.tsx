@@ -70,6 +70,18 @@ describe('layout shell controls', () => {
     expect(onSettings).toHaveBeenCalledWith(expect.objectContaining({ responseEffort: 'high' }))
   })
 
+  it('shows the persisted paid OpenRouter model alongside discovered free models', () => {
+    const paidSettings: Settings = {
+      ...settings,
+      providers: [{ id: 'openrouter', name: 'OpenRouter', apiKey: '', hasKey: true, baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini', freeTier: true }],
+      activeProvider: 'openrouter',
+    }
+    render(<ComposerControls settings={paidSettings} activeProvider={paidSettings.providers[0]} availableModels={['nvidia/nemotron-3-ultra-550b-a55b:free']} modelOverride={null} onModelOverride={vi.fn()} onSettings={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /openai\/gpt-4o-mini/ }))
+    expect(screen.getByRole('button', { name: /openai\/gpt-4o-mini/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /nvidia\/nemotron-3-ultra-550b-a55b:free/ })).toBeInTheDocument()
+  })
+
   it('routes Multitask to the existing multi-agent team mode', () => {
     const onChange = vi.fn()
     render(<WorkingModeSelector settings={settings} onChange={onChange} />)

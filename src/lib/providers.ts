@@ -5,7 +5,7 @@
  * @license Proprietary. See LICENSE.
  */
 import type { AgentTaskKind, ProviderConfig, Settings, TaskRoutingDefaults, TeamTokenBudget } from '../types'
-import { rankModels } from './modelSelect'
+import { isFreeModel, rankModels } from './modelSelect'
 import { isLocalPlaceholderKey } from './providerKeys'
 
 export type ProviderCategory = 'free' | 'local' | 'community' | 'image_video' | 'paid'
@@ -70,6 +70,10 @@ export function buildProviderChain(
   routing?: TaskRoutingDefaults
 ): ProviderConfig[] {
   const active = providers.find((p) => p.id === activeId)
+  // A manually configured paid OpenRouter model is an explicit user choice. Do
+  // not silently replace it with a free model or another provider after a
+  // transient request failure; surface the failure so the user can retry.
+  if (active?.id === 'openrouter' && active.model && !isFreeModel(active.model)) return [active]
   const activeCategory = active ? getProviderCategory(active) : 'free'
   const fallbacks = providers.filter(
     (p) => p.id !== activeId && providerIsConfigured(p) && providerCanFallbackFrom(activeCategory, getProviderCategory(p))
@@ -209,12 +213,19 @@ export function providerPrefersFreeModels(provider: Pick<ProviderConfig, 'id' | 
 }
 
 export function rankProviderModels(
-  provider: Pick<ProviderConfig, 'id' | 'freeTier'>,
+  provider: Pick<ProviderConfig, 'id' | 'freeTier' | 'model'>,
   discovered: string[],
   budget?: TeamTokenBudget,
   allowPaidModels = false
 ): string[] {
-  return rankModels(discovered, { budget, preferFree: providerPrefersFreeModels(provider) && !allowPaidModels })
+  const ranked = rankModels(discovered, { budget, preferFree: providerPrefersFreeModels(provider) && !allowPaidModels })
+  // Keep a configured model visible even when discovery is filtered to free
+  // models (OpenRouter commonly returns only :free entries). A saved paid
+  // model must never disappear from the picker or be replaced on refresh.
+  if (provider.id === 'openrouter' && provider.model && !isFreeModel(provider.model) && !ranked.includes(provider.model)) {
+    return [provider.model, ...ranked]
+  }
+  return ranked
 }
 
 /**
@@ -232,7 +243,7 @@ export function refreshProviderModelCatalog(
   const ranked = rankProviderModels(provider, discovered, settings.teamTokenBudget, settings.allowPaidModels).slice(0, 40)
   if (ranked.length === 0) return null
 
-  const nextModel = ranked[0]
+  const nextModel = provider.id === 'openrouter' && provider.model && !isFreeModel(provider.model) ? provider.model : ranked[0]
   if (provider.model === nextModel && sameList(provider.models, ranked)) return null
 
   return {

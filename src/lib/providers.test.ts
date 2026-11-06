@@ -70,6 +70,14 @@ describe('buildProviderChain', () => {
     expect(buildProviderChain(providers, 'openai').map((provider) => provider.id)).toEqual(['openai', 'groq', 'anthropic', 'gemini'])
   })
 
+  it('does not fall back from a saved paid OpenRouter model', () => {
+    const providers = [
+      p('openrouter', 'paid-key', true, 'openai/gpt-4o-mini'),
+      p('groq', 'free-key'),
+    ]
+    expect(buildProviderChain(providers, 'openrouter').map((provider) => provider.id)).toEqual(['openrouter'])
+  })
+
   it('still honours an explicitly selected local provider and drops unofficial proxies', () => {
     expect(buildProviderChain([p('ollama', 'ollama'), p('groq', 'k')], 'ollama')[0].id).toBe('ollama')
     expect(getProviderCategory({ id: 'helixmind', freeTier: true })).toBe('community')
@@ -162,6 +170,13 @@ describe('refreshProviderModelCatalog', () => {
     ])
     expect(provider?.modelsUpdatedAt).toBe(123)
     expect(provider?.models).not.toContain('old-free-model:free')
+  })
+
+  it('keeps a configured paid OpenRouter model when discovery only returns free models', () => {
+    const configured = settings([p('openrouter', 'k', true, 'openai/gpt-4o-mini')])
+    const next = refreshProviderModelCatalog(configured, 'openrouter', ['nvidia/nemotron-3-ultra-550b-a55b:free'])
+    expect(next?.providers[0].model).toBe('openai/gpt-4o-mini')
+    expect(next?.providers[0].models).toEqual(['openai/gpt-4o-mini', 'nvidia/nemotron-3-ultra-550b-a55b:free'])
   })
 
   it('requires paid-model opt-in even with a strong budget on a free aggregator', () => {
