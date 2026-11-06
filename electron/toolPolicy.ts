@@ -76,6 +76,15 @@ export function assessRestrictedCommand(command: unknown, workspace: string | un
 }
 
 export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_file', 'multi_file_edit', 'archive_extract', 'vscode_apply_edit', 'spreadsheet_write', 'memory_save', 'memory_delete'])
+/** Workspace inspection tools that are safe to auto-approve in the normal safe modes. */
+export const READ_ONLY_TOOLS = new Set([
+  'read_file', 'list_files', 'search_files', 'search_code', 'repo_map', 'repo_index', 'repo_plan', 'repo_search',
+  'go_to_definition', 'find_usages', 'read_directory_tree', 'git_status', 'git_diff', 'git_log', 'vscode_context', 'vscode_show_diff',
+])
+
+export function shouldAutoApproveReadOnlyTool(name: string, mode: PermissionMode): boolean {
+  return READ_ONLY_TOOLS.has(name) && mode !== 'always' && mode !== 'ask-all-writes'
+}
 const DANGEROUS_TOOLS = new Set([
   'delete_file', 'run_command', 'git_commit', 'git_branch', 'git_stash',
   'git_undo_last', 'git_discard_changes', 'vscode_command', 'api_request', 'browser',

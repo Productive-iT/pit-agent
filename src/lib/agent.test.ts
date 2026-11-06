@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  MAX_CONTEXT_FILE_CHARS, MAX_TOOL_RESULT_CHARS, TOOL_SYSTEM_PROMPT,
+  MAX_CONTEXT_FILE_CHARS, MAX_TOOL_RESULT_CHARS, MAX_TOOL_ROUNDS, TOOL_SYSTEM_PROMPT,
   assessResponse, buildContext, buildHistory, buildSystemPrompt, classifyProviderError, cleanResponse,
   agentTurnTimeoutNotice, correctionMessage, describeAuthFailure, describeFallback, describeProviderFailure, followUpMessage,
   formatToolResult, hasToolBlock, maxRoundsNotice, missingKeyNotice, noProviderNotice, parseToolCalls,
@@ -435,6 +435,12 @@ describe('provider failure messages', () => {
       expect(text).toContain('Next steps:')
     }
     expect(missingKeyNotice('Groq')).toContain('for Groq')
+  })
+
+  it('keeps a finite tool-round cap with an actionable stop message', () => {
+    expect(MAX_TOOL_ROUNDS).toBe(15)
+    expect(maxRoundsNotice()).toContain('Stopped after 15 tool rounds')
+    expect(maxRoundsNotice()).toContain('Reply "continue"')
   })
 })
 

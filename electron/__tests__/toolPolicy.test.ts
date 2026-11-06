@@ -3,11 +3,29 @@ import { describe, expect, it } from 'vitest'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
-import { assessDestructiveCommand, assessRestrictedCommand, assessToolPolicy, checkpointTargets, isPathInsideWorkspace, resolvesInsideWorkspace, toolApprovalDetail } from '../toolPolicy'
+import { assessDestructiveCommand, assessRestrictedCommand, assessToolPolicy, checkpointTargets, isPathInsideWorkspace, resolvesInsideWorkspace, shouldAutoApproveReadOnlyTool, toolApprovalDetail } from '../toolPolicy'
 
 const workspace = path.resolve('C:/work/project')
 
 describe('tool policy', () => {
+  it('auto-approves safe read tools in normal modes but never terminal commands or strict ask modes', () => {
+    for (const name of ['read_file', 'list_files', 'search_files', 'search_code', 'git_status']) {
+      expect(shouldAutoApproveReadOnlyTool(name, 'ask-risky')).toBe(true)
+      expect(shouldAutoApproveReadOnlyTool(name, 'auto')).toBe(true)
+    }
+    expect(shouldAutoApproveReadOnlyTool('run_command', 'auto')).toBe(false)
+    expect(shouldAutoApproveReadOnlyTool('write_file', 'auto')).toBe(false)
+    expect(shouldAutoApproveReadOnlyTool('read_file', 'always')).toBe(false)
+    expect(shouldAutoApproveReadOnlyTool('read_file', 'ask-all-writes')).toBe(false)
+  })
+
+  it('keeps outside-workspace reads on the approval path', () => {
+    const outside = assessToolPolicy('read_file', { path: path.resolve(workspace, '..', 'private.txt') }, workspace)
+    expect(outside.outsideWorkspace).toHaveLength(1)
+    expect(outside.needsApproval).toBe(true)
+    expect(shouldAutoApproveReadOnlyTool('read_file', 'ask-risky')).toBe(true)
+  })
+
   it('allows read-only workspace tools without a dialog', () => {
     const decision = assessToolPolicy('read_file', { path: path.join(workspace, 'src/a.ts') }, workspace)
     expect(decision).toMatchObject({ risk: 'read', needsApproval: false, outsideWorkspace: [] })
