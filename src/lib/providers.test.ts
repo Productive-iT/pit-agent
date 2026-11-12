@@ -9,6 +9,9 @@ import type { ProviderConfig, Settings } from '../types'
 import {
   applyDiscoveredModel,
   buildProviderChain,
+  isExplicitPaidOpenRouterOverride,
+  paidOpenRouterFailureMessage,
+  shouldStopProviderFallback,
   providerIsConfigured,
   classifyAgentTask,
   COMMUNITY_PROVIDER_IDS,
@@ -31,6 +34,37 @@ const settings = (providers: ProviderConfig[], activeProvider = providers[0]?.id
 })
 
 describe('buildProviderChain', () => {
+  it('keeps an OpenRouter paid failure visible and stops provider fallback', () => {
+    expect(isExplicitPaidOpenRouterOverride('openrouter', 'openai/gpt-4o-mini')).toBe(true)
+    const message = paidOpenRouterFailureMessage('openai/gpt-4o-mini', 'HTTP 402: Insufficient credits')
+    expect(message).toContain('OpenRouter model openai/gpt-4o-mini failed')
+    expect(message).toContain('No other provider was used')
+    expect(message).toContain('Retry or choose another model')
+    expect(isExplicitPaidOpenRouterOverride('openai', 'gpt-4o')).toBe(false)
+    expect(isExplicitPaidOpenRouterOverride('openrouter', 'nvidia/nemotron:free')).toBe(false)
+  })
+  it('keeps fallback available for a paid non-OpenRouter override', () => {
+    const providers = [p('openai', 'paid-key', false, 'gpt-4o'), p('groq', 'free-key')]
+    expect(isExplicitPaidOpenRouterOverride('openai', 'gpt-4o')).toBe(false)
+    expect(buildProviderChain(providers, 'openai').map(({ id }) => id)).toEqual(['openai', 'groq'])
+    expect(shouldStopProviderFallback({ providerId: 'openai', explicitPaidOpenRouterOverride: false, override: 'gpt-4o', errorKind: 'other' })).toBe(false)
+  })
+  it('keeps fallback available for a free OpenRouter override', () => {
+    const providers = [p('openrouter', 'key', true, 'nvidia/nemotron:free'), p('groq', 'free-key')]
+    expect(isExplicitPaidOpenRouterOverride('openrouter', 'nvidia/nemotron:free')).toBe(false)
+    expect(buildProviderChain(providers, 'openrouter').map(({ id }) => id)).toEqual(['openrouter', 'groq'])
+    expect(shouldStopProviderFallback({ providerId: 'openrouter', explicitPaidOpenRouterOverride: false, override: 'nvidia/nemotron:free', errorKind: 'other' })).toBe(false)
+  })
+  it('halts the call loop on paid OpenRouter failure and exposes retry guidance', () => {
+    const providers = [p('openrouter', 'paid-key', true, 'openai/gpt-4o-mini'), p('groq', 'free-key')]
+    const called: string[] = []
+    for (const provider of providers) {
+      called.push(provider.id)
+      if (shouldStopProviderFallback({ providerId: provider.id, explicitPaidOpenRouterOverride: true, override: 'openai/gpt-4o-mini', errorKind: 'other' })) break
+    }
+    expect(called).toEqual(['openrouter'])
+    expect(paidOpenRouterFailureMessage('openai/gpt-4o-mini', 'HTTP 402: Insufficient credits')).toMatch(/failed.*No other provider was used.*Retry/i)
+  })
   it('uses benchmark-derived fallback order for coding without changing the active provider', () => {
     const providers = [p('groq', 'k1'), p('gemini', 'k2'), p('mistral', 'k3'), p('nvidia', 'k4')]
     expect(buildProviderChain(providers, 'groq', 4, 'coding', Date.now(), DEFAULT_TASK_ROUTING).map((provider) => provider.id)).toEqual([

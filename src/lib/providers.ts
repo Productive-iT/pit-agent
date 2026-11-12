@@ -87,6 +87,24 @@ export function buildProviderChain(
   return [...(active ? [active] : []), ...fallbacks].slice(0, max)
 }
 
+export function isExplicitPaidOpenRouterOverride(providerId: string, modelOverride: string | null | undefined): boolean {
+  return providerId === 'openrouter' && !!modelOverride && !isFreeModel(modelOverride)
+}
+
+export function paidOpenRouterFailureMessage(model: string, error: string): string {
+  return `OpenRouter model ${model} failed: ${error}. No other provider was used. Retry or choose another model.`
+}
+
+export function shouldStopProviderFallback(input: {
+  providerId: string
+  explicitPaidOpenRouterOverride: boolean
+  override?: string | null
+  errorKind?: string
+}): boolean {
+  return (input.errorKind === 'auth' && !!input.override)
+    || (input.explicitPaidOpenRouterOverride && input.providerId === 'openrouter')
+}
+
 function providerCanFallbackFrom(active: ProviderCategory, candidate: ProviderCategory): boolean {
   if (active === 'paid') return candidate === 'paid' || candidate === 'free'
   if (active === 'free') return candidate === 'free'
