@@ -32,7 +32,7 @@ import { buildConversationSummary, useStore } from '../store'
 import { contextLevel, contextWindowForModel, estimateTokens } from '../lib/chatControl'
 import { AGENT_TOOLS, type AgentTaskKind, type ChatMessage, type AgentStep, type ProviderConfig } from '../types'
 import {
-  applyDiscoveredModel, buildProviderChain, classifyAgentTask, providerIsConfigured, providerPrefersFreeModels, recordProviderOutcome, refreshProviderModelCatalog,
+  applyDiscoveredModel, buildProviderChain, classifyAgentTask, isExplicitPaidOpenRouterOverride, paidOpenRouterFailureMessage, providerIsConfigured, providerPrefersFreeModels, recordProviderOutcome, refreshProviderModelCatalog, shouldStopProviderFallback,
 } from '../lib/providers'
 import { highlightSyntax } from '../lib/highlight'
 import { APP_NAME } from '../lib/brand'
@@ -939,7 +939,10 @@ export default function AgentChat() {
     const current = useStore.getState().settings
     const base = buildProviderChain(current.providers, current.activeProvider, undefined, taskKind, Date.now(), current.taskRouting)
     const preferred = base.find((p) => p.id === preferredId)
-    const chain = preferred ? [preferred, ...base.filter((p) => p !== preferred)] : base
+    const explicitPaidOverride = isExplicitPaidOpenRouterOverride(current.activeProvider, modelOverride)
+    const chain = explicitPaidOverride
+      ? (base.find((p) => p.id === current.activeProvider) ? [base.find((p) => p.id === current.activeProvider)!] : base)
+      : (preferred ? [preferred, ...base.filter((p) => p !== preferred)] : base)
     if (chain.length === 0) return { error: noProviderNotice() }
 
     const failed: ProviderAttempt[] = []
@@ -1000,7 +1003,11 @@ export default function AgentChat() {
         // Only an explicit model override opts out of provider fallback. Use the
         // per-attempt value: a fallback provider must remain recoverable even if
         // the component's selection state changes while the request is running.
-        if (result.kind === 'auth' && override) return { error: describeAuthFailure(p.name, result.error) }
+        if (shouldStopProviderFallback({ providerId: p.id, explicitPaidOpenRouterOverride: !!explicitPaidOverride, override, errorKind: result.kind })) {
+          return { error: explicitPaidOverride
+            ? paidOpenRouterFailureMessage(override || p.model, result.error)
+            : describeAuthFailure(p.name, result.error) }
+        }
         failed.push({ name: p.name, error: result.error })
         if (i < chain.length - 1) {
           addTerminalEntry({
