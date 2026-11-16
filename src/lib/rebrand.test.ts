@@ -37,6 +37,8 @@ describe('PIT Agent identity', () => {
     expect(packageJson.name).toBe('vd-agent')
     expect(packageJson.build.executableName).toBe('pit-agent')
     expect(packageJson.build.linux.executableName).toBe('pit-agent')
+    expect(packageJson.build.linux.desktopName).toBeUndefined()
+    expect(packageJson.build.linux.executableArgs).toEqual([])
     expect(extensionPackage.displayName).toBe(`${APP_NAME} Bridge`)
     expect(userDataSource).toContain('LEGACY_USER_DATA_FOLDER')
     expect(userDataSource).toContain('USER_DATA_FOLDER')

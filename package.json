@@ -225,7 +225,7 @@
         "deb"
       ],
       "executableName": "pit-agent",
-      "desktopName": "pit-agent",
+      "executableArgs": [],
       "icon": "build/icons",
       "category": "Development"
     },
