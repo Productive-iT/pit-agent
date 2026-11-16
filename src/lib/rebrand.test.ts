@@ -35,6 +35,7 @@ describe('PIT Agent identity', () => {
     expect(packageJson.build.publish).toMatchObject({ provider: 'github', owner: 'Productive-iT', repo: 'pit-agent' })
     expect(packageJson.build.appId).toBe('com.vd.agent')
     expect(packageJson.name).toBe('vd-agent')
+    expect(packageJson.desktopName).toBe('pit-agent.desktop')
     expect(packageJson.build.executableName).toBe('pit-agent')
     expect(packageJson.build.linux.executableName).toBe('pit-agent')
     expect(packageJson.build.linux.desktopName).toBeUndefined()
