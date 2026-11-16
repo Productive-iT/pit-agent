@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
 import type { McpServerConfig, Settings, TeamPreset, TeamTokenBudget } from '../types'
-import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL } from '../lib/brand'
+import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL, supportDonateHref } from '../lib/brand'
 import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
 import { SETTINGS_PAGES, searchSettings, type SettingsPage, type SettingsSearchItem } from '../lib/settingsNavigation'
@@ -216,7 +216,8 @@ export default function SettingsPanel() {
 
   addRow(rows, 'Help/Docs', 'Help', 'Documentation', 'Read setup, security, privacy, and usage guides.', <a href={REPO_URL + '/blob/main/README.md'} target="_blank" rel="noopener noreferrer">Open docs ↗</a>)
   addRow(rows, 'Help/Docs', 'Help', 'Keyboard shortcuts', 'Open the command palette to see available actions.', <button onClick={() => useStore.getState().toggleCommandPalette()}>Open palette</button>)
-  addRow(rows, 'Help/Docs', 'About', `About ${APP_NAME}`, `Version ${APP_VERSION}.`, <div aria-label={`About ${APP_NAME}`}>Built by Productive IT. {COPYRIGHT}<div className="pit-settings-links"><a href={AUTHOR_URL} target="_blank" rel="noopener noreferrer">Author ↗</a><a href={REPO_URL} target="_blank" rel="noopener noreferrer">Repository ↗</a><a href={LICENSE_URL} target="_blank" rel="noopener noreferrer">License ↗</a></div></div>)
+  const supportHref = supportDonateHref()
+  addRow(rows, 'Help/Docs', 'About', `About ${APP_NAME}`, `Version ${APP_VERSION}.`, <div aria-label={`About ${APP_NAME}`}>Built by Productive IT. {COPYRIGHT}<div className="pit-settings-links"><a href={AUTHOR_URL} target="_blank" rel="noopener noreferrer">Author ↗</a><a href={REPO_URL} target="_blank" rel="noopener noreferrer">Repository ↗</a><a href={LICENSE_URL} target="_blank" rel="noopener noreferrer">License ↗</a>{supportHref ? <a href={supportHref} target="_blank" rel="noopener noreferrer">Support {APP_NAME} ↗</a> : null}</div></div>)
 
   const results = searchSettings(rows, query)
   const visiblePages = useMemo(() => query.trim() ? SETTINGS_PAGES.filter((candidate) => results.some((item) => item.page === candidate) || candidate.toLocaleLowerCase().includes(query.toLocaleLowerCase())) : SETTINGS_PAGES, [query, results])

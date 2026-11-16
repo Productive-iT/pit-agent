@@ -174,6 +174,20 @@ describe('SettingsPanel — provider onboarding', () => {
     expect(screen.getByText(/Version/)).toBeInTheDocument()
   })
 
+  it('hides the Support PIT Agent link while SUPPORT_URL is empty', () => {
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Help/Docs' }))
+    expect(screen.queryByRole('link', { name: /Support PIT Agent/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Author/ })).toBeInTheDocument()
+  })
+
+  it('hides the Support PIT Agent link while SUPPORT_URL is empty', () => {
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Help/Docs' }))
+    expect(screen.queryByRole('link', { name: /Support PIT Agent/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Author/ })).toBeInTheDocument()
+  })
+
   it('shows first-run key guidance when only local providers are configured', () => {
     useStore.getState().setSettings({ ...useStore.getState().settings, providers: [
       { id: 'ollama', name: 'Ollama', apiKey: '', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5-coder:7b' },

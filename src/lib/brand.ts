@@ -14,5 +14,19 @@ export const AUTHOR_NAME = 'Productive IT'
 export const AUTHOR_URL = 'https://virender.in'
 export const REPO_URL = 'https://github.com/Productive-iT/pit-agent'
 export const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`
+/** Optional support page URL from product config. Empty hides the About link; no payment or tracking code is bundled. */
+export const SUPPORT_URL = ''
 export const COPYRIGHT = `© 2025-2026 ${COMPANY_NAME}. All rights reserved.`
 export const CREDIT_LINE = `${APP_NAME} by ${COMPANY_NAME} - ${AUTHOR_URL}`
+
+export function supportDonateHref(url: string = SUPPORT_URL): string | null {
+  const trimmed = String(url || '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
