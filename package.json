@@ -1,6 +1,7 @@
 {
   "name": "vd-agent",
   "productName": "PIT Agent",
+  "desktopName": "pit-agent.desktop",
   "version": "1.3.0",
   "type": "module",
   "private": true,
