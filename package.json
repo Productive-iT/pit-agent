@@ -156,11 +156,22 @@
       "output": "release",
       "buildResources": "build"
     },
+    "asar": true,
+    "electronLanguages": [
+      "en-US"
+    ],
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
       "node_modules/typescript/**/*",
-      "node_modules/node-llama-cpp/**/*"
+      "node_modules/node-llama-cpp/**/*",
+      "!**/*.{map,md}",
+      "!**/docs/**",
+      "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
+      "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples,docs}",
+      "!**/node_modules/*.d.ts",
+      "!**/node_modules/.bin",
+      "!**/{.DS_Store,.git,.hg,.svn,CVS,RCS,SCCS,.gitignore,.gitattributes}"
     ],
     "asarUnpack": [
       "node_modules/node-pty/prebuilds/**/spawn-helper",
