@@ -44,7 +44,7 @@ import { closeBrowserSessions } from './browserTool'
 import { appendDiagnosticsLog } from './diagnostics'
 import { SingleIdeWindow } from './ideWindow'
 import { SharedStateStore } from './sharedState'
-import { stableUserDataPath, userDataOverride } from './userDataPath'
+import { LEGACY_USER_DATA_FOLDER, USER_DATA_FOLDER, migrateLegacyUserData, stableUserDataPath, userDataOverride } from './userDataPath'
 import { APP_NAME } from '../shared/brand'
 import { isSafeWorkspaceFile, nextQaDialogChoice, type UnsavedChoice } from './windowClose'
 import type { SharedAppState } from '../src/types'
@@ -54,8 +54,20 @@ import { loadRuntimeSettings } from './handlers/settings'
 
 // package.json has "type": "module", so the main bundle is ESM and has no CommonJS __dirname.
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+app.setName(APP_NAME)
 const qaUserData = userDataOverride()
-app.setPath('userData', qaUserData || stableUserDataPath(app.getPath('appData')))
+const appDataPath = app.getPath('appData')
+const userDataMigration = qaUserData ? { status: 'skipped' as const, reason: 'same-path' as const } : migrateLegacyUserData(appDataPath)
+app.setPath('userData', qaUserData || stableUserDataPath(appDataPath))
+if (userDataMigration.status === 'migrated') {
+  const message = `${APP_NAME}: migrated userData from "${LEGACY_USER_DATA_FOLDER}" to "${USER_DATA_FOLDER}" (legacy folder kept)`
+  console.info(message)
+  try {
+    appendDiagnosticsLog(app.getPath('userData'), { source: 'main', severity: 'info', message })
+  } catch {
+    // Migration logging must never block startup.
+  }
+}
 const APP_USER_MODEL_ID = 'com.vd.agent'
 // Preserve the existing electron-builder appId so Windows groups the PIT icon
 // correctly in the taskbar and Alt+Tab switcher.

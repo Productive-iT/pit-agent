@@ -76,7 +76,7 @@ export function registerDiagnosticsHandlers() {
       })
       const chosen = await dialog.showSaveDialog({
         title: `Export private ${APP_NAME} diagnostics`,
-        defaultPath: `vd-agent-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
+        defaultPath: `pit-agent-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }],
       })
       if (chosen.canceled || !chosen.filePath) return { cancelled: true }
