@@ -16,7 +16,7 @@ PIT Agent is free to download and use under the [PIT Agent License](../LICENSE).
 
 - **Windows**: Windows 10 or 11, 64-bit.
 - **macOS**: macOS 10.15 or later. Builds are made for the architecture of the machine that built them. Apple Silicon files end in `-arm64`.
-- **Linux**: 64-bit distribution that can run an AppImage, or Debian/Ubuntu for the `.deb`.
+- **Linux**: 64-bit distribution that can run an AppImage, or Debian/Ubuntu for the `.deb`. The AppImage needs the host **`fuse`** package (`libfuse2` plus the `fusermount` helper). Chromium's sandbox relies on **unprivileged user namespaces**; do not launch with `--no-sandbox`.
 - An internet connection for cloud AI providers, or a local model server such as Ollama.
 
 ## Download
@@ -56,7 +56,7 @@ If the hashes don't match, delete the file and download it again from the Releas
 - **Windows installer**: run `PIT Agent Setup <version>.exe`, accept the license, and choose an install folder. Installing for just yourself does not need administrator rights.
 - **Windows portable**: put `PIT Agent <version>.exe` anywhere and run it.
 - **macOS**: open the `.dmg` and drag **PIT Agent** into **Applications**.
-- **Linux AppImage**: `chmod +x "PIT Agent-<version>.AppImage"`, then run it. On Ubuntu 22.04 and later you may need `sudo apt install libfuse2`.
+- **Linux AppImage**: install the host FUSE stack first (`sudo apt install fuse` on Debian/Ubuntu; that provides `libfuse2` and `fusermount`), then `chmod +x "PIT Agent-<version>.AppImage"` and run it as a normal user. The packaged `chrome-sandbox` binary is not SUID; the app expects unprivileged user namespaces. Do **not** pass `--no-sandbox`.
 - **Linux .deb**: `sudo apt install ./vd-agent_<version>_amd64.deb`
 
 ## What The Installer Includes
@@ -128,12 +128,12 @@ Uninstalling leaves your user data in place. To remove chats, settings, and stor
 
 ### Prerequisites
 
-- **Node.js 22.19 or newer** and npm. Node.js 20 is not supported. The install pins `undici` 8 (a security override, also required by the test runner), and that release requires Node.js 22.19+.
+- **Node.js 22.19 or newer** and npm (`package.json` `engines.node` is `>=22.19.0`; CI uses Node.js 24). Node.js 20 is not supported. The install pins `undici` 8 (a security override, also required by the test runner), and that release requires Node.js 22.19+.
 - **git**
 - Native build tools for `node-pty`, which powers the terminal:
   - Windows: Visual Studio Build Tools with the "Desktop development with C++" workload, and Python 3
   - macOS: Xcode Command Line Tools (`xcode-select --install`)
-  - Linux: `build-essential` and `python3`
+  - Linux: `build-essential` and `python3` (AppImage packaging also needs the host `fuse` package when you run the built AppImage)
 
 `node-pty`'s install script checks for a prebuild and otherwise compiles with `node-gyp` (`node scripts/prebuild.js || node-gyp rebuild`). Windows and macOS ship prebuilds. Linux does not, so install compiles the module and the tools above have to be present.
 

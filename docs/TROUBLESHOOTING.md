@@ -13,7 +13,8 @@
 |---------|-----|
 | Windows: "Windows protected your PC" | The build is unsigned. If it came from the official Releases page and the checksum matches, click **More info → Run anyway**. See [INSTALL.md](./INSTALL.md#first-launch-warnings). |
 | macOS: "developer cannot be verified" | Right-click the app and choose **Open**, or use **System Settings → Privacy & Security → Open Anyway**. |
-| Linux: AppImage won't start | `chmod +x` the file. On Ubuntu 22.04 and later, `sudo apt install libfuse2`. |
+| Linux: AppImage won't start | `chmod +x` the file. Install the host `fuse` package (`libfuse2` + `fusermount`; on Debian/Ubuntu: `sudo apt install fuse`). Do not use `--no-sandbox`; the Chromium sandbox needs unprivileged user namespaces. |
+| Linux: `fuse: failed to exec fusermount` | `libfuse2` alone is not enough. Install `fuse` so `/usr/bin/fusermount` exists, then retry as a non-root user. |
 | Window is blank | Open DevTools with `Ctrl+Shift+I` (`Cmd+Option+I` on macOS) and check the Console for errors. |
 | Start fresh | Quit the app and rename the user data folder (`%APPDATA%\VD Agent`, `~/Library/Application Support/VD Agent`, or `~/.config/VD Agent`). This resets settings, keys, and chats. |
 

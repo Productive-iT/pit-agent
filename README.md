@@ -62,6 +62,8 @@ Settings now has a searchable left navigation with General, Appearance, Agents, 
 
 The product is branded PIT Agent, while the existing `VD Agent` user-data folder remains the stable upgrade location so existing chats, settings, and keys are preserved.
 
+**Linux AppImage notes:** install the host `fuse` package (`libfuse2` + `fusermount`), run as a normal user, and keep Chromium's sandbox enabled (unprivileged user namespaces; no `--no-sandbox`). Building from source or packaging requires **Node.js >= 22.19**. Details: [docs/INSTALL.md](./docs/INSTALL.md).
+
 2. Optional but recommended: check the file against `SHA256SUMS.txt` from the same release. See [verify your download](./docs/INSTALL.md#verify-your-download).
 3. Install and launch it. If Windows SmartScreen or macOS Gatekeeper warns about an unsigned build, see [first launch](./docs/INSTALL.md#first-launch-warnings).
 
