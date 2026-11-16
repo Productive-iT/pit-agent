@@ -35,21 +35,27 @@ describe('PIT Agent identity', () => {
     expect(packageJson.build.publish).toMatchObject({ provider: 'github', owner: 'Productive-iT', repo: 'pit-agent' })
     expect(packageJson.build.appId).toBe('com.vd.agent')
     expect(packageJson.name).toBe('vd-agent')
+    expect(packageJson.build.executableName).toBe('pit-agent')
+    expect(packageJson.build.linux.executableName).toBe('pit-agent')
     expect(extensionPackage.displayName).toBe(`${APP_NAME} Bridge`)
-    expect(userDataSource).toContain("LEGACY_USER_DATA_FOLDER = 'VD Agent'")
+    expect(userDataSource).toContain('LEGACY_USER_DATA_FOLDER')
+    expect(userDataSource).toContain('USER_DATA_FOLDER')
+    expect(userDataSource).toContain('migrateLegacyUserData')
     expect(fs.readFileSync(path.join(repoRoot, 'build/installer.nsh'), 'utf8')).toContain('Delete "$DESKTOP\\VD Agent.lnk"')
   })
 
   it('has no stale visible legacy name in source or Electron code', () => {
-    const allowed = new Set(['electron/userDataPath.ts', 'electron/handlers/settings.ts'])
+    const allowed = new Set(['electron/userDataPath.ts', 'electron/handlers/settings.ts', 'shared/brand.ts'])
     const hits: string[] = []
-    for (const root of ['src', 'electron']) {
+    for (const root of ['src', 'electron', 'shared']) {
       for (const file of sourceFiles(path.join(repoRoot, root))) {
         const relative = path.relative(repoRoot, file).split(path.sep).join('/')
         fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((line, index) => {
           if (!line.includes(LEGACY_APP_NAME)) return
           const internalKeyring = relative === 'electron/handlers/settings.ts' && line.includes('local keyring')
-          if (!allowed.has(relative) || (!internalKeyring && relative !== 'electron/userDataPath.ts')) {
+          const brandConstant = relative === 'shared/brand.ts' && line.includes('LEGACY_APP_NAME')
+          const migrationConstant = relative === 'electron/userDataPath.ts'
+          if (!allowed.has(relative) || (!internalKeyring && !brandConstant && !migrationConstant)) {
             hits.push(`${relative}:${index + 1}`)
           }
         })

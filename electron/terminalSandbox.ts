@@ -103,7 +103,7 @@ export function prepareSandbox(policy: TerminalSandboxPolicy, command: string, d
   if (backend.backend === 'sandbox-exec') return { command: buildMac({ ...policy, workspace, tempDir }, command), ...base }
   return { command, ...base }
 }
-export function defaultSandboxTemp(): string { return path.join(os.tmpdir(), 'vd-agent-sandbox') }
+export function defaultSandboxTemp(): string { return path.join(os.tmpdir(), 'pit-agent-sandbox') }
 
 export function cleanupSandboxContainers(): void {
   if (!commandExists('docker')) return

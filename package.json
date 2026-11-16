@@ -145,6 +145,7 @@
     "forceCodeSigning": false,
     "appId": "com.vd.agent",
     "productName": "PIT Agent",
+    "executableName": "pit-agent",
     "electronUpdaterCompatibility": ">=2.16",
     "publish": {
       "provider": "github",
@@ -223,6 +224,8 @@
         "AppImage",
         "deb"
       ],
+      "executableName": "pit-agent",
+      "desktopName": "pit-agent",
       "icon": "build/icons",
       "category": "Development"
     },
