@@ -67,7 +67,7 @@ async function runUpdateCheck(): Promise<UpdateStatus> {
     try {
       await downloadPromise
     } catch (err: any) {
-      // error event already published; keep status and rethrow only for logging callers
+      // error event already published; log and keep that status for the caller
       logUpdaterEvent('error', err?.message || String(err))
     }
   }
@@ -84,8 +84,6 @@ export function registerUpdateHandlers(getWindows: () => BrowserWindow[]) {
     initialized = true
     const autoUpdater = updater()
     autoUpdater.logger = createUpdaterLogger()
-    // First installs have no cached installer.exe for differential reuse; full download is reliable.
-    autoUpdater.disableDifferentialDownload = true
     configureUpdateFeed()
     autoUpdater.autoDownload = true
     autoUpdater.autoInstallOnAppQuit = true

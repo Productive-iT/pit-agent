@@ -99,8 +99,8 @@ describe('updater handler', () => {
     )
   })
 
-  it('disables differential download so missing installer.exe cache cannot stall the flow', () => {
-    expect(mocks.autoUpdater.disableDifferentialDownload).toBe(true)
+  it('leaves differential download enabled (electron-updater falls back to full download)', () => {
+    expect(mocks.autoUpdater.disableDifferentialDownload).toBe(false)
     expect(mocks.setFeedURL).toHaveBeenCalledWith({ provider: 'generic', url: 'https://example.test/feed/' })
   })
 })
