@@ -201,7 +201,7 @@ export default function SettingsPanel() {
 
   addRow(rows, 'Updates', 'Release feed', 'Check after launch', 'Opt in to verified release update checks.', toggle('autoUpdate', 'Check for verified release updates after launch'))
   addRow(rows, 'Updates', 'Release feed', 'Update channel', 'Stable by default; beta is opt in.', select('updateChannel', 'Update channel', settings.updateChannel === 'beta' ? 'beta' : 'stable', [['stable', 'Stable'], ['beta', 'Beta']]))
-  addRow(rows, 'Updates', 'Release feed', 'Application updates', updateStatus?.message || 'Updates have not been checked.', <button onClick={() => { void window.api.checkForUpdates().then(setUpdateStatus) }}>Check now</button>)
+  addRow(rows, 'Updates', 'Release feed', 'Application updates', updateStatus?.message || 'Updates have not been checked.', <div className="pit-settings-inline-actions"><button onClick={() => { void window.api.checkForUpdates().then(setUpdateStatus) }}>Check now</button>{updateStatus?.state === 'downloaded' ? <button onClick={() => { void window.api.installUpdate().then((result) => { if ('error' in result && result.error) setUpdateStatus({ state: 'error', message: result.error }) }) }}>Restart to install</button> : null}</div>)
 
   addRow(rows, 'Privacy & Logs', 'Privacy', 'Telemetry', 'No telemetry is transmitted by this build. Off by default.', toggle('telemetryEnabled', 'Telemetry'))
   addRow(rows, 'Privacy & Logs', 'Privacy', 'API key storage', 'Keys are accepted only with secure OS credential storage and are never displayed.', <span>OS credential store</span>)
