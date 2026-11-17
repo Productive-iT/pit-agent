@@ -58,6 +58,27 @@ export function isPathOutsideWorkspace(workspace: string, target: string): boole
   const relative = path.relative(path.resolve(workspace), path.resolve(target))
   return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)
 }
+/** True when a shell redirect/out-file target escapes the workspace/temp (or sandbox mounts). */
+export function redirectTargetsOutsideWorkspace(
+  command: string,
+  workspace: string,
+  tempDir: string,
+  isolatedBackend: boolean,
+): boolean {
+  const absoluteTargets = command.match(/(?:>|>>|set-content|out-file)\s*["']?([A-Za-z]:\\[^"'\s]+|\/[A-Za-z0-9._/-][^\s"']*)/ig)
+    ?.map((value) => value.replace(/^(?:>|>>|set-content|out-file)\s*["']?/i, '')) || []
+  if (!absoluteTargets.length) return false
+  const normalizedWorkspace = path.resolve(workspace).toLowerCase().replace(/[\\/]$/, '')
+  const normalizedTemp = path.resolve(tempDir).toLowerCase().replace(/[\\/]$/, '')
+  return absoluteTargets.some((target) => {
+    const normalized = target.toLowerCase().replace(/[\\/;]+$/g, '')
+    if (isolatedBackend && (normalized === '/workspace' || normalized.startsWith('/workspace/') || normalized === '/tmp' || normalized.startsWith('/tmp/'))) {
+      return false
+    }
+    return !normalized.startsWith(normalizedWorkspace) && !normalized.startsWith(normalizedTemp)
+  })
+}
+
 function shellQuote(value: string): string { return `'${value.replace(/'/g, `'"'"'`)}'` }
 function wslPath(value: string): string {
   const normalized = path.win32.normalize(value).replace(/\\/g, '/')
@@ -91,10 +112,12 @@ export function prepareSandbox(policy: TerminalSandboxPolicy, command: string, d
   const tempDir = path.resolve(policy.tempDir)
   if (!fs.existsSync(workspace)) return { error: 'Sandbox workspace is unavailable.' }
   if (!fs.existsSync(tempDir)) { try { fs.mkdirSync(tempDir, { recursive: true }) } catch { return { error: 'Sandbox temporary directory is unavailable.' } } }
-  const absoluteTargets = command.match(/(?:>|>>|set-content|out-file)\s*["']?([A-Za-z]:\\[^"'\s]+|\/[A-Za-z0-9._-][^\s"']*)/ig)?.map((value) => value.replace(/^(?:>|>>|set-content|out-file)\s*["']?/i, '')) || []
-  const normalizedWorkspace = workspace.toLowerCase().replace(/[\\/]$/, '')
-  const normalizedTemp = tempDir.toLowerCase().replace(/[\\/]$/, '')
-  if (absoluteTargets.some((target) => { const normalized = target.toLowerCase().replace(/[\\/]$/, ''); return !normalized.startsWith(normalizedWorkspace) && !normalized.startsWith(normalizedTemp) })) return { error: 'Workspace-only policy blocked a path outside the workspace.' }
+  // Best-effort redirect/path guard. Isolated backends remount the workspace at /workspace
+  // and temp at /tmp, so those container paths are allowed; host absolute paths still must
+  // stay under the real workspace/temp directories.
+  if (redirectTargetsOutsideWorkspace(command, workspace, tempDir, backend.isolated)) {
+    return { error: 'Workspace-only policy blocked a path outside the workspace.' }
+  }
   const base = { cwd: workspace, env: filterTerminalEnv(process.env), backend, isolated: backend.isolated, guardLabel: backend.isolated ? 'os-isolated' as const : 'best-effort' as const, containerName: backend.backend === 'docker' && policy.mode !== 'off' ? policy.containerName : undefined }
   if (policy.mode === 'off') return { command, ...base }
   if (backend.backend === 'bubblewrap') return { command: buildBwrap({ ...policy, workspace, tempDir }, command), ...base }

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { blockedNetworkCommand, detectTerminalSandbox, dockerImageAvailable, filterTerminalEnv, prepareSandbox, type SandboxDetection } from '../terminalSandbox'
+import { blockedNetworkCommand, detectTerminalSandbox, dockerImageAvailable, filterTerminalEnv, prepareSandbox, redirectTargetsOutsideWorkspace, type SandboxDetection } from '../terminalSandbox'
 
 describe('terminal sandbox policy', () => {
   const dockerOnPath = (() => { try { execFileSync('docker', ['version', '--format', '{{.ServerVersion}}'], { stdio: 'ignore' }); return true } catch { return false } })()
@@ -36,6 +36,17 @@ describe('terminal sandbox policy', () => {
     const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pit-sandbox-'))
     const result = prepareSandbox({ workspace: root, tempDir: path.join(root, 'tmp'), network: true, mode: 'prefer' }, 'echo hi > C:\\Users\\Public\\outside.txt', { backend: 'none', available: false, isolated: false, guarantee: 'none' })
     expect(result).toEqual({ error: 'Workspace-only policy blocked a path outside the workspace.' })
+  })
+
+  it('allows isolated-backend redirects into /workspace and /tmp mounts', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pit-sandbox-'))
+    const tempDir = path.join(root, 'tmp')
+    expect(redirectTargetsOutsideWorkspace('echo ok > /workspace/out.txt', root, tempDir, true)).toBe(false)
+    expect(redirectTargetsOutsideWorkspace('echo ok > /tmp/out.txt', root, tempDir, true)).toBe(false)
+    expect(redirectTargetsOutsideWorkspace('echo ok > /home/outside.txt', root, tempDir, true)).toBe(true)
+    const docker = prepareSandbox({ workspace: root, tempDir, network: false, mode: 'prefer', containerName: 'pit-sbx-path-test' }, 'echo ok > /workspace/out.txt', { backend: 'docker', available: true, isolated: true, guarantee: 'docker' })
+    expect(docker).not.toHaveProperty('error')
+    expect((docker as any).command).toContain('/workspace/out.txt')
   })
 
   it('recognizes common network tools', () => {
