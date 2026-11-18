@@ -174,17 +174,13 @@ describe('SettingsPanel — provider onboarding', () => {
     expect(screen.getByText(/Version/)).toBeInTheDocument()
   })
 
-  it('hides the Support PIT Agent link while SUPPORT_URL is empty', () => {
+  it('shows the Support PIT Agent link with the production SUPPORT_URL for external open', () => {
     render(<SettingsPanel />)
     fireEvent.click(screen.getByRole('button', { name: 'Help/Docs' }))
-    expect(screen.queryByRole('link', { name: /Support PIT Agent/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Author/ })).toBeInTheDocument()
-  })
-
-  it('hides the Support PIT Agent link while SUPPORT_URL is empty', () => {
-    render(<SettingsPanel />)
-    fireEvent.click(screen.getByRole('button', { name: 'Help/Docs' }))
-    expect(screen.queryByRole('link', { name: /Support PIT Agent/ })).not.toBeInTheDocument()
+    const support = screen.getByRole('link', { name: /Support PIT Agent/ })
+    expect(support).toHaveAttribute('href', 'https://productiveit.in/support/')
+    expect(support).toHaveAttribute('target', '_blank')
+    expect(support).toHaveAttribute('rel', expect.stringContaining('noopener'))
     expect(screen.getByRole('link', { name: /Author/ })).toBeInTheDocument()
   })
 
