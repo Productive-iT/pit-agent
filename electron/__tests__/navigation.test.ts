@@ -8,6 +8,10 @@ describe('isExternalWebUrl', () => {
     expect(isExternalWebUrl('http://localhost:11434')).toBe(true)
   })
 
+  it('allows the production support URL for shell.openExternal handoff', () => {
+    expect(isExternalWebUrl('https://productiveit.in/support/')).toBe(true)
+  })
+
   it('rejects other schemes and garbage', () => {
     for (const url of ['file:///C:/Windows/System32/calc.exe', 'javascript:alert(1)', 'about:blank', 'ms-settings:', 'not a url', '']) {
       expect(isExternalWebUrl(url)).toBe(false)
