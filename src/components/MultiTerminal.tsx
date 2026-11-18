@@ -271,43 +271,60 @@ export default function MultiTerminal() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* Tab bar */}
-      <div style={{
-        display: 'flex', alignItems: 'center', background: 'var(--bg-secondary)',
-        borderBottom: '1px solid var(--border)', height: 34, flexShrink: 0,
-        overflow: 'auto',
-      }}>
+      <div
+        role="tablist"
+        aria-label="Terminal sessions"
+        style={{
+          display: 'flex', alignItems: 'center', background: 'var(--bg-secondary)',
+          borderBottom: '1px solid var(--border)', height: 34, flexShrink: 0,
+          overflow: 'auto',
+        }}
+      >
         {terminalTabs.map((tab) => (
           <div
             key={tab.id}
-            onClick={() => setActiveTerminalTab(tab.id)}
+            role="presentation"
             style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              padding: '0 12px', height: 34, fontSize: 12, cursor: 'pointer',
+              display: 'flex', alignItems: 'center', gap: 4,
               borderRight: '1px solid var(--border)',
               background: activeTerminalTab === tab.id ? 'var(--terminal-bg)' : 'transparent',
-              color: activeTerminalTab === tab.id ? 'var(--text-primary)' : 'var(--text-secondary)',
-              whiteSpace: 'nowrap',
               borderBottom: activeTerminalTab === tab.id ? '2px solid var(--accent)' : '2px solid transparent',
             }}
           >
-            <span style={{
-              width: 6, height: 6, borderRadius: '50%',
-              background: 'var(--success)',
-            }} />
-            {tab.name}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTerminalTab === tab.id}
+              aria-label={tab.name}
+              onClick={() => setActiveTerminalTab(tab.id)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 6,
+                padding: '0 8px 0 12px', height: 34, fontSize: 12, cursor: 'pointer',
+                background: 'transparent', border: 0,
+                color: activeTerminalTab === tab.id ? 'var(--text-primary)' : 'var(--text-secondary)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span aria-hidden="true" style={{
+                width: 6, height: 6, borderRadius: '50%',
+                background: 'var(--success)',
+              }} />
+              {tab.name}
+            </button>
             {terminalTabs.length > 1 && (
-              <span
+              <button
+                type="button"
+                aria-label={`Close ${tab.name}`}
                 onClick={(e) => handleCloseTab(e, tab.id)}
-                style={{ fontSize: 14, opacity: 0.4, padding: '0 2px', borderRadius: 3 }}
-                onMouseEnter={(e) => { e.currentTarget.style.opacity = '1' }}
-                onMouseLeave={(e) => { e.currentTarget.style.opacity = '0.4' }}
+                style={{ fontSize: 14, opacity: 0.55, padding: '0 8px 0 2px', borderRadius: 3, border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', height: 34 }}
               >
                 ×
-              </span>
+              </button>
             )}
           </div>
         ))}
         <button
+          type="button"
           onClick={handleAddTab}
           style={{
             height: 34, padding: '0 10px', background: 'transparent',
@@ -315,6 +332,7 @@ export default function MultiTerminal() {
             fontSize: 16,
           }}
           title="New Terminal"
+          aria-label="New Terminal"
         >
           +
         </button>

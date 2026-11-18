@@ -159,6 +159,7 @@ export default function CommandPalette() {
 
   return (
     <div
+      role="presentation"
       style={{
         position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
         background: 'var(--overlay-scrim)', zIndex: 1000,
@@ -166,15 +167,20 @@ export default function CommandPalette() {
       }}
       onClick={(e) => { if (e.target === e.currentTarget) setShowCommandPalette(false) }}
     >
-      <div style={{
-        width: 560, maxHeight: 440, display: 'flex', flexDirection: 'column',
-        background: 'var(--bg-secondary)', border: '1px solid var(--border)',
-        borderRadius: 12, overflow: 'hidden',
-        boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
-      }}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={mode === 'files' ? 'File search' : 'Command palette'}
+        style={{
+          width: 560, maxHeight: 440, display: 'flex', flexDirection: 'column',
+          background: 'var(--bg-secondary)', border: '1px solid var(--border)',
+          borderRadius: 12, overflow: 'hidden',
+          boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
+        }}
+      >
         {/* Search bar */}
         <div style={{ display: 'flex', alignItems: 'center', padding: '12px 16px', gap: 10, borderBottom: '1px solid var(--border)' }}>
-          <span style={{ fontSize: 16, color: 'var(--text-muted)' }}>
+          <span style={{ fontSize: 16, color: 'var(--text-muted)' }} aria-hidden="true">
             {mode === 'files' ? '📁' : '⚡'}
           </span>
           <input
@@ -182,6 +188,7 @@ export default function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
+            aria-label={mode === 'files' ? 'Search files' : 'Search commands'}
             placeholder={mode === 'files' ? 'Search files...' : 'Type a command...'}
             style={{
               flex: 1, background: 'transparent', border: 'none', outline: 'none',

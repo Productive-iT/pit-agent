@@ -15,7 +15,7 @@
  * - File icons by extension
  * - Hidden files and node_modules filtered
  */
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useStore } from '../store'
 import type { FileEntry } from '../types'
 
@@ -34,6 +34,20 @@ export default function FileBrowser() {
   const [renaming, setRenaming] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [filterQuery, setFilterQuery] = useState('')
+  const contextMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!contextMenu) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setContextMenu(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    contextMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [contextMenu])
 
   const openFolder = useCallback(async () => {
     try {
@@ -147,11 +161,11 @@ export default function FileBrowser() {
       <div className="panel-header" style={{ minHeight: 40, padding: '8px 12px' }}>
         <h2 style={{ fontSize: 13 }}>📂 Files</h2>
         <div style={{ display: 'flex', gap: 4 }}>
-          <button className="btn btn-sm" onClick={handleNewFile} title="New File">+</button>
-          <button className="btn btn-sm" onClick={handleNewFolder} title="New Folder">📁+</button>
+          <button className="btn btn-sm" onClick={handleNewFile} title="New File" aria-label="New File">+</button>
+          <button className="btn btn-sm" onClick={handleNewFolder} title="New Folder" aria-label="New Folder">📁+</button>
           <button className="btn btn-sm btn-primary" onClick={openFolder}>Open</button>
           {currentDirectory !== workspacePath && (
-            <button className="btn btn-sm" onClick={navigateUp}>⬆</button>
+            <button className="btn btn-sm" onClick={navigateUp} title="Go up" aria-label="Go up">⬆</button>
           )}
         </div>
       </div>
@@ -173,6 +187,7 @@ export default function FileBrowser() {
           <input
             className="input"
             placeholder="Filter files..."
+            aria-label="Filter files"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
             style={{ width: '100%', fontSize: 11, padding: '3px 6px' }}
@@ -195,7 +210,17 @@ export default function FileBrowser() {
             .map((f) => (
             <div
               key={f.path}
+              role="button"
+              tabIndex={0}
+              aria-label={f.isDirectory ? `Folder ${f.name}` : `File ${f.name}`}
               onClick={() => f.isDirectory ? handleDirClick(f) : openFile(f.path)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  if (f.isDirectory) handleDirClick(f)
+                  else openFile(f.path)
+                }
+              }}
               onContextMenu={(e) => handleContextMenu(e, f)}
               className="file-tree-item"
               style={{
@@ -229,30 +254,23 @@ export default function FileBrowser() {
       {/* Context menu */}
       {contextMenu && (
         <>
-          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999 }} onClick={() => setContextMenu(null)} />
-          <div style={{
-            position: 'fixed', left: contextMenu.x, top: contextMenu.y,
-            background: 'var(--bg-secondary)', border: '1px solid var(--border)',
-            borderRadius: 8, padding: '4px 0', minWidth: 160, zIndex: 1000,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
-          }}>
-            <div onClick={() => { openFile(contextMenu.file.path); setContextMenu(null) }} style={{ padding: '6px 12px', cursor: 'pointer', fontSize: 12, display: 'flex', gap: 8 }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-tertiary)' }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-            >📄 Open</div>
-            <div onClick={() => handleRename(contextMenu.file)} style={{ padding: '6px 12px', cursor: 'pointer', fontSize: 12, display: 'flex', gap: 8 }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-tertiary)' }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-            >✏️ Rename</div>
-            <div onClick={() => window.api.showItemInFolder(contextMenu.file.path)} style={{ padding: '6px 12px', cursor: 'pointer', fontSize: 12, display: 'flex', gap: 8 }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-tertiary)' }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-            >📁 Show in Explorer</div>
-            <div style={{ height: 1, background: 'var(--border)', margin: '2px 0' }} />
-            <div onClick={() => handleDelete(contextMenu.file)} style={{ padding: '6px 12px', cursor: 'pointer', fontSize: 12, color: 'var(--error)', display: 'flex', gap: 8 }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-tertiary)' }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-            >🗑️ Delete</div>
+          <button type="button" aria-label="Dismiss file context menu" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999, border: 0, background: 'transparent', padding: 0, cursor: 'default' }} onClick={() => setContextMenu(null)} />
+          <div
+            ref={contextMenuRef}
+            role="menu"
+            aria-label={`Actions for ${contextMenu.file.name}`}
+            style={{
+              position: 'fixed', left: contextMenu.x, top: contextMenu.y,
+              background: 'var(--bg-secondary)', border: '1px solid var(--border)',
+              borderRadius: 8, padding: '4px 0', minWidth: 160, zIndex: 1000,
+              boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+            }}
+          >
+            <button type="button" role="menuitem" onClick={() => { openFile(contextMenu.file.path); setContextMenu(null) }} style={{ display: 'flex', width: '100%', gap: 8, padding: '6px 12px', border: 0, background: 'transparent', color: 'inherit', fontSize: 12, cursor: 'pointer', textAlign: 'left' }}>📄 Open</button>
+            <button type="button" role="menuitem" onClick={() => handleRename(contextMenu.file)} style={{ display: 'flex', width: '100%', gap: 8, padding: '6px 12px', border: 0, background: 'transparent', color: 'inherit', fontSize: 12, cursor: 'pointer', textAlign: 'left' }}>✏️ Rename</button>
+            <button type="button" role="menuitem" onClick={() => { window.api.showItemInFolder(contextMenu.file.path); setContextMenu(null) }} style={{ display: 'flex', width: '100%', gap: 8, padding: '6px 12px', border: 0, background: 'transparent', color: 'inherit', fontSize: 12, cursor: 'pointer', textAlign: 'left' }}>📁 Show in Explorer</button>
+            <div style={{ height: 1, background: 'var(--border)', margin: '2px 0' }} role="separator" />
+            <button type="button" role="menuitem" onClick={() => handleDelete(contextMenu.file)} style={{ display: 'flex', width: '100%', gap: 8, padding: '6px 12px', border: 0, background: 'transparent', color: 'var(--error)', fontSize: 12, cursor: 'pointer', textAlign: 'left' }}>🗑️ Delete</button>
           </div>
         </>
       )}

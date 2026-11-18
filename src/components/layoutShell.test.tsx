@@ -70,6 +70,16 @@ describe('layout shell controls', () => {
     expect(onSettings).toHaveBeenCalledWith(expect.objectContaining({ responseEffort: 'high' }))
   })
 
+  it('closes the model picker on Escape and returns focus to the trigger', async () => {
+    render(<ComposerControls settings={settings} activeProvider={settings.providers[0]} availableModels={['cloud-balanced']} modelOverride={null} onModelOverride={vi.fn()} onSettings={vi.fn()} />)
+    const trigger = screen.getByRole('button', { name: /Auto model|cloud-balanced/ })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('dialog', { name: 'Model picker' })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Model picker' })).not.toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
   it('shows the persisted paid OpenRouter model alongside discovered free models', () => {
     const paidSettings: Settings = {
       ...settings,

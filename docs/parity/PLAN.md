@@ -86,6 +86,15 @@ Acceptance: users can understand resource use and update provenance, with reprod
   `https://productiveit.in/downloads/pit-agent/`; `VD_AGENT_UPDATE_URL` remains
   an explicit override. A loopback fixture verifies `1.2.0` metadata moving to
   `1.2.1-test` for Windows, macOS and Linux metadata names.
+- Accessibility (keyboard / labels / focus): icon-only controls and filter inputs
+  gained `aria-label`s; file tree rows and terminal tabs are keyboard-reachable;
+  shared `attachDialogFocus` covers Escape, Tab wrap, and focus return for the
+  model picker, prerequisite setup, and scheduled-task approval overlays;
+  global `:focus-visible` rings use `--focus-ring`. Unit coverage for Escape /
+  focus return is in `layoutShell.test.tsx`, `components.test.tsx`, and
+  `dialogFocus.test.ts`.
+- Accessibility (NOT CHECKED): full automated contrast sweep across every theme
+  token pair; screen-reader / VoiceOver / Narrator pass; macOS VoiceOver.
 - Signing: still MISSING by design. `docs/parity/SIGNING.md` and the existing
   preflight document the environment hooks, but no certificate or notarization
   account is supplied and unsigned builds remain the default.

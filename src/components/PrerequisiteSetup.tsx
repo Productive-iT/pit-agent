@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store'
+import { attachDialogFocus } from '../lib/dialogFocus'
 import {
   canDownloadInstaller,
   canOpenOfficialInstaller,
@@ -28,6 +29,7 @@ export default function PrerequisiteSetup() {
   const [progress, setProgress] = useState<Partial<Record<SetupItemId, ItemProgress>>>({})
   const [busyId, setBusyId] = useState<SetupItemId | null>(null)
   const [skipError, setSkipError] = useState('')
+  const dialogRef = useRef<HTMLDivElement>(null)
   const items = useMemo(() => createSetupItems(consent, completed, definitions), [completed, consent, definitions])
 
   useEffect(() => {
@@ -51,9 +53,7 @@ export default function PrerequisiteSetup() {
     return typeof cleanup === 'function' ? cleanup : undefined
   }, [])
 
-  if (settings.setupChecklistDismissed || !settings.providers.length) return null
-
-  const skip = async (customize = false) => {
+  const skip = useCallback(async (customize = false) => {
     const next = { ...settings, setupChecklistDismissed: true }
     const saved = await window.api.saveSettings(next)
     if ('error' in saved) {
@@ -65,7 +65,18 @@ export default function PrerequisiteSetup() {
       requestAdvancedSettings(true)
       setActivePanel('settings')
     }
-  }
+  }, [settings, setSettings, requestAdvancedSettings, setActivePanel])
+
+  const dialogOpen = !(settings.setupChecklistDismissed || !settings.providers.length)
+  const onCloseRef = useRef(() => { void skip() })
+  onCloseRef.current = () => { void skip() }
+
+  useEffect(() => {
+    if (!dialogOpen) return
+    return attachDialogFocus(dialogRef.current, () => onCloseRef.current())
+  }, [dialogOpen])
+
+  if (!dialogOpen) return null
 
   const openOfficial = async (id: SetupItemId) => {
     const item = items.find((candidate) => candidate.id === id)
@@ -103,7 +114,7 @@ export default function PrerequisiteSetup() {
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="setup-title" style={{ position: 'fixed', inset: 0, zIndex: 30, background: 'var(--overlay-scrim)', display: 'grid', placeItems: 'center', padding: 24 }}>
-      <section style={{ maxWidth: 760, width: '100%', maxHeight: '90vh', overflow: 'auto', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 12, padding: 24, boxShadow: '0 20px 80px rgba(0,0,0,.45)' }}>
+      <section ref={dialogRef} style={{ maxWidth: 760, width: '100%', maxHeight: '90vh', overflow: 'auto', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 12, padding: 24, boxShadow: '0 20px 80px rgba(0,0,0,.45)' }}>
         <BrandLogo className="vd-setup-logo" />
         <h2 id="setup-title" style={{ marginTop: 0 }}>Customize {APP_NAME}</h2>
         <p>Skip to use defaults. Model and provider controls, autocomplete, OCR, indexing, update channel and telemetry are in Settings &gt; Advanced. Optional installations below are independent and require explicit consent. Downloads use only the fixed official HTTPS source selected by {APP_NAME}, are kept in the existing app data folder, and are verified before the operating system opens them.</p>

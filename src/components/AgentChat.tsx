@@ -2115,6 +2115,7 @@ export default function AgentChat() {
           <button
             className={`btn btn-sm ${listening ? 'btn-success' : ''}`}
             onClick={startVoiceInput}
+            aria-label={listening ? 'Stop dictation' : 'Dictate prompt'}
             title="Dictate prompt"
             style={{ height: 42, minWidth: 42 }}
           >
@@ -2123,6 +2124,7 @@ export default function AgentChat() {
           <button
             className="btn btn-sm"
             onClick={speakLatestAnswer}
+            aria-label="Read latest answer aloud"
             title="Read latest answer aloud"
             style={{ height: 42, minWidth: 42 }}
           >
@@ -2131,6 +2133,7 @@ export default function AgentChat() {
           <button
             className="btn btn-sm"
             onClick={() => fileInputRef.current?.click()}
+            aria-label="Attach file"
             title="Attach file"
             style={{ height: 42, minWidth: 42 }}
           >

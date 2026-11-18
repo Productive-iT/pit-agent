@@ -551,7 +551,7 @@ export default function CodeEditor() {
                 💾 Save
               </button>
             )}
-            <button className="btn btn-sm" onClick={() => window.api.showItemInFolder(selectedFile)}>
+            <button className="btn btn-sm" onClick={() => window.api.showItemInFolder(selectedFile)} aria-label="Show in Explorer" title="Show in Explorer">
               📁
             </button>
           </div>
