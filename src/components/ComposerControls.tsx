@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ProviderConfig, Settings } from '../types'
 import { getProviderCategory } from '../lib/providers'
+import { attachDialogFocus } from '../lib/dialogFocus'
 
 type ComposerControlsProps = {
   settings: Settings
@@ -27,10 +28,17 @@ export default function ComposerControls({ settings, activeProvider, availableMo
   const [modelOpen, setModelOpen] = useState(false)
   const [budgetTab, setBudgetTab] = useState<Budget>(settings.teamTokenBudget || 'balanced')
   const [source, setSource] = useState<Source>(activeProvider && getProviderCategory(activeProvider) === 'local' ? 'local' : 'cloud')
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const models = useMemo(() => [...new Set([...(activeProvider?.model ? [activeProvider.model] : []), ...availableModels])], [activeProvider?.model, availableModels])
   const visibleModels = models.filter((model) => tierForModel(model) === budgetTab)
   const localProviders = settings.providers.filter((provider) => getProviderCategory(provider) === 'local')
   const cloudProviders = settings.providers.filter((provider) => getProviderCategory(provider) !== 'local')
+
+  useEffect(() => {
+    if (!modelOpen) return
+    return attachDialogFocus(dialogRef.current, () => setModelOpen(false), triggerRef.current)
+  }, [modelOpen])
 
   const changeBudget = (budget: Budget) => {
     setBudgetTab(budget)
@@ -47,11 +55,11 @@ export default function ComposerControls({ settings, activeProvider, availableMo
   return (
     <div className="vd-composer-controls" aria-label="Composer controls">
       <div className="vd-model-picker-wrap">
-        <button className="vd-composer-chip" aria-haspopup="dialog" aria-expanded={modelOpen} onClick={() => setModelOpen((value) => !value)} title="Choose a model budget and model">
-          ✦ {modelOverride || activeProvider?.model || 'Auto model'} <span className="vd-chip-chevron">⌃</span>
+        <button ref={triggerRef} className="vd-composer-chip" aria-haspopup="dialog" aria-expanded={modelOpen} onClick={() => setModelOpen((value) => !value)} title="Choose a model budget and model">
+          ✦ {modelOverride || activeProvider?.model || 'Auto model'} <span className="vd-chip-chevron" aria-hidden="true">⌃</span>
         </button>
         {modelOpen && (
-          <div className="vd-model-popover" role="dialog" aria-label="Model picker">
+          <div ref={dialogRef} className="vd-model-popover" role="dialog" aria-modal="true" aria-label="Model picker">
             <div className="vd-model-popover-title">Choose response model</div>
             <div className="vd-model-tabs" role="tablist" aria-label="Model budgets">
               {budgetLabels.map(([id, label]) => <button key={id} role="tab" aria-selected={budgetTab === id} className={budgetTab === id ? 'active' : ''} onClick={() => changeBudget(id)}>{label}</button>)}
