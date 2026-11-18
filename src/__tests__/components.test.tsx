@@ -325,6 +325,25 @@ describe('PrerequisiteSetup — consent and skip', () => {
     await waitFor(() => expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ setupChecklistDismissed: true })))
   })
 
+  it('keeps focus inside the setup dialog across settings re-renders', async () => {
+    render(<PrerequisiteSetup />)
+    const dialog = screen.getByRole('dialog', { name: /Customize/ })
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    const continueBtn = screen.getByRole('button', { name: /Continue to/ })
+    continueBtn.focus()
+    expect(document.activeElement).toBe(continueBtn)
+
+    act(() => {
+      const current = useStore.getState().settings
+      useStore.getState().setSettings({ ...current, goal: `focus-stability-${Date.now()}` })
+    })
+    await act(async () => { await Promise.resolve() })
+
+    expect(document.activeElement).toBe(continueBtn)
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    expect(useStore.getState().settings.setupChecklistDismissed).not.toBe(true)
+  })
+
   it('opens Advanced without enabling optional settings', async () => {
     vi.mocked(window.api.saveSettings).mockResolvedValueOnce({ success: true })
     render(<PrerequisiteSetup />)

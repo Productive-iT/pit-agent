@@ -30,6 +30,8 @@ export default function ComposerControls({ settings, activeProvider, availableMo
   const [source, setSource] = useState<Source>(activeProvider && getProviderCategory(activeProvider) === 'local' ? 'local' : 'cloud')
   const dialogRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const onCloseRef = useRef(() => setModelOpen(false))
+  onCloseRef.current = () => setModelOpen(false)
   const models = useMemo(() => [...new Set([...(activeProvider?.model ? [activeProvider.model] : []), ...availableModels])], [activeProvider?.model, availableModels])
   const visibleModels = models.filter((model) => tierForModel(model) === budgetTab)
   const localProviders = settings.providers.filter((provider) => getProviderCategory(provider) === 'local')
@@ -37,7 +39,7 @@ export default function ComposerControls({ settings, activeProvider, availableMo
 
   useEffect(() => {
     if (!modelOpen) return
-    return attachDialogFocus(dialogRef.current, () => setModelOpen(false), triggerRef.current)
+    return attachDialogFocus(dialogRef.current, () => onCloseRef.current(), triggerRef.current)
   }, [modelOpen])
 
   const changeBudget = (budget: Budget) => {

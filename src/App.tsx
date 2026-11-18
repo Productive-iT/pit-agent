@@ -37,10 +37,12 @@ type ScheduledApproval = { taskId: string; runId: string; taskName?: string; pro
 
 function ScheduledTaskApprovalOverlay({ request, onDecision }: { request: ScheduledApproval | null; onDecision: (approved: boolean) => void }) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(() => onDecision(false))
+  onCloseRef.current = () => onDecision(false)
   useEffect(() => {
     if (!request) return
-    return attachDialogFocus(dialogRef.current, () => onDecision(false))
-  }, [request, onDecision])
+    return attachDialogFocus(dialogRef.current, () => onCloseRef.current())
+  }, [request])
   if (!request) return null
   return <div className="vd-scheduled-approval-overlay" role="dialog" aria-modal="true" aria-label="Scheduled task approval"><div ref={dialogRef} className="vd-scheduled-approval-card"><h2>Scheduled task approval</h2><strong>{request.taskName || 'Scheduled task'}</strong><p>Review this prompt before it runs through the normal approval policy.</p><pre>{request.prompt}</pre><div className="pit-settings-control"><button onClick={() => onDecision(false)}>Deny</button><button onClick={() => onDecision(true)}>Approve</button></div></div></div>
 }

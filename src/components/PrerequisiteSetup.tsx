@@ -68,11 +68,13 @@ export default function PrerequisiteSetup() {
   }, [settings, setSettings, requestAdvancedSettings, setActivePanel])
 
   const dialogOpen = !(settings.setupChecklistDismissed || !settings.providers.length)
+  const onCloseRef = useRef(() => { void skip() })
+  onCloseRef.current = () => { void skip() }
 
   useEffect(() => {
     if (!dialogOpen) return
-    return attachDialogFocus(dialogRef.current, () => { void skip() })
-  }, [dialogOpen, skip])
+    return attachDialogFocus(dialogRef.current, () => onCloseRef.current())
+  }, [dialogOpen])
 
   if (!dialogOpen) return null
 
