@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { blockedNetworkCommand, detectTerminalSandbox, dockerImageAvailable, filterTerminalEnv, prepareSandbox, redirectTargetsOutsideWorkspace, type SandboxDetection } from '../terminalSandbox'
+import { blockedNetworkCommand, detectTerminalSandbox, dockerImageAvailable, filterTerminalEnv, pathIsInsideRoot, prepareSandbox, redirectTargetsOutsideWorkspace, type SandboxDetection } from '../terminalSandbox'
 
 describe('terminal sandbox policy', () => {
   const dockerOnPath = (() => { try { execFileSync('docker', ['version', '--format', '{{.ServerVersion}}'], { stdio: 'ignore' }); return true } catch { return false } })()
@@ -47,6 +47,27 @@ describe('terminal sandbox policy', () => {
     const docker = prepareSandbox({ workspace: root, tempDir, network: false, mode: 'prefer', containerName: 'pit-sbx-path-test' }, 'echo ok > /workspace/out.txt', { backend: 'docker', available: true, isolated: true, guarantee: 'docker' })
     expect(docker).not.toHaveProperty('error')
     expect((docker as any).command).toContain('/workspace/out.txt')
+  })
+
+  it('rejects sibling path prefixes that share a string prefix without a separator', async () => {
+    // Windows-style roots
+    expect(pathIsInsideRoot('d:\\work\\file.txt', 'd:\\work')).toBe(true)
+    expect(pathIsInsideRoot('d:\\work', 'd:\\work')).toBe(true)
+    expect(pathIsInsideRoot('d:\\work-evil\\x', 'd:\\work')).toBe(false)
+    // POSIX-style roots
+    expect(pathIsInsideRoot('/work/file.txt', '/work')).toBe(true)
+    expect(pathIsInsideRoot('/work', '/work')).toBe(true)
+    expect(pathIsInsideRoot('/work-evil/x', '/work')).toBe(false)
+
+    const parent = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pit-prefix-'))
+    const workspace = path.join(parent, 'work')
+    const sibling = path.join(parent, 'work-evil')
+    const tempDir = path.join(workspace, 'tmp')
+    await fs.promises.mkdir(workspace)
+    await fs.promises.mkdir(sibling)
+    await fs.promises.mkdir(tempDir)
+    expect(redirectTargetsOutsideWorkspace(`echo x > ${path.join(workspace, 'ok.txt')}`, workspace, tempDir, false)).toBe(false)
+    expect(redirectTargetsOutsideWorkspace(`echo x > ${path.join(sibling, 'leak.txt')}`, workspace, tempDir, false)).toBe(true)
   })
 
   it('recognizes common network tools', () => {

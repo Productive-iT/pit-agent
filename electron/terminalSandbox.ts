@@ -58,6 +58,12 @@ export function isPathOutsideWorkspace(workspace: string, target: string): boole
   const relative = path.relative(path.resolve(workspace), path.resolve(target))
   return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)
 }
+/** True when target equals root or is a child path (root + separator), never a sibling prefix match. */
+export function pathIsInsideRoot(target: string, root: string): boolean {
+  if (target === root) return true
+  return target.startsWith(`${root}\\`) || target.startsWith(`${root}/`)
+}
+
 /** True when a shell redirect/out-file target escapes the workspace/temp (or sandbox mounts). */
 export function redirectTargetsOutsideWorkspace(
   command: string,
@@ -75,7 +81,7 @@ export function redirectTargetsOutsideWorkspace(
     if (isolatedBackend && (normalized === '/workspace' || normalized.startsWith('/workspace/') || normalized === '/tmp' || normalized.startsWith('/tmp/'))) {
       return false
     }
-    return !normalized.startsWith(normalizedWorkspace) && !normalized.startsWith(normalizedTemp)
+    return !pathIsInsideRoot(normalized, normalizedWorkspace) && !pathIsInsideRoot(normalized, normalizedTemp)
   })
 }
 
