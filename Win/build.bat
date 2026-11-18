@@ -55,19 +55,11 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-:: Signing: set CSC_LINK (path or base64 of a .pfx) and CSC_KEY_PASSWORD. package.json keeps
-:: win.signAndEditExecutable off for unsigned local builds, so it is switched on here when signing.
+:: Signing: set CSC_LINK / CSC_KEY_PASSWORD (or WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD).
+:: package.json keeps win.signAndEditExecutable off for unsigned local builds.
 echo.
 echo [6/7] Packaging with electron-builder (NSIS installer + portable)...
-set "BUILDER_ARGS=--win --publish never"
-if defined CSC_LINK (
-    echo       Signing with the certificate in CSC_LINK.
-    set "BUILDER_ARGS=%BUILDER_ARGS% --config.win.signAndEditExecutable=true"
-) else (
-    echo       CSC_LINK is not set: this build is UNSIGNED. Do not publish it as an official release.
-    set CSC_IDENTITY_AUTO_DISCOVERY=false
-)
-call npx electron-builder %BUILDER_ARGS%
+call node scripts\run-electron-builder-win.mjs
 if %errorlevel% neq 0 (
     echo ERROR: electron-builder failed.
     pause

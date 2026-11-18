@@ -47,6 +47,9 @@ Required for signed Windows installers:
 
 - `CSC_LINK`: path to a `.pfx` certificate, or the base64 value stored as a GitHub secret.
 - `CSC_KEY_PASSWORD`: password for that `.pfx`.
+- Aliases: `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` (mapped by local scripts).
+
+Full walkthrough: [signing-windows.md](signing-windows.md).
 
 Local PowerShell example:
 
@@ -54,7 +57,8 @@ Local PowerShell example:
 $env:CSC_LINK = "D:\secure\vd-agent-code-signing.pfx"
 $env:CSC_KEY_PASSWORD = "<certificate password>"
 npm run release:signing -- --platform Windows --require-signing
-Win\build.bat
+npm run electron:win:signed
+npm run electron:win:verify
 ```
 
 GitHub Actions secrets:
@@ -74,12 +78,14 @@ That test certificate can exercise the local signing path, but it will not remov
 
 ## macOS
 
+Full walkthrough: [macos-build.md](macos-build.md).
+
 Required for a signed macOS build:
 
 - `CSC_LINK`: path/base64 for a Developer ID Application `.p12`, and `CSC_KEY_PASSWORD`; or
 - `CSC_NAME`: an installed keychain identity on the macOS build machine.
 
-Required for notarization:
+Required for notarization (skipped cleanly when absent):
 
 - `APPLE_ID`
 - `APPLE_APP_SPECIFIC_PASSWORD`
@@ -94,7 +100,7 @@ export APPLE_ID="<apple developer email>"
 export APPLE_APP_SPECIFIC_PASSWORD="<app-specific password>"
 export APPLE_TEAM_ID="<team id>"
 npm run release:signing -- --platform macOS --require-official
-bash Mac/build.sh
+npm run electron:mac
 ```
 
 GitHub Actions secrets:

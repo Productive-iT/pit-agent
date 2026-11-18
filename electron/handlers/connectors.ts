@@ -5,7 +5,7 @@ import http from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { CONNECTOR_CATALOG } from '../../src/lib/connectorsCatalog'
 import { buildOAuthAuthorizationUrl, createPkcePair, discoverOAuthServer, exchangeOAuthCode, registerOAuthClient, revokeOAuthToken, refreshOAuthToken } from '../../src/lib/oauthPkce'
-import { callMicrosoft365Graph, MICROSOFT365_SCOPES, type Microsoft365Tool } from '../../src/lib/microsoft365'
+import { callMicrosoft365Graph, mapMicrosoft365NetworkError, MICROSOFT365_DEFAULT_TIMEOUT_MS, MICROSOFT365_SCOPES, resolveMicrosoft365AuthConfig, type Microsoft365Tool } from '../../src/lib/microsoft365'
 import { loadRuntimeSettings } from './settings'
 
 const tokenFile = () => path.join(app.getPath('userData'), 'connector-tokens.enc')
@@ -48,18 +48,21 @@ export function registerConnectorHandlers() {
   })
   ipcMain.handle('connectors:connect', async (_event, id: string, endpoint?: string) => {
     const runtimeSettings = await loadRuntimeSettings()
-    if (id === 'microsoft365' && !runtimeSettings.microsoft365ClientId) return { success: false, error: 'Enter your Microsoft 365 Azure app client ID in Settings before connecting.' }
+    const m365 = id === 'microsoft365'
+      ? resolveMicrosoft365AuthConfig({ clientId: runtimeSettings.microsoft365ClientId, tenant: runtimeSettings.microsoft365Tenant }, process.env)
+      : null
+    if (m365 && !m365.configured) return { success: false, error: m365.message }
     if (!endpoint && id !== 'microsoft365') return { success: false, error: `Configure an OAuth MCP endpoint for ${id} before connecting.` }
     try {
-      const tenant = String(runtimeSettings.microsoft365Tenant || 'common').trim() || 'common'
+      const tenant = m365?.tenant || 'common'
       const oauthEndpoint = endpoint || `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/v2.0`
-      const metadata = await discoverOAuthServer(oauthEndpoint)
+      const metadata = await discoverOAuthServer(oauthEndpoint, { timeoutMs: MICROSOFT365_DEFAULT_TIMEOUT_MS })
       const server = http.createServer()
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => resolve()) })
       const address = server.address(); if (!address || typeof address === 'string') throw new Error('Could not open loopback redirect')
       const redirectUri = `http://127.0.0.1:${address.port}/callback`; const state = randomBytes(24).toString('base64url'); const pkce = createPkcePair()
       const client = id === 'microsoft365'
-        ? { client_id: String(runtimeSettings.microsoft365ClientId) }
+        ? { client_id: String(m365!.clientId) }
         : metadata.registration_endpoint ? await registerOAuthClient(metadata.registration_endpoint, redirectUri) : { client_id: 'pit-agent-local' }
       const authorizationUrl = buildOAuthAuthorizationUrl({ authorizationEndpoint: metadata.authorization_endpoint, clientId: client.client_id, redirectUri, state, challenge: pkce.challenge, scope: Array.isArray((metadata as any).scopes_supported) ? (metadata as any).scopes_supported.join(' ') : undefined })
       const scopedAuthorizationUrl = id === 'microsoft365'
@@ -77,7 +80,11 @@ export function registerConnectorHandlers() {
       const token = await exchangeOAuthCode(metadata.token_endpoint, code, pkce.verifier, client.client_id, redirectUri)
       const tokens = await readTokens(); tokens[id] = JSON.stringify({ accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: Date.now() + (token.expires_in || 3600) * 1000, tokenEndpoint: metadata.token_endpoint, revokeEndpoint: metadata.revocation_endpoint, clientId: client.client_id, mcpEndpoint: id === 'microsoft365' ? undefined : endpoint, graphEndpoint: id === 'microsoft365' ? 'https://graph.microsoft.com' : undefined }); await writeTokens(tokens)
       return { success: true, accountLabel: 'Connected account' }
-    } catch (error) { pendingConnections.delete(id); return { success: false, error: error instanceof Error ? error.message : 'OAuth connection failed.' } }
+    } catch (error) {
+      pendingConnections.delete(id)
+      const mapped = id === 'microsoft365' ? mapMicrosoft365NetworkError(error) : (error instanceof Error ? error : new Error('OAuth connection failed.'))
+      return { success: false, error: mapped.message }
+    }
   })
   ipcMain.handle('connectors:cancel', async (_event, id: string) => { const pending = pendingConnections.get(id); if (!pending) return { success: false, error: 'No connection is in progress.' }; pendingConnections.delete(id); pending.cancel(); return { success: true } })
   ipcMain.handle('connectors:test', async (_event, id: string) => { try { await refreshStoredToken(id); return { success: true, id, message: 'Connector test completed without exposing credentials.' } } catch (error) { return { success: false, id, error: error instanceof Error ? error.message : 'Connector test failed.' } } })
@@ -94,13 +101,13 @@ export async function callConnectedConnectorTool(id: string, toolName: string, a
   if (id === 'microsoft365') {
     let accessToken = await refreshStoredToken(id) || current.accessToken
     try {
-      return await callMicrosoft365Graph(toolName as Microsoft365Tool, (args && typeof args === 'object' ? args : {}) as Record<string, unknown>, { token: accessToken, baseUrl: current.graphEndpoint })
+      return await callMicrosoft365Graph(toolName as Microsoft365Tool, (args && typeof args === 'object' ? args : {}) as Record<string, unknown>, { token: accessToken, baseUrl: current.graphEndpoint, timeoutMs: MICROSOFT365_DEFAULT_TIMEOUT_MS })
     } catch (error) {
       if (error instanceof Error && error.message.includes('authentication expired')) {
         accessToken = await refreshStoredToken(id, true) || accessToken
-        return await callMicrosoft365Graph(toolName as Microsoft365Tool, (args && typeof args === 'object' ? args : {}) as Record<string, unknown>, { token: accessToken, baseUrl: current.graphEndpoint })
+        return await callMicrosoft365Graph(toolName as Microsoft365Tool, (args && typeof args === 'object' ? args : {}) as Record<string, unknown>, { token: accessToken, baseUrl: current.graphEndpoint, timeoutMs: MICROSOFT365_DEFAULT_TIMEOUT_MS })
       }
-      throw error
+      throw mapMicrosoft365NetworkError(error)
     }
   }
   if (!current.mcpEndpoint) return undefined

@@ -78,8 +78,12 @@ export function signingPreflight({ platform, env = {}, requireSigning = false, r
     return { platform: os, checks }
   }
 
-  const cert = certLinkStatus(env.CSC_LINK)
-  const hasPassword = hasValue(env, 'CSC_KEY_PASSWORD')
+  const cscLink = String(env.CSC_LINK || '').trim() || (os === 'Windows' ? String(env.WIN_CSC_LINK || '').trim() : '')
+  const cscPasswordName = hasValue(env, 'CSC_KEY_PASSWORD')
+    ? 'CSC_KEY_PASSWORD'
+    : (os === 'Windows' && hasValue(env, 'WIN_CSC_KEY_PASSWORD') ? 'WIN_CSC_KEY_PASSWORD' : 'CSC_KEY_PASSWORD')
+  const hasPassword = hasValue(env, 'CSC_KEY_PASSWORD') || (os === 'Windows' && hasValue(env, 'WIN_CSC_KEY_PASSWORD'))
+  const cert = certLinkStatus(cscLink)
   const hasKeychainIdentity = os === 'macOS' && hasValue(env, 'CSC_NAME')
   const certificateReady = (cert.ok && hasPassword) || hasKeychainIdentity
 
@@ -89,8 +93,8 @@ export function signingPreflight({ platform, env = {}, requireSigning = false, r
     pass('macOS code-signing identity', `keychain identity: ${env.CSC_NAME}`)
   } else {
     const missing = []
-    if (!cert.ok) missing.push(`CSC_LINK (${cert.detail})`)
-    if (!hasPassword) missing.push('CSC_KEY_PASSWORD')
+    if (!cert.ok) missing.push(os === 'Windows' ? `CSC_LINK/WIN_CSC_LINK (${cert.detail})` : `CSC_LINK (${cert.detail})`)
+    if (!hasPassword) missing.push(os === 'Windows' ? 'CSC_KEY_PASSWORD/WIN_CSC_KEY_PASSWORD' : cscPasswordName)
     warnOrFail(`${os} code-signing certificate`, `Missing ${missing.join(', ')}`)
   }
 

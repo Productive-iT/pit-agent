@@ -33,17 +33,12 @@ npm run lint || { echo "ERROR: Typecheck failed. Fix errors before building."; e
 echo "[5/7] Building renderer and Electron main process..."
 npm run build || { echo "ERROR: Build failed."; exit 1; }
 
-# Signing: set CSC_LINK + CSC_KEY_PASSWORD (a Developer ID Application .p12) or CSC_NAME
-# (an identity in the keychain). Notarization needs Apple credentials; see docs/RELEASE_CHECKLIST.md.
+# Signing: CSC_LINK + CSC_KEY_PASSWORD (or CSC_NAME). Notarization: APPLE_ID /
+# APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID (skipped cleanly when absent).
+# See docs/macos-build.md.
 echo ""
-echo "[6/7] Packaging with electron-builder (DMG + ZIP)..."
-if [ -n "${CSC_LINK:-}" ] || [ -n "${CSC_NAME:-}" ]; then
-  echo "      Signing with the configured certificate."
-else
-  echo "      CSC_LINK/CSC_NAME not set: this build is UNSIGNED. Do not publish it as an official release."
-  export CSC_IDENTITY_AUTO_DISCOVERY=false
-fi
-npx electron-builder --mac --publish never || { echo "ERROR: electron-builder failed."; exit 1; }
+echo "[6/7] Packaging with electron-builder (DMG + ZIP, x64 + arm64)..."
+node scripts/run-electron-builder-mac.mjs || { echo "ERROR: electron-builder failed."; exit 1; }
 
 echo "[7/7] Writing SHA-256 checksums..."
 npm run checksums || { echo "ERROR: Checksum generation failed."; exit 1; }

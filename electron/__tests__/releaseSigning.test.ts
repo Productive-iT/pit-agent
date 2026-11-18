@@ -36,6 +36,14 @@ describe('release signing plan', () => {
       signed: true,
       builderArgs: '--win --config.win.signAndEditExecutable=true',
     })
+    expect(releaseSigningPlan({
+      os: 'Windows',
+      env: { WIN_CSC_LINK: 'base64-cert', WIN_CSC_KEY_PASSWORD: 'secret' },
+    })).toMatchObject({
+      signed: true,
+      builderArgs: '--win --config.win.signAndEditExecutable=true',
+      env: { CSC_LINK: 'base64-cert', CSC_KEY_PASSWORD: 'secret' },
+    })
     expect(releaseSigningPlan({ os: 'Windows', env: {} })).toMatchObject({
       signed: false,
       builderArgs: '--win --config.win.signAndEditExecutable=false',

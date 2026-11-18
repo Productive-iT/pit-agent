@@ -18,11 +18,21 @@ export function buildOAuthAuthorizationUrl(input: { authorizationEndpoint: strin
   return url.toString()
 }
 
-export async function discoverOAuthServer(baseUrl: string): Promise<Record<string, string>> {
+export async function discoverOAuthServer(baseUrl: string, options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {}): Promise<Record<string, string>> {
   const base = new URL(baseUrl)
+  const fetchImpl = options.fetchImpl || fetch
+  const timeoutMs = options.timeoutMs ?? 15_000
+  let lastError: unknown
   for (const suffix of ['/.well-known/oauth-authorization-server', '/.well-known/openid-configuration']) {
-    const response = await fetch(new URL(suffix, base))
-    if (response.ok) return await response.json() as Record<string, string>
+    try {
+      const response = await fetchImpl(new URL(suffix, base), { signal: AbortSignal.timeout(timeoutMs) })
+      if (response.ok) return await response.json() as Record<string, string>
+    } catch (error) {
+      lastError = error
+    }
+  }
+  if (lastError && /aborted|timeout|TimedOut|network|fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|AbortError/i.test(lastError instanceof Error ? lastError.message : String(lastError))) {
+    throw new Error('OAuth discovery timed out or Microsoft identity is unreachable.')
   }
   throw new Error('OAuth discovery failed')
 }
