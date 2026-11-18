@@ -9,7 +9,7 @@
 
 ## What the agent can do
 
-PIT Agent is a coding agent. When you ask it to, it can **read and write files, run shell commands, and run git commands with your user permissions**. File writes are restricted to the open workspace; reads outside it require approval unless the workspace is trusted. Commands are not OS-sandboxed. `run_command` starts in the workspace with a 30-second timeout and can still access anything your account can access.
+PIT Agent is a coding agent. When you ask it to, it can **read and write files, run shell commands, and run git commands with your user permissions**. File writes are restricted to the open workspace; reads outside it require approval unless the workspace is trusted. By default, commands are **not** OS-sandboxed. Opt-in **Terminal sandbox** (`prefer` / `require`) can wrap approved `run_command` tasks in Docker, bubblewrap, or macOS `sandbox-exec` when available; see [Terminal sandbox](sandbox.md). `run_command` starts in the workspace with a 30-second timeout and, without that opt-in, can still access anything your account can access.
 
 The system prompt tells the agent to inspect before acting and to ask before destructive actions, but a model can still make mistakes or be misled.
 
