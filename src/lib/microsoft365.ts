@@ -1,5 +1,9 @@
 export const MICROSOFT365_SCOPES = ['Mail.Read', 'Mail.Send', 'Calendars.ReadWrite', 'Files.Read', 'offline_access', 'User.Read'] as const
 
+export const MICROSOFT365_DEFAULT_TIMEOUT_MS = 15_000
+export const MICROSOFT365_UNCONFIGURED_MESSAGE = 'Microsoft 365 is off until you set an Azure public client ID in Settings or PIT_M365_CLIENT_ID.'
+export const MICROSOFT365_UNREACHABLE_MESSAGE = 'Microsoft 365 is unreachable right now. Check your network and try again.'
+
 export type Microsoft365Tool = 'outlook_search' | 'outlook_read' | 'outlook_draft' | 'outlook_send' | 'calendar_list' | 'calendar_create' | 'onedrive_search' | 'onedrive_read'
 export const MICROSOFT365_WRITE_TOOLS = new Set<Microsoft365Tool>(['outlook_draft', 'outlook_send', 'calendar_create'])
 
@@ -22,12 +26,41 @@ function requireCalendarArgs(args: Record<string, unknown>): CalendarArgs {
   return args as unknown as CalendarArgs
 }
 
+export interface Microsoft365AuthConfig {
+  configured: boolean
+  clientId: string
+  tenant: string
+  message?: string
+}
+
+/** Resolve client ID / tenant from Settings and env. Env names only: PIT_M365_CLIENT_ID, PIT_M365_TENANT. Feature stays off when empty. Pass env from the main process — never read process in renderer code. */
+export function resolveMicrosoft365AuthConfig(
+  input: { clientId?: string; tenant?: string } = {},
+  env: NodeJS.Dict<string | undefined> = {},
+): Microsoft365AuthConfig {
+  const clientId = String(env.PIT_M365_CLIENT_ID || input.clientId || '').trim()
+  const tenant = String(env.PIT_M365_TENANT || input.tenant || 'common').trim() || 'common'
+  if (!clientId) {
+    return { configured: false, clientId: '', tenant, message: MICROSOFT365_UNCONFIGURED_MESSAGE }
+  }
+  return { configured: true, clientId, tenant }
+}
+
+export function mapMicrosoft365NetworkError(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error || '')
+  if (/aborted|timeout|TimedOut|network|fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|AbortError/i.test(message)) {
+    return new Error(MICROSOFT365_UNREACHABLE_MESSAGE)
+  }
+  return error instanceof Error ? error : new Error(message || MICROSOFT365_UNREACHABLE_MESSAGE)
+}
+
 export interface GraphRequestOptions {
   token: string
   baseUrl?: string
   fetchImpl?: typeof fetch
   sleep?: (ms: number) => Promise<void>
   maxRetries?: number
+  timeoutMs?: number
 }
 
 function graphPath(tool: Microsoft365Tool, args: Record<string, unknown>): { method: string; path: string; body?: unknown } {
@@ -49,24 +82,31 @@ export async function callMicrosoft365Graph(tool: Microsoft365Tool, args: Record
   const fetchImpl = options.fetchImpl || fetch
   const sleep = options.sleep || ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
   const maxRetries = options.maxRetries ?? 2
+  const timeoutMs = options.timeoutMs ?? MICROSOFT365_DEFAULT_TIMEOUT_MS
   const request = graphPath(tool, args)
   const baseUrl = options.baseUrl || 'https://graph.microsoft.com'
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    const response = await fetchImpl(`${baseUrl}${request.path}`, {
-      method: request.method,
-      headers: { authorization: `Bearer ${options.token}`, accept: 'application/json', 'content-type': 'application/json' },
-      body: request.body === undefined ? undefined : JSON.stringify(request.body),
-    })
-    if (response.status === 429 && attempt < maxRetries) {
-      const retryAfter = Number(response.headers.get('retry-after') || '1')
-      await sleep(Math.min(Math.max(retryAfter * 1000, 0), 30_000))
-      continue
+  try {
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      const response = await fetchImpl(`${baseUrl}${request.path}`, {
+        method: request.method,
+        headers: { authorization: `Bearer ${options.token}`, accept: 'application/json', 'content-type': 'application/json' },
+        body: request.body === undefined ? undefined : JSON.stringify(request.body),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (response.status === 429 && attempt < maxRetries) {
+        const retryAfter = Number(response.headers.get('retry-after') || '1')
+        await sleep(Math.min(Math.max(retryAfter * 1000, 0), 30_000))
+        continue
+      }
+      if (response.status === 401) throw new Error('Microsoft Graph authentication expired.')
+      if (response.status === 403) throw new Error('Microsoft Graph denied this scope or resource.')
+      if (!response.ok) throw new Error(`Microsoft Graph returned ${response.status}.`)
+      const text = await response.text()
+      return text || '{}'
     }
-    if (response.status === 401) throw new Error('Microsoft Graph authentication expired.')
-    if (response.status === 403) throw new Error('Microsoft Graph denied this scope or resource.')
-    if (!response.ok) throw new Error(`Microsoft Graph returned ${response.status}.`)
-    const text = await response.text()
-    return text || '{}'
+  } catch (error) {
+    if (error instanceof Error && /authentication expired|denied this scope|returned \d+/i.test(error.message)) throw error
+    throw mapMicrosoft365NetworkError(error)
   }
   throw new Error('Microsoft Graph request failed after retries.')
 }
