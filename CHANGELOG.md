@@ -11,6 +11,28 @@
 
 All notable changes to PIT Agent are documented here.
 
+## 1.4.0 (unreleased)
+
+Release packaging, signing, notarization, and update-feed upload are still blocked; this section tracks product changes prepared for 1.4.0.
+
+### Added
+- OpenRouter keeps a paid model you selected and surfaces paid-failure cases clearly instead of silently falling back (#47).
+- Optional Support link in Settings → Help/Docs → About opens the live Productive IT support page (#70).
+- Terminal sandbox verification scripts and documentation for Windows Docker / Job Object and Linux bubblewrap (#68).
+
+### Fixed
+- Auto-update waits for the download to finish, shows live status in Settings, and offers **Restart to install** when ready (#59).
+- Linux AppImage packaging is trimmed, keeps Chromium sandbox (no `--no-sandbox`), and sets `desktopName` for correct window grouping (#53, #55, #57).
+- Workspace redirect guard requires a path separator so sibling folders that only share a string prefix are not treated as inside the workspace (#68).
+- Keyboard focus, labels, and dialog Escape / focus-return behaviour across Settings, terminal tabs, file browser, and composer dialogs (#69).
+
+### Changed
+- Accessibility polish for 1.4.0: global `:focus-visible` rings and stable dialog focus when the parent re-renders (#69).
+- Default update feed remains `https://productiveit.in/downloads/pit-agent/` with `VD_AGENT_UPDATE_URL` as an explicit override.
+
+### Security
+- Documented and verified opt-in terminal sandbox backends (Docker / bubblewrap); macOS `sandbox-exec` is still NOT CHECKED (#68, #65).
+
 ## [1.3.0] - 2026-10-29
 
 ### Parity and release

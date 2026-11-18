@@ -26,7 +26,7 @@ describe('PIT Agent identity', () => {
     expect(LEGACY_APP_NAME).not.toBe(APP_NAME)
     expect(packageJson.productName).toBe(APP_NAME)
     expect(packageJson.build.productName).toBe(APP_NAME)
-    expect(packageJson.version).toBe('1.3.0')
+    expect(packageJson.version).toBe('1.4.0')
     expect(packageJson.author.name).toBe('Productive IT')
     expect(REPO_URL).toBe('https://github.com/Productive-iT/pit-agent')
     expect(packageJson.homepage).toBe(REPO_URL)

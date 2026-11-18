@@ -110,9 +110,9 @@ Follow [Free API key setup](../README.md#free-api-key-setup) to add a key and se
 
 ## Update
 
-Installed builds check release metadata over HTTPS, verify artifact integrity, and download an available update in the background when automatic updates are enabled in Settings. Official release packages should also be code-signed. PIT Agent asks before restarting to install. Your chats, settings, checkpoints, and keys are kept because they live in the user data folder, not the install folder.
+Installed builds check release metadata over HTTPS, verify artifact integrity, and download an available update in the background when automatic updates are enabled in Settings. The default feed is **`https://productiveit.in/downloads/pit-agent/`**. For local updater QA, set **`VD_AGENT_UPDATE_URL`** to another HTTPS feed. Official release packages should also be code-signed. PIT Agent shows download progress in Settings → Updates and asks before restarting to install. Your chats, settings, checkpoints, and keys are kept because they live in the user data folder, not the install folder.
 
-Automatic GitHub updates require anonymously accessible release files. While the official repository is private, automatic checks default to off; use a public release feed or download a newer release manually and install it over the old one. Update checks can be enabled or disabled in Settings.
+While the official GitHub repository is private, prefer the public Productive IT feed above or download a newer release manually and install it over the old one. Update checks can be enabled or disabled in Settings.
 
 If you run from source: `git pull`, `npm install`, then `npm run dev`.
 

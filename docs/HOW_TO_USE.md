@@ -121,10 +121,11 @@ packaging and its exact limitations are recorded in
 `.work/vm-results/ubuntu-wsl.md`. For a manual native-editor quality check, use
 `.work/vscode-manual-check.md`.
 
-For local updater QA, set `VD_AGENT_UPDATE_URL` to an HTTP feed containing a
-validated `latest.yml` and its installer. The default release path remains the
-GitHub feed. The isolated QA flow proved 1.0.0 to 1.1.0 handoff, kept settings
-and chat history, and removed only the installed program during uninstall.
+For local updater QA, set `VD_AGENT_UPDATE_URL` to an HTTPS feed containing a
+validated `latest.yml` and its installer. The default feed is
+`https://productiveit.in/downloads/pit-agent/`. The isolated QA flow proved
+1.0.0 to 1.1.0 handoff, kept settings and chat history, and removed only the
+installed program during uninstall.
 
 The bridge VSIX is version `0.4.7` in current builds. The latest human-style
 run proves context export, real editor typing, and Ollama-backed ghost text.
