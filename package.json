@@ -89,6 +89,9 @@
     "vscode:package": "node scripts/package-vscode-extension.mjs",
     "electron:dev": "vite --config vite.config.ts",
     "electron:build": "npm run vscode:package && vite build && electron-builder",
+    "electron:win:signed": "npm run vscode:package && vite build && node scripts/run-electron-builder-win.mjs --require-signing",
+    "electron:win:verify": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-windows-signature.ps1",
+    "electron:mac": "npm run vscode:package && vite build && node scripts/run-electron-builder-mac.mjs",
     "electron:appimage": "npm run vscode:package && vite build && electron-builder --linux AppImage --x64 --publish never",
     "postinstall": "node scripts/ensure-node-pty-helper.mjs"
   },
@@ -215,12 +218,22 @@
     ],
     "mac": {
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "dmg",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["x64", "arm64"]
+        }
       ],
       "icon": "build/icon.icns",
       "category": "public.app-category.developer-tools",
-      "darkModeSupport": true
+      "darkModeSupport": true,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "win": {
       "target": [

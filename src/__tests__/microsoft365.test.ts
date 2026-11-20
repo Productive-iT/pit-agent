@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { callMicrosoft365Graph, MICROSOFT365_SCOPES, MICROSOFT365_WRITE_TOOLS } from '../lib/microsoft365'
+import {
+  callMicrosoft365Graph,
+  MICROSOFT365_SCOPES,
+  MICROSOFT365_UNCONFIGURED_MESSAGE,
+  MICROSOFT365_UNREACHABLE_MESSAGE,
+  MICROSOFT365_WRITE_TOOLS,
+  resolveMicrosoft365AuthConfig,
+} from '../lib/microsoft365'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
-import { fetchWithTokenRetry } from '../lib/oauthPkce'
+import { discoverOAuthServer, fetchWithTokenRetry } from '../lib/oauthPkce'
 import { assessToolPolicy } from '../../electron/toolPolicy'
 
 describe('Microsoft 365 Graph connector contract', () => {
@@ -10,6 +17,26 @@ describe('Microsoft 365 Graph connector contract', () => {
     expect(MICROSOFT365_WRITE_TOOLS.has('outlook_send')).toBe(true)
     expect(MICROSOFT365_WRITE_TOOLS.has('calendar_create')).toBe(true)
     expect(MICROSOFT365_WRITE_TOOLS.has('outlook_read')).toBe(false)
+  })
+
+  it('stays unconfigured by default and never hard-codes Azure client IDs', () => {
+    const unresolved = resolveMicrosoft365AuthConfig({}, {})
+    expect(unresolved.configured).toBe(false)
+    expect(unresolved.clientId).toBe('')
+    expect(unresolved.message).toBe(MICROSOFT365_UNCONFIGURED_MESSAGE)
+    const fromEnv = resolveMicrosoft365AuthConfig({ clientId: 'settings-id' }, { PIT_M365_CLIENT_ID: 'env-client-id', PIT_M365_TENANT: 'contoso' })
+    expect(fromEnv).toEqual({ configured: true, clientId: 'env-client-id', tenant: 'contoso' })
+  })
+
+  it('surfaces a clear unreachable message instead of hanging when Microsoft identity times out', async () => {
+    const abortError = Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })
+    const fetchMock = vi.fn().mockRejectedValue(abortError)
+    await expect(
+      callMicrosoft365Graph('outlook_search', { query: 'x' }, { token: 'fake-token', fetchImpl: fetchMock as typeof fetch, timeoutMs: 50, maxRetries: 0 }),
+    ).rejects.toThrow(MICROSOFT365_UNREACHABLE_MESSAGE)
+    await expect(
+      discoverOAuthServer('https://login.microsoftonline.com/common/v2.0', { timeoutMs: 50, fetchImpl: fetchMock as typeof fetch }),
+    ).rejects.toThrow(/unreachable|timed out/i)
   })
 
   it('keeps Microsoft 365 disconnected and its tools unexposed by default', () => {

@@ -220,9 +220,10 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.dynamicTeam ??= true
     if (!parsed.teamProfile || typeof parsed.teamProfile !== 'object') parsed.teamProfile = {}
     parsed.activeProvider = normalizeActiveProvider(parsed.activeProvider, parsed.providers)
+    applyMicrosoft365EnvOverrides(parsed)
     return parsed
   } catch {
-    return {
+    const fallback = {
       providers: withEnvProviderKeys(DEFAULT_PROVIDERS),
       activeProvider: 'groq',
       workspacePath: '',
@@ -254,6 +255,19 @@ export async function loadRuntimeSettings(): Promise<any> {
       dynamicTeam: true,
       teamProfile: {},
     }
+    applyMicrosoft365EnvOverrides(fallback)
+    return fallback
+  }
+}
+
+/** Env names only: PIT_M365_CLIENT_ID, PIT_M365_TENANT. Never hard-code Azure IDs. */
+function applyMicrosoft365EnvOverrides(settings: Record<string, unknown>) {
+  const clientId = String(process.env.PIT_M365_CLIENT_ID || '').trim()
+  const tenant = String(process.env.PIT_M365_TENANT || '').trim()
+  if (clientId) settings.microsoft365ClientId = clientId
+  if (tenant) settings.microsoft365Tenant = tenant
+  else if (typeof settings.microsoft365Tenant !== 'string' || !settings.microsoft365Tenant.trim()) {
+    settings.microsoft365Tenant = 'common'
   }
 }
 

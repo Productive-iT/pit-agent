@@ -13,20 +13,40 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+/** Map WIN_CSC_* aliases used in CI secrets onto electron-builder's CSC_* names. */
+export function withWindowsCertAliases(env = {}) {
+  const next = { ...env }
+  if (!String(next.CSC_LINK || '').trim() && String(next.WIN_CSC_LINK || '').trim()) {
+    next.CSC_LINK = next.WIN_CSC_LINK
+  }
+  if (!String(next.CSC_KEY_PASSWORD || '').trim() && String(next.WIN_CSC_KEY_PASSWORD || '').trim()) {
+    next.CSC_KEY_PASSWORD = next.WIN_CSC_KEY_PASSWORD
+  }
+  return next
+}
+
 export function releaseSigningPlan({ os, env = {} }) {
-  const link = String(env.CSC_LINK || '').trim()
-  const password = String(env.CSC_KEY_PASSWORD || '').trim()
-  const hasKeychainIdentity = os === 'macOS' && Boolean(String(env.CSC_NAME || '').trim())
+  const resolved = os === 'Windows' ? withWindowsCertAliases(env) : { ...env }
+  const link = String(resolved.CSC_LINK || '').trim()
+  const password = String(resolved.CSC_KEY_PASSWORD || '').trim()
+  const hasKeychainIdentity = os === 'macOS' && Boolean(String(resolved.CSC_NAME || '').trim())
   const hasCert = Boolean(link && password) || hasKeychainIdentity
   const notarize = Boolean(
-    String(env.APPLE_ID || '').trim()
-    && String(env.APPLE_APP_SPECIFIC_PASSWORD || '').trim()
-    && String(env.APPLE_TEAM_ID || '').trim(),
+    String(resolved.APPLE_ID || '').trim()
+    && String(resolved.APPLE_APP_SPECIFIC_PASSWORD || '').trim()
+    && String(resolved.APPLE_TEAM_ID || '').trim(),
   )
 
   if (os === 'Windows') {
     if (hasCert) {
-      return { signed: true, builderArgs: '--win --config.win.signAndEditExecutable=true', env: {} }
+      return {
+        signed: true,
+        builderArgs: '--win --config.win.signAndEditExecutable=true',
+        env: {
+          CSC_LINK: link,
+          CSC_KEY_PASSWORD: password,
+        },
+      }
     }
     return {
       signed: false,
