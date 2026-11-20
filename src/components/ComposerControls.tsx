@@ -61,7 +61,7 @@ export default function ComposerControls({ settings, activeProvider, availableMo
           ✦ {modelOverride || activeProvider?.model || 'Auto model'} <span className="vd-chip-chevron" aria-hidden="true">⌃</span>
         </button>
         {modelOpen && (
-          <div ref={dialogRef} className="vd-model-popover" role="dialog" aria-modal="true" aria-label="Model picker">
+          <div ref={dialogRef} className="vd-model-popover" role="dialog" aria-label="Model picker">
             <div className="vd-model-popover-title">Choose response model</div>
             <div className="vd-model-tabs" role="tablist" aria-label="Model budgets">
               {budgetLabels.map(([id, label]) => <button key={id} role="tab" aria-selected={budgetTab === id} className={budgetTab === id ? 'active' : ''} onClick={() => changeBudget(id)}>{label}</button>)}
