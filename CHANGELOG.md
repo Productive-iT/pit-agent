@@ -13,12 +13,15 @@ All notable changes to PIT Agent are documented here.
 
 ## 1.4.0 (unreleased)
 
-Release packaging, signing, notarization, and update-feed upload are still blocked; this section tracks product changes prepared for 1.4.0.
+Release packaging, signing, notarization, and update-feed upload wait on credentials and final QA; this section tracks product changes prepared for 1.4.0.
 
 ### Added
 - OpenRouter keeps a paid model you selected and surfaces paid-failure cases clearly instead of silently falling back (#47).
-- Optional Support link in Settings → Help/Docs → About opens the live Productive IT support page (#70).
+- Support link in Settings → Help/Docs → About opens https://productiveit.in/support/ (#70).
 - Terminal sandbox verification scripts and documentation for Windows Docker / Job Object and Linux bubblewrap (#68).
+- Credential-ready Windows signing scripts (`electron:win:signed`, `electron:win:verify`) driven only by `CSC_LINK` / `CSC_KEY_PASSWORD` (or `WIN_CSC_*` aliases) (#64, #72).
+- macOS packaging targets `dmg` and `zip` for both x64 and arm64, with Hardened Runtime and entitlements; notarization runs when `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` are set (#65, #72).
+- Microsoft 365 sign-in is configurable via Settings or `PIT_M365_CLIENT_ID` / `PIT_M365_TENANT`, stays off by default, and uses clear timeouts when Microsoft is unreachable (#66, #72).
 
 ### Fixed
 - Auto-update waits for the download to finish, shows live status in Settings, and offers **Restart to install** when ready (#59).
@@ -31,7 +34,11 @@ Release packaging, signing, notarization, and update-feed upload are still block
 - Default update feed remains `https://productiveit.in/downloads/pit-agent/` with `VD_AGENT_UPDATE_URL` as an explicit override.
 
 ### Security
-- Documented and verified opt-in terminal sandbox backends (Docker / bubblewrap); macOS `sandbox-exec` is still NOT CHECKED (#68, #65).
+- Opt-in terminal sandbox backends: Linux bubblewrap verified; Windows Docker / Job Object documented and scripted (#68).
+
+### Known limitations
+- Windows and macOS signed builds, Gatekeeper/notarization QA, and live Microsoft 365 Connect still need Virender’s credentials (#64, #65, #66).
+- macOS `sandbox-exec` terminal sandbox check is listed under packaging QA (#65) and is not claimed as verified on this release prep branch.
 
 ## [1.3.0] - 2026-10-29
 
