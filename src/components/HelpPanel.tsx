@@ -9,7 +9,7 @@ const topics = [
   ['Settings guide', 'Use the generated settings reference below to find every setting without leaving the app.'],
   ['MCP setup', 'Open Settings → MCP to add, enable, test, and inspect a redacted MCP server.'],
   ['Approvals and safety', 'Tools & Approvals controls run mode, allowlists, never-run commands, deletion protection, and workspace boundaries.'],
-  ['Updates', 'Version 1.2.0 users should install version 1.3.0 once manually; later checks are in Settings → Updates.'],
+  ['Updates', 'Installed builds check https://productiveit.in/downloads/pit-agent/ by default (override with VD_AGENT_UPDATE_URL). Use Settings → Updates to check and restart after download.'],
   ['Troubleshooting', 'Refresh diagnostics and copy the redacted report for support. No telemetry or tracking is used.'],
   ['Report an issue', `Use the repository issue tracker: ${REPO_URL}/issues`],
   ['About', `PIT Agent ${APP_VERSION} · licence and update status are available in Settings → Help/Docs.`],

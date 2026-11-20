@@ -62,7 +62,9 @@ Settings now has a searchable left navigation with General, Appearance, Agents, 
 
 The product is branded PIT Agent, while the existing `VD Agent` user-data folder remains the stable upgrade location so existing chats, settings, and keys are preserved.
 
-**Linux AppImage notes:** install the host `fuse` package (`libfuse2` + `fusermount`), run as a normal user, and keep Chromium's sandbox enabled (unprivileged user namespaces; no `--no-sandbox`). Building from source or packaging requires **Node.js >= 22.19**. Details: [docs/INSTALL.md](./docs/INSTALL.md).
+**Linux AppImage notes:** install the host **FUSE2** stack (`fuse` / `libfuse2` + `fusermount`), run as a **non-root** user, and keep Chromium's sandbox enabled (unprivileged user namespaces; never `--no-sandbox`). Building from source or packaging requires **Node.js >= 22.19**. macOS terminal `sandbox-exec` isolation is **not yet verified**. Details: [docs/INSTALL.md](./docs/INSTALL.md) and [docs/sandbox.md](./docs/sandbox.md).
+
+**Updates:** installed builds default to the public feed at `https://productiveit.in/downloads/pit-agent/`. Override with `VD_AGENT_UPDATE_URL` for local QA. Check and install from Settings → Updates.
 
 2. Optional but recommended: check the file against `SHA256SUMS.txt` from the same release. See [verify your download](./docs/INSTALL.md#verify-your-download).
 3. Install and launch it. If Windows SmartScreen or macOS Gatekeeper warns about an unsigned build, see [first launch](./docs/INSTALL.md#first-launch-warnings).
@@ -150,11 +152,14 @@ Your prompts and code go **only** to the AI provider you choose, plus any servic
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | How the code is organized |
 | [docs/CONTRIBUTING.md](./docs/CONTRIBUTING.md) | Development setup and pull requests |
 | [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md) | Building, signing, and publishing releases |
+| [docs/release-1.4.0-checklist.md](./docs/release-1.4.0-checklist.md) | Remaining 1.4.0 blockers before tag/publish |
 | [CHANGELOG.md](./CHANGELOG.md) | Release history |
 
 ---
 
 ## Support the project
+
+Product support: [https://productiveit.in/support/](https://productiveit.in/support/) (also linked from Settings → Help/Docs → About).
 
 The source repository is private: [Productive-iT/pit-agent](https://github.com/Productive-iT/pit-agent).
 
