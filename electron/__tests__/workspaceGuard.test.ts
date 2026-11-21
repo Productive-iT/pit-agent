@@ -107,6 +107,35 @@ describe('workspaceGuard', () => {
     await expect(assertInWorkspace(viaLink, [root])).rejects.toMatchObject({ code: 'FS_OUTSIDE_WORKSPACE' })
   })
 
+  const fileSymlinkProbe = (() => {
+    const root = tempDir('pit-wg-filesym-probe-')
+    const outside = tempDir('pit-wg-filesym-out-')
+    const outsideFile = path.join(outside, 'secret.txt')
+    const link = path.join(root, 'alias.txt')
+    try {
+      fs.writeFileSync(outsideFile, 'secret')
+      fs.symlinkSync(outsideFile, link, 'file')
+      fs.rmSync(root, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+      return true
+    } catch {
+      fs.rmSync(root, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+      return false
+    }
+  })()
+
+  ;(fileSymlinkProbe ? it : it.skip)('rejects an in-workspace file symlink that points outside', async () => {
+    const root = tempDir('pit-wg-filesym-')
+    const outside = tempDir('pit-wg-filesym-target-')
+    cleanups.push(root, outside)
+    const outsideFile = path.join(outside, 'secret.txt')
+    const link = path.join(root, 'alias.txt')
+    fs.writeFileSync(outsideFile, 'secret')
+    fs.symlinkSync(outsideFile, link, 'file')
+    await expect(assertInWorkspace(link, [root])).rejects.toMatchObject({ code: 'FS_OUTSIDE_WORKSPACE' })
+  })
+
   it('keeps an in-workspace editor save target allowed (existing save flow)', async () => {
     const root = tempDir('pit-wg-save-')
     cleanups.push(root)

@@ -19,4 +19,12 @@ describe('shared window state hydration', () => {
     expect(shouldAcceptSharedStateUpdate('main', '', '')).toBe(true)
     expect(shouldAcceptSharedStateUpdate('main', '', 'C:/workspace')).toBe(true)
   })
+
+  it('rejects renderer-supplied workspace paths that are not trusted', () => {
+    const trust = (workspace: string) => workspace.replace(/\\/g, '/').toLowerCase() === 'c:/trusted'
+    expect(shouldAcceptSharedStateUpdate('main', '', 'C:/evil', trust)).toBe(false)
+    expect(shouldAcceptSharedStateUpdate('main', '', 'C:/trusted', trust)).toBe(true)
+    expect(shouldAcceptSharedStateUpdate('main', 'C:/trusted', 'C:/trusted', trust)).toBe(true)
+    expect(shouldAcceptSharedStateUpdate('ide', 'C:/trusted', 'C:/other', trust)).toBe(false)
+  })
 })

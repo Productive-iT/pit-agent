@@ -34,9 +34,11 @@ function mutationRoots(getWorkspacePath: () => string | null | undefined): strin
   return typeof workspace === 'string' && workspace.trim() ? [workspace] : []
 }
 
-async function guardMutation(getWorkspacePath: () => string | null | undefined, ...targets: string[]) {
+async function guardMutation(getWorkspacePath: () => string | null | undefined, ...targets: string[]): Promise<string[]> {
   const roots = mutationRoots(getWorkspacePath)
-  for (const target of targets) await assertInWorkspace(target, roots)
+  const resolved: string[] = []
+  for (const target of targets) resolved.push(await assertInWorkspace(target, roots))
+  return resolved
 }
 
 function mutationFailure(error: unknown): { error: string; code?: string } {
@@ -48,13 +50,16 @@ function mutationFailure(error: unknown): { error: string; code?: string } {
 export function registerFsHandlers(
   getMainWindow: () => BrowserWindow | null,
   getWorkspacePath: () => string | null | undefined = () => null,
+  onWorkspaceChosen?: (workspacePath: string) => void | Promise<void>,
 ) {
   ipcMain.handle('fs:openDirectory', async () => {
     const result = await dialog.showOpenDialog(getMainWindow()!, {
       properties: ['openDirectory'],
     })
     if (result.canceled) return null
-    return result.filePaths[0]
+    const chosen = result.filePaths[0]
+    if (chosen) await onWorkspaceChosen?.(chosen)
+    return chosen
   })
 
   ipcMain.handle('fs:pickContext', async (_event, workspacePath: string) => {
@@ -101,8 +106,8 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:writeFile', async (_event, filePath: string, content: string) => {
     try {
-      await guardMutation(getWorkspacePath, filePath)
-      await fs.promises.writeFile(filePath, content, 'utf-8')
+      const [target] = await guardMutation(getWorkspacePath, filePath)
+      await fs.promises.writeFile(target, content, 'utf-8')
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)
@@ -115,8 +120,8 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:createFile', async (_event, filePath: string) => {
     try {
-      await guardMutation(getWorkspacePath, filePath)
-      await fs.promises.writeFile(filePath, '', 'utf-8')
+      const [target] = await guardMutation(getWorkspacePath, filePath)
+      await fs.promises.writeFile(target, '', 'utf-8')
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)
@@ -125,8 +130,8 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:createDirectory', async (_event, dirPath: string) => {
     try {
-      await guardMutation(getWorkspacePath, dirPath)
-      await fs.promises.mkdir(dirPath, { recursive: true })
+      const [target] = await guardMutation(getWorkspacePath, dirPath)
+      await fs.promises.mkdir(target, { recursive: true })
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)
@@ -135,8 +140,8 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:deleteFile', async (_event, filePath: string) => {
     try {
-      await guardMutation(getWorkspacePath, filePath)
-      await fs.promises.unlink(filePath)
+      const [target] = await guardMutation(getWorkspacePath, filePath)
+      await fs.promises.unlink(target)
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)
@@ -145,8 +150,8 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:rename', async (_event, oldPath: string, newPath: string) => {
     try {
-      await guardMutation(getWorkspacePath, oldPath, newPath)
-      await fs.promises.rename(oldPath, newPath)
+      const [from, to] = await guardMutation(getWorkspacePath, oldPath, newPath)
+      await fs.promises.rename(from, to)
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)

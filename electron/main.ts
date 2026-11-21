@@ -51,6 +51,7 @@ import type { SharedAppState } from '../src/types'
 import { shouldAcceptSharedStateUpdate } from '../src/lib/sharedStateSync'
 import { registerAgentActivityBridge } from './agentActivityBridge'
 import { loadRuntimeSettings } from './handlers/settings'
+import { WorkspaceRegistry } from './lib/workspaceRegistry'
 
 // package.json has "type": "module", so the main bundle is ESM and has no CommonJS __dirname.
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -78,6 +79,7 @@ let mainWindow: BrowserWindow | null = null
 let rendererRecoveryAttempts = 0
 const getMainWindow = () => mainWindow
 const sharedState = new SharedStateStore()
+const workspaceRegistry = new WorkspaceRegistry(path.join(app.getPath('userData'), 'recent-workspaces.json'))
 let ideCloseAllowed = false
 let mainCloseAllowed = false
 let qaDirtyStateLocked = false
@@ -199,7 +201,12 @@ function saveSharedFile(): boolean {
   const state = sharedState.get()
   if (!state?.fileDirty || !state.workspacePath || !state.selectedFile || !isSafeWorkspaceFile(state.workspacePath, state.selectedFile)) return false
   try {
-    fs.writeFileSync(state.selectedFile, state.fileContent, 'utf8')
+    let target = path.resolve(state.selectedFile)
+    try {
+      target = fs.realpathSync(target)
+    } catch { /* new file — keep lexical path */ }
+    if (!isSafeWorkspaceFile(state.workspacePath, target)) return false
+    fs.writeFileSync(target, state.fileContent, 'utf8')
     sharedState.set({ ...state, fileDirty: false })
     return true
   } catch (error) {
@@ -330,7 +337,7 @@ function sanitizeSharedState(next: SharedAppState): SharedAppState {
 
 // ─── App Lifecycle ────────────────────────────────────────────────────────
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (process.platform === 'darwin' && app.dock) {
     try { app.dock.setIcon(resolveWindowIcon()) } catch { /* packaged resources may be unavailable during early startup */ }
   }
@@ -349,6 +356,14 @@ app.whenReady().then(() => {
   })
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
+
+  await workspaceRegistry.load()
+  try {
+    const settings = await loadRuntimeSettings()
+    if (typeof settings?.workspacePath === 'string' && settings.workspacePath.trim()) {
+      await workspaceRegistry.remember(settings.workspacePath, false)
+    }
+  } catch { /* settings may be unavailable on first launch */ }
 
   createWindow()
 
@@ -392,7 +407,12 @@ app.whenReady().then(() => {
     const sender = BrowserWindow.fromWebContents(event.sender)
     const senderRole = sender && sender === getIdeWindow() ? 'ide' : 'main'
     const current = sharedState.get()
-    if (!shouldAcceptSharedStateUpdate(senderRole, current?.workspacePath || '', next.workspacePath)) return
+    if (!shouldAcceptSharedStateUpdate(
+      senderRole,
+      current?.workspacePath || '',
+      next.workspacePath,
+      (workspace) => workspaceRegistry.isTrusted(workspace),
+    )) return
     const safeState = sanitizeSharedState(next)
     sharedState.set(safeState)
     for (const window of getRendererWindows()) {
@@ -401,7 +421,11 @@ app.whenReady().then(() => {
   })
 
   // Register all IPC handler modules
-  registerFsHandlers(getMainWindow, () => sharedState.get()?.workspacePath)
+  registerFsHandlers(
+    getMainWindow,
+    () => sharedState.get()?.workspacePath,
+    (workspacePath) => workspaceRegistry.remember(workspacePath),
+  )
   registerGitHandlers()
   registerTerminalHandlers(getRendererWindows)
   registerToolHandlers()
@@ -416,7 +440,7 @@ app.whenReady().then(() => {
   registerWorkspaceStateHandlers()
   registerUpdateHandlers(getRendererWindows)
   registerDiagnosticsHandlers()
-  registerLspHandlers()
+  registerLspHandlers(() => sharedState.get()?.workspacePath)
   registerAiHandlers(getRendererWindows)
   registerShellHandlers()
   registerPrerequisiteHandlers(getMainWindow)
