@@ -29,6 +29,8 @@ export default function PrerequisiteSetup() {
   const [progress, setProgress] = useState<Partial<Record<SetupItemId, ItemProgress>>>({})
   const [busyId, setBusyId] = useState<SetupItemId | null>(null)
   const [skipError, setSkipError] = useState('')
+  /** Escape closes for this session only; Skip / Continue still permanently dismiss. */
+  const [sessionClosed, setSessionClosed] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
   const items = useMemo(() => createSetupItems(consent, completed, definitions), [completed, consent, definitions])
 
@@ -67,9 +69,9 @@ export default function PrerequisiteSetup() {
     }
   }, [settings, setSettings, requestAdvancedSettings, setActivePanel])
 
-  const dialogOpen = !(settings.setupChecklistDismissed || !settings.providers.length)
-  const onCloseRef = useRef(() => { void skip() })
-  onCloseRef.current = () => { void skip() }
+  const dialogOpen = !(settings.setupChecklistDismissed || !settings.providers.length || sessionClosed)
+  const onCloseRef = useRef(() => { setSessionClosed(true) })
+  onCloseRef.current = () => { setSessionClosed(true) }
 
   useEffect(() => {
     if (!dialogOpen) return

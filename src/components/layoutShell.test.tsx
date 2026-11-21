@@ -75,9 +75,58 @@ describe('layout shell controls', () => {
     const trigger = screen.getByRole('button', { name: /Auto model|cloud-balanced/ })
     fireEvent.click(trigger)
     expect(screen.getByRole('dialog', { name: 'Model picker' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Model picker' })).not.toHaveAttribute('aria-modal')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: 'Model picker' })).not.toBeInTheDocument()
     await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('closes the model picker on outside pointerdown without moving focus back to the toggle', async () => {
+    render(
+      <>
+        <button type="button">Outside</button>
+        <ComposerControls settings={settings} activeProvider={settings.providers[0]} availableModels={['cloud-balanced']} modelOverride={null} onModelOverride={vi.fn()} onSettings={vi.fn()} />
+      </>,
+    )
+    const trigger = screen.getByRole('button', { name: /Auto model|cloud-balanced/ })
+    const outside = screen.getByRole('button', { name: 'Outside' })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('dialog', { name: 'Model picker' })).toBeInTheDocument()
+    fireEvent.pointerDown(outside)
+    expect(screen.queryByRole('dialog', { name: 'Model picker' })).not.toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).not.toBe(trigger))
+  })
+
+  it('keeps the model picker open for pointerdown inside the popover', () => {
+    render(<ComposerControls settings={settings} activeProvider={settings.providers[0]} availableModels={['cloud-balanced']} modelOverride={null} onModelOverride={vi.fn()} onSettings={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /Auto model|cloud-balanced/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Model picker' })
+    fireEvent.pointerDown(screen.getByRole('tab', { name: 'Balanced' }))
+    expect(dialog).toBeInTheDocument()
+  })
+
+  it('closes once when the toggle is clicked while open', () => {
+    render(<ComposerControls settings={settings} activeProvider={settings.providers[0]} availableModels={['cloud-balanced']} modelOverride={null} onModelOverride={vi.fn()} onSettings={vi.fn()} />)
+    const trigger = screen.getByRole('button', { name: /Auto model|cloud-balanced/ })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('dialog', { name: 'Model picker' })).toBeInTheDocument()
+    fireEvent.pointerDown(trigger)
+    fireEvent.click(trigger)
+    expect(screen.queryByRole('dialog', { name: 'Model picker' })).not.toBeInTheDocument()
+  })
+
+  it('removes the outside-click listener after the model picker closes', () => {
+    const addSpy = vi.spyOn(document, 'addEventListener')
+    const removeSpy = vi.spyOn(document, 'removeEventListener')
+    render(<ComposerControls settings={settings} activeProvider={settings.providers[0]} availableModels={['cloud-balanced']} modelOverride={null} onModelOverride={vi.fn()} onSettings={vi.fn()} />)
+    const trigger = screen.getByRole('button', { name: /Auto model|cloud-balanced/ })
+    fireEvent.click(trigger)
+    expect(addSpy).toHaveBeenCalledWith('pointerdown', expect.any(Function), true)
+    const handler = addSpy.mock.calls.find((call) => call[0] === 'pointerdown' && call[2] === true)?.[1]
+    fireEvent.click(trigger)
+    expect(removeSpy).toHaveBeenCalledWith('pointerdown', handler, true)
+    addSpy.mockRestore()
+    removeSpy.mockRestore()
   })
 
   it('shows the persisted paid OpenRouter model alongside discovered free models', () => {
