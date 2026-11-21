@@ -28,6 +28,7 @@ Release packaging, signing, notarization, and update-feed upload wait on credent
 - Linux AppImage packaging is trimmed, keeps Chromium sandbox (no `--no-sandbox`), and sets `desktopName` for correct window grouping (#53, #55, #57).
 - Workspace redirect guard requires a path separator so sibling folders that only share a string prefix are not treated as inside the workspace (#68).
 - Keyboard focus, labels, and dialog Escape / focus-return behaviour across Settings, terminal tabs, file browser, and composer dialogs (#69).
+- Setup checklist Escape closes without permanently dismissing; only the top dialog handles Escape; model picker is no longer marked modal and closes on outside click (#74).
 
 ### Changed
 - Accessibility polish for 1.4.0: global `:focus-visible` rings and stable dialog focus when the parent re-renders (#69).
