@@ -313,12 +313,14 @@ describe('PrerequisiteSetup — consent and skip', () => {
     expect(window.api.ollamaPullSmallModel).not.toHaveBeenCalled()
   })
 
-  it('closes the setup dialog on Escape', async () => {
-    vi.mocked(window.api.saveSettings).mockResolvedValueOnce({ success: true })
+  it('closes the setup dialog on Escape without permanently dismissing', async () => {
     render(<PrerequisiteSetup />)
     expect(screen.getByRole('dialog', { name: /Customize/ })).toBeInTheDocument()
+    vi.mocked(window.api.saveSettings).mockClear()
     fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ setupChecklistDismissed: true })))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Customize/ })).not.toBeInTheDocument())
+    expect(window.api.saveSettings).not.toHaveBeenCalled()
+    expect(useStore.getState().settings.setupChecklistDismissed).not.toBe(true)
   })
 
   it('keeps focus inside the setup dialog across settings re-renders', async () => {
