@@ -11,6 +11,7 @@
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import path from 'path'
 import fs from 'fs'
+import { assertInWorkspace, workspaceGuardErrorPayload } from '../lib/workspaceGuard'
 
 function normalizedPath(value: string): string {
   return path.resolve(value).replace(/\\/g, '/').replace(/\/$/, '').toLocaleLowerCase()
@@ -28,7 +29,26 @@ function isWithinWorkspace(filePath: string, workspacePath: string): boolean {
   return target === workspace || target.startsWith(`${workspace}/`)
 }
 
-export function registerFsHandlers(getMainWindow: () => BrowserWindow | null) {
+function mutationRoots(getWorkspacePath: () => string | null | undefined): string[] {
+  const workspace = getWorkspacePath()
+  return typeof workspace === 'string' && workspace.trim() ? [workspace] : []
+}
+
+async function guardMutation(getWorkspacePath: () => string | null | undefined, ...targets: string[]) {
+  const roots = mutationRoots(getWorkspacePath)
+  for (const target of targets) await assertInWorkspace(target, roots)
+}
+
+function mutationFailure(error: unknown): { error: string; code?: string } {
+  const guarded = workspaceGuardErrorPayload(error)
+  if (guarded) return guarded
+  return { error: error instanceof Error ? error.message : String(error) }
+}
+
+export function registerFsHandlers(
+  getMainWindow: () => BrowserWindow | null,
+  getWorkspacePath: () => string | null | undefined = () => null,
+) {
   ipcMain.handle('fs:openDirectory', async () => {
     const result = await dialog.showOpenDialog(getMainWindow()!, {
       properties: ['openDirectory'],
@@ -81,10 +101,11 @@ export function registerFsHandlers(getMainWindow: () => BrowserWindow | null) {
 
   ipcMain.handle('fs:writeFile', async (_event, filePath: string, content: string) => {
     try {
+      await guardMutation(getWorkspacePath, filePath)
       await fs.promises.writeFile(filePath, content, 'utf-8')
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
@@ -94,37 +115,41 @@ export function registerFsHandlers(getMainWindow: () => BrowserWindow | null) {
 
   ipcMain.handle('fs:createFile', async (_event, filePath: string) => {
     try {
+      await guardMutation(getWorkspacePath, filePath)
       await fs.promises.writeFile(filePath, '', 'utf-8')
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
   ipcMain.handle('fs:createDirectory', async (_event, dirPath: string) => {
     try {
+      await guardMutation(getWorkspacePath, dirPath)
       await fs.promises.mkdir(dirPath, { recursive: true })
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
   ipcMain.handle('fs:deleteFile', async (_event, filePath: string) => {
     try {
+      await guardMutation(getWorkspacePath, filePath)
       await fs.promises.unlink(filePath)
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
   ipcMain.handle('fs:rename', async (_event, oldPath: string, newPath: string) => {
     try {
+      await guardMutation(getWorkspacePath, oldPath, newPath)
       await fs.promises.rename(oldPath, newPath)
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 

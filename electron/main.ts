@@ -401,7 +401,7 @@ app.whenReady().then(() => {
   })
 
   // Register all IPC handler modules
-  registerFsHandlers(getMainWindow)
+  registerFsHandlers(getMainWindow, () => sharedState.get()?.workspacePath)
   registerGitHandlers()
   registerTerminalHandlers(getRendererWindows)
   registerToolHandlers()
