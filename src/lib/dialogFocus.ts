@@ -17,11 +17,17 @@ function isTopDialog(entry: DialogEntry): boolean {
   return dialogStack[dialogStack.length - 1] === entry
 }
 
+export type AttachDialogFocusOptions = {
+  /** When false, cleanup does not move focus back (e.g. outside-click dismiss). Default true. */
+  restoreOnCleanup?: () => boolean
+}
+
 /** Focus the first focusable control, trap Tab inside root, Escape closes, restore focus on cleanup. */
 export function attachDialogFocus(
   root: HTMLElement | null,
   onClose: () => void,
   restoreTo?: HTMLElement | null,
+  options?: AttachDialogFocusOptions,
 ): () => void {
   if (!root) return () => {}
   const previouslyFocused =
@@ -65,7 +71,8 @@ export function attachDialogFocus(
     const index = dialogStack.lastIndexOf(entry)
     if (index >= 0) dialogStack.splice(index, 1)
     window.removeEventListener('keydown', onKeyDown, true)
+    const shouldRestore = options?.restoreOnCleanup ? options.restoreOnCleanup() : true
     // Defer restore so React can unmount the dialog first without stealing focus.
-    queueMicrotask(() => previouslyFocused?.focus?.())
+    if (shouldRestore) queueMicrotask(() => previouslyFocused?.focus?.())
   }
 }

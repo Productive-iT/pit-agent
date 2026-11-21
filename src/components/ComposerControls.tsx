@@ -30,8 +30,14 @@ export default function ComposerControls({ settings, activeProvider, availableMo
   const [source, setSource] = useState<Source>(activeProvider && getProviderCategory(activeProvider) === 'local' ? 'local' : 'cloud')
   const dialogRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const onCloseRef = useRef(() => setModelOpen(false))
-  onCloseRef.current = () => setModelOpen(false)
+  /** Escape/Done restore focus to the toggle; outside-click leaves focus where the user clicked. */
+  const restoreFocusRef = useRef(true)
+  const closePicker = (restoreFocus: boolean) => {
+    restoreFocusRef.current = restoreFocus
+    setModelOpen(false)
+  }
+  const onCloseRef = useRef(() => closePicker(true))
+  onCloseRef.current = () => closePicker(true)
   const models = useMemo(() => [...new Set([...(activeProvider?.model ? [activeProvider.model] : []), ...availableModels])], [activeProvider?.model, availableModels])
   const visibleModels = models.filter((model) => tierForModel(model) === budgetTab)
   const localProviders = settings.providers.filter((provider) => getProviderCategory(provider) === 'local')
@@ -39,7 +45,24 @@ export default function ComposerControls({ settings, activeProvider, availableMo
 
   useEffect(() => {
     if (!modelOpen) return
-    return attachDialogFocus(dialogRef.current, () => onCloseRef.current(), triggerRef.current)
+    restoreFocusRef.current = true
+    const cleanupFocus = attachDialogFocus(
+      dialogRef.current,
+      () => onCloseRef.current(),
+      triggerRef.current,
+      { restoreOnCleanup: () => restoreFocusRef.current },
+    )
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (dialogRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      closePicker(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      cleanupFocus()
+    }
   }, [modelOpen])
 
   const changeBudget = (budget: Budget) => {
@@ -71,7 +94,7 @@ export default function ComposerControls({ settings, activeProvider, availableMo
               {visibleModels.map((model) => <button key={model} className={`vd-model-row ${modelOverride === model ? 'active' : ''}`} onClick={() => { onModelOverride(model); setModelOpen(false) }}><span>{model}</span><small>{activeProvider?.name || 'configured provider'}</small></button>)}
               {visibleModels.length === 0 && <div className="vd-model-empty">No cataloged models in this tier yet. Auto-select remains available.</div>}
             </div>
-            <button className="vd-model-clear" onClick={() => setModelOpen(false)}>Done</button>
+            <button className="vd-model-clear" onClick={() => closePicker(true)}>Done</button>
           </div>
         )}
       </div>
