@@ -17,7 +17,7 @@
  * - handlers/ai.ts     — AI chat with streaming, model discovery, cancel
  * - handlers/shell.ts  — OS shell operations
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type WebContents } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import { fileURLToPath } from 'url'
@@ -52,7 +52,15 @@ import { shouldAcceptSharedStateUpdate } from '../src/lib/sharedStateSync'
 import { registerAgentActivityBridge } from './agentActivityBridge'
 import { loadRuntimeSettings } from './handlers/settings'
 import { setActiveWorkspaceRegistry, WorkspaceRegistry } from './lib/workspaceRegistry'
-import { needsWorkspaceTrustPrompt, WORKSPACE_TRUST_CANCEL_MESSAGE } from './lib/workspaceTrust'
+import {
+  beginTrustPrompt,
+  isStaleAfterTrustPrompt,
+  needsWorkspaceTrustPrompt,
+  onPublishDuringTrustPrompt,
+  settleTrustPrompt,
+  type TrustPromptGate,
+  WORKSPACE_TRUST_CANCEL_MESSAGE,
+} from './lib/workspaceTrust'
 
 // package.json has "type": "module", so the main bundle is ESM and has no CommonJS __dirname.
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -85,6 +93,10 @@ setActiveWorkspaceRegistry(workspaceRegistry)
 let ideCloseAllowed = false
 let mainCloseAllowed = false
 let qaDirtyStateLocked = false
+/** At most one workspace trust dialog; duplicates of pendingPath are dropped. */
+let pendingTrust: Promise<void> | null = null
+let trustPromptGate: TrustPromptGate = { pendingPath: null, queuedPath: null }
+let queuedSharedPublish: { sender: WebContents; next: SharedAppState; senderRole: 'main' | 'ide' } | null = null
 const qaDialogQueue: UnsavedChoice[] = (process.env.VD_AGENT_QA_DIALOG_SEQUENCE || '')
   .split(',')
   .filter((choice): choice is UnsavedChoice => choice === 'save' || choice === 'dont-save' || choice === 'cancel')
@@ -407,42 +419,89 @@ app.whenReady().then(async () => {
     void (async () => {
       if (!next || next.version !== 1 || typeof next.workspacePath !== 'string') return
       if (qaDirtyStateLocked && !next.fileDirty) return
-      const sender = BrowserWindow.fromWebContents(event.sender)
-      const senderRole = sender && sender === getIdeWindow() ? 'ide' : 'main'
-      const current = sharedState.get()
-      const currentWorkspace = current?.workspacePath || ''
-      let candidate = next
+      const senderWindow = BrowserWindow.fromWebContents(event.sender)
+      const senderRole = senderWindow && senderWindow === getIdeWindow() ? 'ide' : 'main'
 
-      if (needsWorkspaceTrustPrompt(currentWorkspace, candidate.workspacePath, (workspace) => workspaceRegistry.isTrusted(workspace))) {
-        const host = getMainWindow() || sender
-        if (!host || host.isDestroyed()) {
-          event.sender.send('workspace:trust-rejected', { path: candidate.workspacePath, message: WORKSPACE_TRUST_CANCEL_MESSAGE })
-          return
-        }
-        const picked = await dialog.showOpenDialog(host, {
-          title: 'Confirm workspace folder',
-          defaultPath: candidate.workspacePath,
-          properties: ['openDirectory'],
-        })
-        if (picked.canceled || !picked.filePaths[0]) {
-          event.sender.send('workspace:trust-rejected', { path: candidate.workspacePath, message: WORKSPACE_TRUST_CANCEL_MESSAGE })
-          return
-        }
-        await workspaceRegistry.remember(picked.filePaths[0])
-        candidate = { ...candidate, workspacePath: picked.filePaths[0] }
+      const arrival = onPublishDuringTrustPrompt(trustPromptGate, next.workspacePath)
+      if (arrival.disposition === 'drop') return
+      if (arrival.disposition === 'queue') {
+        trustPromptGate = arrival.gate
+        queuedSharedPublish = { sender: event.sender, next, senderRole }
+        return
       }
 
-      if (!shouldAcceptSharedStateUpdate(
-        senderRole,
-        currentWorkspace,
-        candidate.workspacePath,
-        (workspace) => workspaceRegistry.isTrusted(workspace),
-      )) return
-      const safeState = sanitizeSharedState(candidate)
-      sharedState.set(safeState)
-      for (const window of getRendererWindows()) {
-        if (window.webContents !== event.sender) window.webContents.send('shared-state:changed', safeState)
+      const applyPublish = async (
+        publishSender: WebContents,
+        publishNext: SharedAppState,
+        publishRole: 'main' | 'ide',
+      ) => {
+        const current = sharedState.get()
+        const currentWorkspace = current?.workspacePath || ''
+        let candidate = publishNext
+
+        if (needsWorkspaceTrustPrompt(currentWorkspace, candidate.workspacePath, (workspace) => workspaceRegistry.isTrusted(workspace))) {
+          const workspaceAtStart = currentWorkspace
+          trustPromptGate = beginTrustPrompt(candidate.workspacePath)
+          pendingTrust = (async () => {
+            const host = getMainWindow() || BrowserWindow.fromWebContents(publishSender)
+            if (!host || host.isDestroyed()) {
+              publishSender.send('workspace:trust-rejected', { path: candidate.workspacePath, message: WORKSPACE_TRUST_CANCEL_MESSAGE })
+              return
+            }
+            const picked = await dialog.showOpenDialog(host, {
+              title: 'Confirm workspace folder',
+              defaultPath: candidate.workspacePath,
+              properties: ['openDirectory'],
+            })
+            if (picked.canceled || !picked.filePaths[0]) {
+              publishSender.send('workspace:trust-rejected', { path: candidate.workspacePath, message: WORKSPACE_TRUST_CANCEL_MESSAGE })
+              return
+            }
+            await workspaceRegistry.remember(picked.filePaths[0])
+            candidate = { ...candidate, workspacePath: picked.filePaths[0] }
+
+            const workspaceNow = sharedState.get()?.workspacePath || ''
+            if (isStaleAfterTrustPrompt(workspaceAtStart, workspaceNow)) return
+            if (!shouldAcceptSharedStateUpdate(
+              publishRole,
+              workspaceNow,
+              candidate.workspacePath,
+              (workspace) => workspaceRegistry.isTrusted(workspace),
+            )) return
+            const safeState = sanitizeSharedState(candidate)
+            sharedState.set(safeState)
+            for (const window of getRendererWindows()) {
+              if (window.webContents !== publishSender) window.webContents.send('shared-state:changed', safeState)
+            }
+          })()
+          try {
+            await pendingTrust
+          } finally {
+            const settled = settleTrustPrompt(trustPromptGate)
+            trustPromptGate = settled.gate
+            pendingTrust = null
+          }
+          return
+        }
+
+        if (!shouldAcceptSharedStateUpdate(
+          publishRole,
+          currentWorkspace,
+          candidate.workspacePath,
+          (workspace) => workspaceRegistry.isTrusted(workspace),
+        )) return
+        const safeState = sanitizeSharedState(candidate)
+        sharedState.set(safeState)
+        for (const window of getRendererWindows()) {
+          if (window.webContents !== publishSender) window.webContents.send('shared-state:changed', safeState)
+        }
       }
+
+      await applyPublish(event.sender, next, senderRole)
+
+      const queued = queuedSharedPublish
+      queuedSharedPublish = null
+      if (queued) await applyPublish(queued.sender, queued.next, queued.senderRole)
     })()
   })
 

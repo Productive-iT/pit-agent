@@ -12,7 +12,7 @@ export const UNTRUSTED_WORKSPACE_SAVE_ERROR =
 export const WORKSPACE_TRUST_CANCEL_MESSAGE =
   'Workspace change cancelled. Open the folder with Open folder to trust it.'
 
-function sameWorkspace(a: string, b: string): boolean {
+export function sameWorkspace(a: string, b: string): boolean {
   if (!a || !b) return !a && !b
   return a.replace(/[\\/]+$/, '').toLocaleLowerCase() === b.replace(/[\\/]+$/, '').toLocaleLowerCase()
 }
@@ -35,4 +35,45 @@ export function needsWorkspaceTrustPrompt(
   if (typeof nextWorkspace !== 'string' || !nextWorkspace.trim()) return false
   if (sameWorkspace(currentWorkspace, nextWorkspace)) return false
   return !isTrusted(nextWorkspace)
+}
+
+/** In-flight trust-prompt gate: one prompt at a time, latest other path queued. */
+export type TrustPromptGate = {
+  pendingPath: string | null
+  queuedPath: string | null
+}
+
+export type TrustPromptArrival =
+  | { disposition: 'proceed' }
+  | { disposition: 'drop' }
+  | { disposition: 'queue'; gate: TrustPromptGate }
+
+/** Decide what to do with an incoming publish while a trust prompt may be open. */
+export function onPublishDuringTrustPrompt(
+  gate: TrustPromptGate,
+  incomingPath: string,
+): TrustPromptArrival {
+  if (!gate.pendingPath) return { disposition: 'proceed' }
+  if (sameWorkspace(gate.pendingPath, incomingPath)) return { disposition: 'drop' }
+  return {
+    disposition: 'queue',
+    gate: { pendingPath: gate.pendingPath, queuedPath: incomingPath },
+  }
+}
+
+export function beginTrustPrompt(path: string): TrustPromptGate {
+  return { pendingPath: path, queuedPath: null }
+}
+
+/** Clear the in-flight prompt and return any queued path to run next. */
+export function settleTrustPrompt(gate: TrustPromptGate): { gate: TrustPromptGate; nextPath: string | null } {
+  return {
+    gate: { pendingPath: null, queuedPath: null },
+    nextPath: gate.queuedPath,
+  }
+}
+
+/** After the dialog closes, ignore the apply if another workspace won the race. */
+export function isStaleAfterTrustPrompt(workspaceAtStart: string, workspaceNow: string): boolean {
+  return !sameWorkspace(workspaceAtStart, workspaceNow)
 }
