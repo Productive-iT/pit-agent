@@ -51,7 +51,8 @@ import type { SharedAppState } from '../src/types'
 import { shouldAcceptSharedStateUpdate } from '../src/lib/sharedStateSync'
 import { registerAgentActivityBridge } from './agentActivityBridge'
 import { loadRuntimeSettings } from './handlers/settings'
-import { WorkspaceRegistry } from './lib/workspaceRegistry'
+import { setActiveWorkspaceRegistry, WorkspaceRegistry } from './lib/workspaceRegistry'
+import { needsWorkspaceTrustPrompt, WORKSPACE_TRUST_CANCEL_MESSAGE } from './lib/workspaceTrust'
 
 // package.json has "type": "module", so the main bundle is ESM and has no CommonJS __dirname.
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -80,6 +81,7 @@ let rendererRecoveryAttempts = 0
 const getMainWindow = () => mainWindow
 const sharedState = new SharedStateStore()
 const workspaceRegistry = new WorkspaceRegistry(path.join(app.getPath('userData'), 'recent-workspaces.json'))
+setActiveWorkspaceRegistry(workspaceRegistry)
 let ideCloseAllowed = false
 let mainCloseAllowed = false
 let qaDirtyStateLocked = false
@@ -402,22 +404,46 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('shared-state:get', () => sharedState.get())
   ipcMain.on('shared-state:publish', (event, next: SharedAppState) => {
-    if (!next || next.version !== 1 || typeof next.workspacePath !== 'string') return
-    if (qaDirtyStateLocked && !next.fileDirty) return
-    const sender = BrowserWindow.fromWebContents(event.sender)
-    const senderRole = sender && sender === getIdeWindow() ? 'ide' : 'main'
-    const current = sharedState.get()
-    if (!shouldAcceptSharedStateUpdate(
-      senderRole,
-      current?.workspacePath || '',
-      next.workspacePath,
-      (workspace) => workspaceRegistry.isTrusted(workspace),
-    )) return
-    const safeState = sanitizeSharedState(next)
-    sharedState.set(safeState)
-    for (const window of getRendererWindows()) {
-      if (window.webContents !== event.sender) window.webContents.send('shared-state:changed', safeState)
-    }
+    void (async () => {
+      if (!next || next.version !== 1 || typeof next.workspacePath !== 'string') return
+      if (qaDirtyStateLocked && !next.fileDirty) return
+      const sender = BrowserWindow.fromWebContents(event.sender)
+      const senderRole = sender && sender === getIdeWindow() ? 'ide' : 'main'
+      const current = sharedState.get()
+      const currentWorkspace = current?.workspacePath || ''
+      let candidate = next
+
+      if (needsWorkspaceTrustPrompt(currentWorkspace, candidate.workspacePath, (workspace) => workspaceRegistry.isTrusted(workspace))) {
+        const host = getMainWindow() || sender
+        if (!host || host.isDestroyed()) {
+          event.sender.send('workspace:trust-rejected', { path: candidate.workspacePath, message: WORKSPACE_TRUST_CANCEL_MESSAGE })
+          return
+        }
+        const picked = await dialog.showOpenDialog(host, {
+          title: 'Confirm workspace folder',
+          defaultPath: candidate.workspacePath,
+          properties: ['openDirectory'],
+        })
+        if (picked.canceled || !picked.filePaths[0]) {
+          event.sender.send('workspace:trust-rejected', { path: candidate.workspacePath, message: WORKSPACE_TRUST_CANCEL_MESSAGE })
+          return
+        }
+        await workspaceRegistry.remember(picked.filePaths[0])
+        candidate = { ...candidate, workspacePath: picked.filePaths[0] }
+      }
+
+      if (!shouldAcceptSharedStateUpdate(
+        senderRole,
+        currentWorkspace,
+        candidate.workspacePath,
+        (workspace) => workspaceRegistry.isTrusted(workspace),
+      )) return
+      const safeState = sanitizeSharedState(candidate)
+      sharedState.set(safeState)
+      for (const window of getRendererWindows()) {
+        if (window.webContents !== event.sender) window.webContents.send('shared-state:changed', safeState)
+      }
+    })()
   })
 
   // Register all IPC handler modules

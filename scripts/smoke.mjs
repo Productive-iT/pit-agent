@@ -78,6 +78,8 @@ for (const fixturePath of [
 ]) fs.rmSync(fixturePath, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
 fs.writeFileSync(path.join(workspace, 'smoke-editor.ts'), 'export const SMOKE_EDITOR_MARKER = 42\n')
 fs.writeFileSync(path.join(workspace, 'checkpoint-smoke.txt'), 'before checkpoint\n')
+// Pre-trust the smoke workspace so settings:save / shared-state accept it without a folder dialog.
+fs.writeFileSync(path.join(userData, 'recent-workspaces.json'), JSON.stringify({ version: 1, paths: [workspace] }, null, 2))
 const results = []
 const check = (name, ok, detail = '') => {
   results.push({ name, ok: !!ok })

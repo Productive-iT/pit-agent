@@ -20,11 +20,14 @@ vi.mock('fs', () => ({ default: { promises: { readFile: mocks.read, writeFile: m
 vi.mock('../browserTool', () => ({ closeBrowserSessions: vi.fn() }))
 
 import { loadRuntimeSettings, registerSettingsHandlers } from '../handlers/settings'
+import { setActiveWorkspaceRegistry } from '../lib/workspaceRegistry'
+import { UNTRUSTED_WORKSPACE_SAVE_ERROR } from '../lib/workspaceTrust'
 
 describe('settings IPC secure storage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.handlers.clear()
+    setActiveWorkspaceRegistry(null)
     registerSettingsHandlers()
   })
 
@@ -42,5 +45,25 @@ describe('settings IPC secure storage', () => {
     const serialized = mocks.write.mock.calls[0][1]
     expect(serialized).not.toContain('synthetic-example-key')
     expect(JSON.parse(serialized).providers[0].apiKey).toMatch(/^enc:/)
+  })
+
+  it('refuses to persist an untrusted settings.workspacePath', async () => {
+    mocks.available.mockReturnValue(true)
+    const save = mocks.handlers.get('settings:save')!
+    const result = await save(null, { providers: [], workspacePath: 'C:/evil' })
+    expect(result).toEqual({ error: UNTRUSTED_WORKSPACE_SAVE_ERROR, code: 'FS_UNTRUSTED_WORKSPACE' })
+    expect(mocks.write).not.toHaveBeenCalled()
+  })
+
+  it('allows saving a trusted settings.workspacePath', async () => {
+    mocks.available.mockReturnValue(true)
+    setActiveWorkspaceRegistry({
+      isTrusted: (workspace: string) => workspace === 'C:/trusted',
+      remember: async () => {},
+      load: async () => {},
+    } as any)
+    const save = mocks.handlers.get('settings:save')!
+    expect(await save(null, { providers: [], workspacePath: 'C:/trusted' })).toEqual({ success: true })
+    expect(mocks.write).toHaveBeenCalled()
   })
 })

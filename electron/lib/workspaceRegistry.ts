@@ -13,8 +13,19 @@ import path from 'path'
 
 const MAX_RECENT = 20
 
+let activeRegistry: WorkspaceRegistry | null = null
+
 export function normalizeWorkspaceRoot(workspace: string): string {
   return path.resolve(workspace).replace(/[\\/]+$/, '').toLocaleLowerCase()
+}
+
+/** Bind the process-wide registry used by settings + shared-state gates. */
+export function setActiveWorkspaceRegistry(registry: WorkspaceRegistry | null): void {
+  activeRegistry = registry
+}
+
+export function getActiveWorkspaceRegistry(): WorkspaceRegistry | null {
+  return activeRegistry
 }
 
 export class WorkspaceRegistry {
