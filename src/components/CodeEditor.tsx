@@ -166,9 +166,11 @@ export default function CodeEditor() {
           const next = await window.api.lspDiagnostics(workspacePath, selectedFile)
           if (Array.isArray(next)) setDiagnostics(next)
         }
+        return
       }
+      addTerminalEntry({ id: Date.now().toString(), type: 'error', content: result.error || 'Save blocked.', timestamp: Date.now() })
     } catch (err) { console.error('Failed to save file:', err) }
-  }, [selectedFile, editorContent, workspacePath, hasLanguageService])
+  }, [addTerminalEntry, selectedFile, editorContent, workspacePath, hasLanguageService])
 
   // Ctrl+S handler
   useEffect(() => {

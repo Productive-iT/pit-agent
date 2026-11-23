@@ -109,11 +109,12 @@ export default function FileBrowser() {
   const handleDelete = useCallback(async (file: FileEntry) => {
     if (!confirm(`Delete ${file.name}?`)) return
     try {
-      await window.api.deleteFile(file.path)
-      if (currentDirectory) loadDir(currentDirectory)
+      const result = await window.api.deleteFile(file.path)
+      if (result && 'error' in result) setError(result.error)
+      else if (currentDirectory) loadDir(currentDirectory)
     } catch (err) { console.error('Failed to delete:', err) }
     setContextMenu(null)
-  }, [currentDirectory])
+  }, [currentDirectory, loadDir])
 
   const handleRename = useCallback(async (file: FileEntry) => {
     setRenaming(file.path)
@@ -125,7 +126,12 @@ export default function FileBrowser() {
     const dir = oldPath.substring(0, oldPath.lastIndexOf('/') + 1)
     const newPath = dir + renameValue
     if (newPath !== oldPath) {
-      await window.api.rename(oldPath, newPath)
+      const result = await window.api.rename(oldPath, newPath)
+      if (result && 'error' in result) {
+        setError(result.error)
+        setRenaming(null)
+        return
+      }
       if (selectedFile === oldPath) {
         setSelectedFile(newPath)
         closeOpenFile(oldPath)
@@ -134,27 +140,29 @@ export default function FileBrowser() {
     }
     setRenaming(null)
     if (currentDirectory) loadDir(currentDirectory)
-  }, [renameValue, currentDirectory, selectedFile])
+  }, [renameValue, currentDirectory, selectedFile, closeOpenFile, addOpenFile, setSelectedFile, loadDir])
 
   const handleNewFile = useCallback(async () => {
     const name = prompt('New file name:')
     if (!name) return
     try {
       const filePath = currentDirectory + '/' + name
-      await window.api.createFile(filePath)
-      if (currentDirectory) loadDir(currentDirectory)
+      const result = await window.api.createFile(filePath)
+      if (result && 'error' in result) setError(result.error)
+      else if (currentDirectory) loadDir(currentDirectory)
     } catch (err) { console.error('Failed to create file:', err) }
-  }, [currentDirectory])
+  }, [currentDirectory, loadDir])
 
   const handleNewFolder = useCallback(async () => {
     const name = prompt('New folder name:')
     if (!name) return
     try {
       const dirPath = currentDirectory + '/' + name
-      await window.api.createDirectory(dirPath)
-      if (currentDirectory) loadDir(currentDirectory)
+      const result = await window.api.createDirectory(dirPath)
+      if (result && 'error' in result) setError(result.error)
+      else if (currentDirectory) loadDir(currentDirectory)
     } catch (err) { console.error('Failed to create folder:', err) }
-  }, [currentDirectory])
+  }, [currentDirectory, loadDir])
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>

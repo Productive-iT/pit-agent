@@ -188,6 +188,14 @@ export default function App() {
     }
     const checkpointCleanup = window.api.onCheckpointCreated((checkpoint) => useStore.getState().setLatestCheckpoint(checkpoint))
     const indexStatusCleanup = window.api.onRepoIndexStatus((status) => setRepoIndexStatus(status))
+    const trustRejectedCleanup = window.api.onWorkspaceTrustRejected?.((payload) => {
+      useStore.getState().addTerminalEntry({
+        id: `${Date.now()}-workspace-trust`,
+        type: 'error',
+        content: payload.message,
+        timestamp: Date.now(),
+      })
+    })
     const autosaveInterval = window.setInterval(flush, 5_000)
     const onVisibility = () => { if (document.visibilityState === 'hidden') flush() }
     window.addEventListener('beforeunload', flush)
@@ -198,6 +206,7 @@ export default function App() {
       window.clearInterval(autosaveInterval)
       checkpointCleanup()
       indexStatusCleanup()
+      trustRejectedCleanup?.()
     }
   }, [])
 

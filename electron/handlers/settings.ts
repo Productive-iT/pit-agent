@@ -24,6 +24,8 @@ import { normalizeMcpSettings } from '../../src/lib/mcpSettings'
 import { normalizePricingTable } from '../../src/lib/costTable'
 import { clearEmergencyStop } from '../computerUse'
 import { normalizeMemorySettings } from '../../src/lib/memorySettings'
+import { getActiveWorkspaceRegistry } from '../lib/workspaceRegistry'
+import { untrustedSettingsWorkspaceError } from '../lib/workspaceTrust'
 
 /** Resolve settings after app.setPath('userData') has been applied by the launcher. */
 export function settingsPath(): string { return path.join(app.getPath('userData'), 'settings.json') }
@@ -315,6 +317,12 @@ export function registerSettingsHandlers() {
   ipcMain.handle('settings:save', async (_event, settings: any) => {
     try {
       if (settings?.computerUseEnabled === true) clearEmergencyStop()
+      const registry = getActiveWorkspaceRegistry()
+      const trustError = untrustedSettingsWorkspaceError(
+        settings?.workspacePath,
+        (workspace) => registry?.isTrusted(workspace) === true,
+      )
+      if (trustError) return { error: trustError, code: 'FS_UNTRUSTED_WORKSPACE' }
       let previous: any[] = []
       try {
         const raw = JSON.parse(await fs.promises.readFile(settingsPath(), 'utf-8'))

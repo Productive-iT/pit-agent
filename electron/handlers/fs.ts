@@ -11,6 +11,7 @@
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import path from 'path'
 import fs from 'fs'
+import { assertInWorkspace, workspaceGuardErrorPayload } from '../lib/workspaceGuard'
 
 function normalizedPath(value: string): string {
   return path.resolve(value).replace(/\\/g, '/').replace(/\/$/, '').toLocaleLowerCase()
@@ -28,13 +29,37 @@ function isWithinWorkspace(filePath: string, workspacePath: string): boolean {
   return target === workspace || target.startsWith(`${workspace}/`)
 }
 
-export function registerFsHandlers(getMainWindow: () => BrowserWindow | null) {
+function mutationRoots(getWorkspacePath: () => string | null | undefined): string[] {
+  const workspace = getWorkspacePath()
+  return typeof workspace === 'string' && workspace.trim() ? [workspace] : []
+}
+
+async function guardMutation(getWorkspacePath: () => string | null | undefined, ...targets: string[]): Promise<string[]> {
+  const roots = mutationRoots(getWorkspacePath)
+  const resolved: string[] = []
+  for (const target of targets) resolved.push(await assertInWorkspace(target, roots))
+  return resolved
+}
+
+function mutationFailure(error: unknown): { error: string; code?: string } {
+  const guarded = workspaceGuardErrorPayload(error)
+  if (guarded) return guarded
+  return { error: error instanceof Error ? error.message : String(error) }
+}
+
+export function registerFsHandlers(
+  getMainWindow: () => BrowserWindow | null,
+  getWorkspacePath: () => string | null | undefined = () => null,
+  onWorkspaceChosen?: (workspacePath: string) => void | Promise<void>,
+) {
   ipcMain.handle('fs:openDirectory', async () => {
     const result = await dialog.showOpenDialog(getMainWindow()!, {
       properties: ['openDirectory'],
     })
     if (result.canceled) return null
-    return result.filePaths[0]
+    const chosen = result.filePaths[0]
+    if (chosen) await onWorkspaceChosen?.(chosen)
+    return chosen
   })
 
   ipcMain.handle('fs:pickContext', async (_event, workspacePath: string) => {
@@ -81,10 +106,11 @@ export function registerFsHandlers(getMainWindow: () => BrowserWindow | null) {
 
   ipcMain.handle('fs:writeFile', async (_event, filePath: string, content: string) => {
     try {
-      await fs.promises.writeFile(filePath, content, 'utf-8')
+      const [target] = await guardMutation(getWorkspacePath, filePath)
+      await fs.promises.writeFile(target, content, 'utf-8')
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
@@ -94,37 +120,41 @@ export function registerFsHandlers(getMainWindow: () => BrowserWindow | null) {
 
   ipcMain.handle('fs:createFile', async (_event, filePath: string) => {
     try {
-      await fs.promises.writeFile(filePath, '', 'utf-8')
+      const [target] = await guardMutation(getWorkspacePath, filePath)
+      await fs.promises.writeFile(target, '', 'utf-8')
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
   ipcMain.handle('fs:createDirectory', async (_event, dirPath: string) => {
     try {
-      await fs.promises.mkdir(dirPath, { recursive: true })
+      const [target] = await guardMutation(getWorkspacePath, dirPath)
+      await fs.promises.mkdir(target, { recursive: true })
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
   ipcMain.handle('fs:deleteFile', async (_event, filePath: string) => {
     try {
-      await fs.promises.unlink(filePath)
+      const [target] = await guardMutation(getWorkspacePath, filePath)
+      await fs.promises.unlink(target)
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
   ipcMain.handle('fs:rename', async (_event, oldPath: string, newPath: string) => {
     try {
-      await fs.promises.rename(oldPath, newPath)
+      const [from, to] = await guardMutation(getWorkspacePath, oldPath, newPath)
+      await fs.promises.rename(from, to)
       return { success: true }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
