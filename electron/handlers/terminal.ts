@@ -10,10 +10,20 @@
  */
 import { ipcMain, BrowserWindow } from 'electron'
 import { spawn as ptySpawn } from 'node-pty'
+import { filterTerminalEnv } from '../terminalSandbox'
+import { loadRuntimeSettings } from './settings'
 
 interface IPtyInstance {
   pty: any
   buffer: string
+}
+
+/** Resolve PTY env from the current setting; disabled keeps the same object reference. */
+export function resolveTerminalSpawnEnv(
+  filterEnabled: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  return filterEnabled ? filterTerminalEnv(env) : env
 }
 
 export function registerTerminalHandlers(getWindows: () => BrowserWindow[]) {
@@ -24,13 +34,15 @@ export function registerTerminalHandlers(getWindows: () => BrowserWindow[]) {
 
   ipcMain.handle('terminal:create', async (_event, termId: string, cwd: string) => {
     try {
+      const settings = await loadRuntimeSettings()
+      const env = resolveTerminalSpawnEnv(settings.terminalFilterEnv === true, process.env)
       const shellPath = process.platform === 'win32' ? 'powershell.exe' : 'bash'
       const pty = ptySpawn(shellPath, [], {
         name: 'xterm-256color',
         cols: 120,
         rows: 30,
         cwd: cwd || process.env.HOME || process.cwd(),
-        env: process.env as Record<string, string>,
+        env: env as Record<string, string>,
       })
 
       const termInstance: IPtyInstance = { pty, buffer: '' }
