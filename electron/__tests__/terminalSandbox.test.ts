@@ -19,6 +19,24 @@ describe('terminal sandbox policy', () => {
     expect(filtered).toEqual({ PATH: 'x', SAFE_VALUE: 'ok' })
   })
 
+  it('keeps PATH HOME and USERPROFILE while removing matching secrets', () => {
+    const filtered = filterTerminalEnv({
+      PATH: '/usr/bin',
+      HOME: '/home/virender',
+      USERPROFILE: 'C:\\Users\\virender',
+      OPENAI_API_KEY: 'secret',
+      GH_TOKEN: 'secret',
+      DB_PASSWORD: 'secret',
+      SAFE_VALUE: 'ok',
+    })
+    expect(filtered).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/home/virender',
+      USERPROFILE: 'C:\\Users\\virender',
+      SAFE_VALUE: 'ok',
+    })
+  })
+
   it('blocks network commands when network is disabled', async () => {
     const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pit-sandbox-'))
     const detection: SandboxDetection = { backend: 'none', available: false, isolated: false, guarantee: 'none' }

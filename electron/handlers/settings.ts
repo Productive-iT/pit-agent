@@ -199,6 +199,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     if (parsed.permissionMode === 'trusted') parsed.permissionMode = 'auto'
     parsed.restrictedCommandMode ??= false
     parsed.terminalSandboxMode = ['off', 'prefer', 'require'].includes(parsed.terminalSandboxMode) ? parsed.terminalSandboxMode : 'off'
+    parsed.terminalFilterEnv = parsed.terminalFilterEnv === true
     parsed.browserToolEnabled = parsed.browserToolEnabled === true
     Object.assign(parsed, normalizeDataToolSettings(parsed))
     Object.assign(parsed, normalizeAdvancedSettings(parsed))
@@ -234,6 +235,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       neverRunCommands: [],
       restrictedCommandMode: false,
       terminalSandboxMode: 'off',
+      terminalFilterEnv: false,
       browserToolEnabled: false,
       ...normalizeDataToolSettings(),
       ...normalizeAdvancedSettings(),
@@ -338,6 +340,7 @@ export function registerSettingsHandlers() {
         neverRunCommands: Array.isArray(settings.neverRunCommands) ? settings.neverRunCommands.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
         mcpToolAllowlist: Array.isArray(settings.mcpToolAllowlist) ? settings.mcpToolAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
         browserToolEnabled: settings.browserToolEnabled === true,
+        terminalFilterEnv: settings.terminalFilterEnv === true,
         setupChecklistDismissed: settings.setupChecklistDismissed === true,
         workspaceRulesEnabled: settings.workspaceRulesEnabled === true,
         memory: normalizeMemorySettings(settings.memory),

@@ -131,6 +131,8 @@ export interface Settings extends DataToolSettings {
   restrictedCommandMode?: boolean
   /** Opt-in OS-level terminal sandbox preference. */
   terminalSandboxMode?: 'off' | 'prefer' | 'require'
+  /** Opt-in: strip credential-like env vars from the integrated terminal PTY. Off by default. */
+  terminalFilterEnv?: boolean
   /** Explicit opt-in for the hidden Electron browser tool. */
   browserToolEnabled?: boolean
   /** First-run optional prerequisite checklist has been dismissed. */
