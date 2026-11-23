@@ -512,7 +512,7 @@ export type ElectronAPI = {
   onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void
 }
 
-type FileEntry = { name: string; isDirectory: boolean; path: string }
+type FileEntry = { name: string; isDirectory: boolean; path: string; isSymlink?: boolean }
 type GitStatus = {
   branch: string; tracking: string; ahead: number; behind: number;
   staged: string[]; modified: string[]; not_added: string[]; deleted: string[];

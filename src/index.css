@@ -560,8 +560,12 @@ kbd {
 .vd-code-actions, .vd-code-file-actions { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
 .vd-code-actions button, .vd-code-file-actions button { padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-tertiary); color: var(--text-secondary); cursor: pointer; font-size: 9px; }
 .vd-code-explorer-tree { flex: 1; min-height: 0; overflow: auto; padding: 4px; }
-.vd-code-explorer-tree > button { display: flex; align-items: center; gap: 5px; width: 100%; padding: 5px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); cursor: pointer; text-align: left; font-size: 11px; }
-.vd-code-explorer-tree > button:hover, .vd-code-explorer-tree > button.active { background: var(--bg-tertiary); color: var(--text-primary); }
+.vd-code-explorer-tree .vd-code-treeitem { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; width: 100%; padding: 5px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); cursor: pointer; text-align: left; font-size: 11px; }
+.vd-code-explorer-tree .vd-code-treeitem:hover, .vd-code-explorer-tree .vd-code-treeitem.active { background: var(--bg-tertiary); color: var(--text-primary); }
+.vd-code-explorer-tree .vd-code-treeitem > [role="group"] { flex: 1 0 100%; width: 100%; }
+.vd-code-explorer-tree .vd-code-tree-twistie { width: 10px; flex: 0 0 auto; }
+.vd-code-explorer-tree .vd-code-tree-more, .vd-code-explorer-tree .vd-code-tree-status { display: block; width: 100%; padding: 5px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; text-align: left; font-size: 11px; }
+.vd-code-explorer-tree .vd-code-treeitem.symlink { font-style: italic; }
 .vd-code-empty { padding: 12px 8px; color: var(--text-muted); font-size: 10px; line-height: 1.5; }
 .vd-code-empty .btn { display: block; margin-top: 8px; }
 .vd-code-outline, .vd-code-timeline { flex: 0 0 auto; max-height: 180px; overflow: auto; border-top: 1px solid var(--border); }

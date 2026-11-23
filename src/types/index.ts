@@ -26,6 +26,8 @@ export interface FileEntry {
   name: string
   isDirectory: boolean
   path: string
+  /** True when the directory entry itself is a symbolic link (or junction). */
+  isSymlink?: boolean
 }
 
 export interface GitStatus {

@@ -4,6 +4,7 @@ import GitPanel from './GitPanel'
 import MultiTerminal from './MultiTerminal'
 import SearchResults from './SearchResults'
 import AgentChat from './AgentChat'
+import ExplorerTree, { parentDir, type ExplorerTreeHandle } from './ExplorerTree'
 import { useStore } from '../store'
 import type { FileEntry } from '../types'
 import type { LayoutPreferences } from '../lib/layoutPersistence'
@@ -52,18 +53,9 @@ function CodeMenuBar({ menus }: { menus: Record<string, CodeMenuItem[]> }) {
   </nav>
 }
 
-function ExplorerTree({ files, selectedFile, onOpen, onRename, onDelete, onOpenFolder }: { files: FileEntry[]; selectedFile: string | null; onOpen: (file: FileEntry) => void; onRename: () => void; onDelete: () => void; onOpenFolder: () => void }) {
-  return <div className="vd-code-explorer-tree" role="tree" aria-label="Code explorer files">
-    {files.length === 0 ? <div className="vd-code-empty">Open a folder to browse files.<button className="btn btn-sm" onClick={onOpenFolder}>Open Folder</button></div> : files.slice(0, 200).map((file) => <button key={file.path} role="treeitem" className={selectedFile === file.path ? 'active' : ''} title={file.path} onClick={() => onOpen(file)}>
-      <span>{file.isDirectory ? '▸' : '·'}</span><span>{file.name}</span>
-    </button>)}
-    {selectedFile && <div className="vd-code-file-actions"><button onClick={onRename}>Rename</button><button onClick={onDelete}>Delete</button></div>}
-  </div>
-}
-
 export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettings, onHelp, onCommandPalette }: CodeWorkspaceProps) {
   const {
-    workspacePath, files, setAllFiles, selectedFile, setSelectedFile, addOpenFile, openFiles,
+    workspacePath, setAllFiles, selectedFile, setSelectedFile, addOpenFile, openFiles,
     fileContent, fileDirty, gitStatus, gitLog, setGitLog, settings, setSearchResults,
   } = useStore()
   const [leftTab, setLeftTab] = useState<'explorer' | 'search' | 'source-control'>('explorer')
@@ -75,6 +67,7 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
   const [fileGitLog, setFileGitLog] = useState<typeof gitLog>([])
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
   const resizeCleanup = useRef<(() => void) | null>(null)
+  const explorerRef = useRef<ExplorerTreeHandle>(null)
 
   useEffect(() => () => resizeCleanup.current?.(), [])
   useEffect(() => {
@@ -115,6 +108,10 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     if (!workspacePath) return
     const next = await window.api.walkDirectory(workspacePath)
     if (Array.isArray(next)) setAllFiles(next)
+    explorerRef.current?.reloadDirs([workspacePath])
+  }
+  const selectEntry = (entry: FileEntry) => {
+    setSelectedFile(entry.path)
   }
   const openFile = (file: FileEntry) => {
     if (file.isDirectory) return
@@ -134,16 +131,24 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     if (!selectedFile) return
     const name = window.prompt('Rename selected file', baseName(selectedFile))?.trim()
     if (!name || /[\\/]/.test(name)) return
-    const nextPath = joinWorkspace(selectedFile.slice(0, Math.max(selectedFile.lastIndexOf('/'), selectedFile.lastIndexOf('\\'))), name)
+    const oldParent = parentDir(selectedFile)
+    const nextPath = joinWorkspace(oldParent, name)
+    const newParent = parentDir(nextPath)
     const result = await window.api.rename(selectedFile, nextPath)
     setStatus('error' in result ? result.error : `Renamed to ${name}`)
+    if (!('error' in result)) {
+      setSelectedFile(nextPath)
+      explorerRef.current?.reloadDirs([oldParent, newParent])
+    }
     await refreshFiles()
   }
   const deleteSelected = async () => {
     if (!selectedFile || !window.confirm(`Delete ${baseName(selectedFile)}?`)) return
+    const parent = parentDir(selectedFile)
     const result = await window.api.deleteFile(selectedFile)
     setStatus('error' in result ? result.error : `Deleted ${baseName(selectedFile)}`)
     setSelectedFile(null)
+    if (!('error' in result)) explorerRef.current?.reloadDirs([parent])
     await refreshFiles()
   }
   const searchFiles = async () => {
@@ -208,7 +213,7 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
         </div>
         {leftTab === 'explorer' && <>
           <div className="vd-code-actions"><button onClick={() => { void createEntry(false) }} title="New file" aria-label="New file">＋ File</button><button onClick={() => { void createEntry(true) }} title="New folder" aria-label="New folder">＋ Folder</button><button onClick={() => { void refreshFiles() }} title="Refresh files" aria-label="Refresh files">↻</button></div>
-          <ExplorerTree files={files} selectedFile={selectedFile} onOpen={openFile} onRename={() => { void renameSelected() }} onDelete={() => { void deleteSelected() }} onOpenFolder={() => { void onOpenFolder() }} />
+          <ExplorerTree ref={explorerRef} workspacePath={workspacePath || null} selectedPath={selectedFile} onSelect={selectEntry} onOpenFile={openFile} onRename={() => { void renameSelected() }} onDelete={() => { void deleteSelected() }} onOpenFolder={() => { void onOpenFolder() }} />
           {selectedFile && <div className="vd-code-outline"><button className="vd-code-section" onClick={() => setOutlineOpen((value) => !value)}>{outlineOpen ? '⌄' : '›'} Outline</button>{outlineOpen && (outlineItems.length ? outlineItems.map((item) => <button key={`${item.name}-${item.line}`} onClick={() => { setStatus(`Outline: ${item.name} at line ${item.line}`) }}>ƒ {item.name} <small>:{item.line}</small></button>) : <div className="vd-code-empty">No symbols detected.</div>)}</div>}
           <div className="vd-code-timeline"><button className="vd-code-section" onClick={() => setTimelineOpen((value) => !value)}>{timelineOpen ? '⌄' : '›'} Timeline</button>{timelineOpen && (selectedFile ? (fileGitLog.length ? fileGitLog.slice(0, 8).map((entry) => <div key={entry.hash} title={entry.message}><strong>{entry.hash.slice(0, 7)}</strong> {entry.message}</div>) : <div className="vd-code-empty">No git history for this file.</div>) : <div className="vd-code-empty">Open a file to view its timeline.</div>)}</div>
         </>}
