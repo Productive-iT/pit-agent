@@ -77,3 +77,18 @@ export function settleTrustPrompt(gate: TrustPromptGate): { gate: TrustPromptGat
 export function isStaleAfterTrustPrompt(workspaceAtStart: string, workspaceNow: string): boolean {
   return !sameWorkspace(workspaceAtStart, workspaceNow)
 }
+
+/**
+ * Whether a queued shared-state publish should run after a trust prompt settles.
+ * Drops pre-switch snapshots that still point at the workspace from when they were queued.
+ */
+export function shouldReplayQueuedPublish(
+  workspaceAtQueue: string,
+  workspaceNow: string,
+  queuedPath: string,
+): boolean {
+  if (!sameWorkspace(workspaceAtQueue, workspaceNow) && sameWorkspace(queuedPath, workspaceAtQueue)) {
+    return false
+  }
+  return true
+}

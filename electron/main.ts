@@ -58,6 +58,7 @@ import {
   needsWorkspaceTrustPrompt,
   onPublishDuringTrustPrompt,
   settleTrustPrompt,
+  shouldReplayQueuedPublish,
   type TrustPromptGate,
   WORKSPACE_TRUST_CANCEL_MESSAGE,
 } from './lib/workspaceTrust'
@@ -96,7 +97,7 @@ let qaDirtyStateLocked = false
 /** At most one workspace trust dialog; duplicates of pendingPath are dropped. */
 let pendingTrust: Promise<void> | null = null
 let trustPromptGate: TrustPromptGate = { pendingPath: null, queuedPath: null }
-let queuedSharedPublish: { sender: WebContents; next: SharedAppState; senderRole: 'main' | 'ide' } | null = null
+let queuedSharedPublish: { sender: WebContents; next: SharedAppState; senderRole: 'main' | 'ide'; workspaceAtQueue: string } | null = null
 const qaDialogQueue: UnsavedChoice[] = (process.env.VD_AGENT_QA_DIALOG_SEQUENCE || '')
   .split(',')
   .filter((choice): choice is UnsavedChoice => choice === 'save' || choice === 'dont-save' || choice === 'cancel')
@@ -426,7 +427,12 @@ app.whenReady().then(async () => {
       if (arrival.disposition === 'drop') return
       if (arrival.disposition === 'queue') {
         trustPromptGate = arrival.gate
-        queuedSharedPublish = { sender: event.sender, next, senderRole }
+        queuedSharedPublish = {
+          sender: event.sender,
+          next,
+          senderRole,
+          workspaceAtQueue: sharedState.get()?.workspacePath || '',
+        }
         return
       }
 
@@ -501,7 +507,12 @@ app.whenReady().then(async () => {
 
       const queued = queuedSharedPublish
       queuedSharedPublish = null
-      if (queued) await applyPublish(queued.sender, queued.next, queued.senderRole)
+      if (queued) {
+        const workspaceNow = sharedState.get()?.workspacePath || ''
+        if (shouldReplayQueuedPublish(queued.workspaceAtQueue, workspaceNow, queued.next.workspacePath)) {
+          await applyPublish(queued.sender, queued.next, queued.senderRole)
+        }
+      }
     })()
   })
 

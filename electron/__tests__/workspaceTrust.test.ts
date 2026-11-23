@@ -6,6 +6,7 @@ import {
   needsWorkspaceTrustPrompt,
   onPublishDuringTrustPrompt,
   settleTrustPrompt,
+  shouldReplayQueuedPublish,
   UNTRUSTED_WORKSPACE_SAVE_ERROR,
   untrustedSettingsWorkspaceError,
   WORKSPACE_TRUST_CANCEL_MESSAGE,
@@ -56,5 +57,18 @@ describe('workspaceTrust', () => {
     expect(isStaleAfterTrustPrompt('C:/was', 'C:/was')).toBe(false)
     expect(isStaleAfterTrustPrompt('C:/was', 'C:/changed')).toBe(true)
     expect(isStaleAfterTrustPrompt('', 'C:/now')).toBe(true)
+  })
+
+  it('replays a queued publish when the workspace did not change', () => {
+    expect(shouldReplayQueuedPublish('C:/a', 'C:/a', 'C:/a')).toBe(true)
+    expect(shouldReplayQueuedPublish('C:/a', 'C:/a', 'C:/b')).toBe(true)
+  })
+
+  it('drops a pre-switch snapshot after the workspace changed', () => {
+    expect(shouldReplayQueuedPublish('C:/old', 'C:/new', 'C:/old')).toBe(false)
+  })
+
+  it('replays a genuinely new queued path after the workspace changed', () => {
+    expect(shouldReplayQueuedPublish('C:/old', 'C:/new', 'C:/other')).toBe(true)
   })
 })
