@@ -16,6 +16,15 @@ vi.mock('electron', () => ({
 
 import { registerFsHandlers } from '../handlers/fs'
 
+function tryCreateDirSymlink(target: string, link: string): boolean {
+  try {
+    fs.symlinkSync(target, link, 'dir')
+    return true
+  } catch {
+    return false
+  }
+}
+
 describe('fs:readDirectory isSymlink', () => {
   let root = ''
 
@@ -29,18 +38,16 @@ describe('fs:readDirectory isSymlink', () => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  it('marks symbolic links with isSymlink and keeps sort/filters', async () => {
+  it('marks symbolic links with isSymlink and keeps sort/filters', async (ctx) => {
     fs.mkdirSync(path.join(root, 'real-dir'))
     fs.writeFileSync(path.join(root, 'a.txt'), 'x')
     fs.writeFileSync(path.join(root, '.hidden'), 'x')
     fs.mkdirSync(path.join(root, 'node_modules'))
     const target = path.join(root, 'real-dir')
     const link = path.join(root, 'linked-dir')
-    try {
-      fs.symlinkSync(target, link, 'dir')
-    } catch {
-      // Symlinks may require elevation on some Windows images; skip in that case.
-      return
+    if (!tryCreateDirSymlink(target, link)) {
+      // Symlinks may require elevation on some Windows images.
+      ctx.skip()
     }
     const read = mocks.handlers.get('fs:readDirectory')!
     const entries = await read(null, root)

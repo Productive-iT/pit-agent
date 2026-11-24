@@ -137,6 +137,7 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     const result = await window.api.rename(selectedFile, nextPath)
     setStatus('error' in result ? result.error : `Renamed to ${name}`)
     if (!('error' in result)) {
+      explorerRef.current?.purgeSubtree(selectedFile)
       setSelectedFile(nextPath)
       explorerRef.current?.reloadDirs([oldParent, newParent])
     }
@@ -147,8 +148,11 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     const parent = parentDir(selectedFile)
     const result = await window.api.deleteFile(selectedFile)
     setStatus('error' in result ? result.error : `Deleted ${baseName(selectedFile)}`)
+    if (!('error' in result)) {
+      explorerRef.current?.purgeSubtree(selectedFile)
+      explorerRef.current?.reloadDirs([parent])
+    }
     setSelectedFile(null)
-    if (!('error' in result)) explorerRef.current?.reloadDirs([parent])
     await refreshFiles()
   }
   const searchFiles = async () => {

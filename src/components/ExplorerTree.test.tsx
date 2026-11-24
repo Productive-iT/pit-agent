@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRef } from 'react'
+import { createRef, useState } from 'react'
 import ExplorerTree, { PAGE_SIZE, type ExplorerTreeHandle } from './ExplorerTree'
 import type { FileEntry } from '../types'
 
@@ -113,5 +113,57 @@ describe('ExplorerTree', () => {
     fireEvent.click(await screen.findByRole('treeitem', { name: /src/ }))
     const src = await screen.findByRole('treeitem', { name: /src/ })
     await waitFor(() => expect(within(src).getByRole('group')).toBeInTheDocument())
+  })
+
+  it('clicking a nested file opens it without collapsing or selecting the folder', async () => {
+    const onOpenFile = vi.fn()
+    function Harness() {
+      const [selected, setSelected] = useState<string | null>(null)
+      return <ExplorerTree
+        workspacePath={root}
+        selectedPath={selected}
+        onSelect={(entry) => setSelected(entry.path)}
+        onOpenFile={onOpenFile}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        onOpenFolder={vi.fn()}
+      />
+    }
+    render(<Harness />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'src' }))
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: 'app.ts' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('treeitem', { name: 'app.ts' }))
+    expect(onOpenFile).toHaveBeenCalledWith(nestedFile)
+    const src = screen.getByRole('treeitem', { name: 'src' })
+    const app = screen.getByRole('treeitem', { name: 'app.ts' })
+    expect(src).toHaveAttribute('aria-expanded', 'true')
+    expect(src).toHaveAttribute('aria-selected', 'false')
+    expect(app).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('focusing a nested item sets tabIndex 0 on that item only', async () => {
+    render(<ExplorerTree workspacePath={root} selectedPath={null} onSelect={vi.fn()} onOpenFile={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onOpenFolder={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'src' }))
+    const app = await screen.findByRole('treeitem', { name: 'app.ts' })
+    app.focus()
+    await waitFor(() => expect(app).toHaveAttribute('tabIndex', '0'))
+    expect(screen.getByRole('treeitem', { name: 'src' })).toHaveAttribute('tabIndex', '-1')
+    expect(screen.getByRole('treeitem', { name: 'main.ts' })).toHaveAttribute('tabIndex', '-1')
+  })
+
+  it('deleting an expanded dir clears its cache via purgeSubtree', async () => {
+    const handle = createRef<ExplorerTreeHandle>()
+    render(<ExplorerTree ref={handle} workspacePath={root} selectedPath={srcDir.path} onSelect={vi.fn()} onOpenFile={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onOpenFolder={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'src' }))
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: 'app.ts' })).toBeInTheDocument())
+    const callsAfterExpand = vi.mocked(window.api.readDirectory).mock.calls.length
+    handle.current?.purgeSubtree(srcDir.path)
+    await waitFor(() => {
+      expect(screen.queryByRole('treeitem', { name: 'app.ts' })).not.toBeInTheDocument()
+      expect(screen.getByRole('treeitem', { name: 'src' })).toHaveAttribute('aria-expanded', 'false')
+    })
+    fireEvent.click(screen.getByRole('treeitem', { name: 'src' }))
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: 'app.ts' })).toBeInTheDocument())
+    expect(vi.mocked(window.api.readDirectory).mock.calls.length).toBeGreaterThan(callsAfterExpand)
   })
 })

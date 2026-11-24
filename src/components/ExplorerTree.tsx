@@ -9,6 +9,8 @@ export const PAGE_SIZE = 200
 export type ExplorerTreeHandle = {
   /** Drop cached children for the given dirs and reload if they are visible (root or expanded). */
   reloadDirs: (dirs: string[]) => void
+  /** Drop cache/expanded/error/page state for a path and all normalizeDirKey descendants. */
+  purgeSubtree: (dirPath: string) => void
 }
 
 type ExplorerTreeProps = {
@@ -37,6 +39,20 @@ export function isExpandableDir(entry: FileEntry): boolean {
 
 function normalizeDirKey(dirPath: string): string {
   return dirPath.replace(/[\\/]+$/, '')
+}
+
+function isSubtreeKey(key: string, rootKey: string): boolean {
+  const normalized = normalizeDirKey(key)
+  const root = normalizeDirKey(rootKey)
+  return normalized === root || normalized.startsWith(`${root}/`) || normalized.startsWith(`${root}\\`)
+}
+
+function dropSubtreeRecord<T>(record: Record<string, T>, rootKey: string): Record<string, T> {
+  const next = { ...record }
+  for (const key of Object.keys(next)) {
+    if (isSubtreeKey(key, rootKey)) delete next[key]
+  }
+  return next
 }
 
 function nodeFocusId(node: FlatNode): string {
@@ -130,6 +146,32 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
         const isRoot = root != null && normalizeDirKey(dir) === normalizeDirKey(root)
         if (isRoot || expandedRef.current.has(dir)) void loadDir(dir, true)
       }
+    },
+    purgeSubtree(dirPath: string) {
+      const rootKey = normalizeDirKey(dirPath)
+      if (!rootKey) return
+      setChildrenByDir((prev) => {
+        const next = dropSubtreeRecord(prev, rootKey)
+        childrenRef.current = next
+        return next
+      })
+      setVisibleCount((prev) => dropSubtreeRecord(prev, rootKey))
+      setErrors((prev) => dropSubtreeRecord(prev, rootKey))
+      setExpanded((prev) => {
+        const next = new Set<string>()
+        for (const key of prev) {
+          if (!isSubtreeKey(key, rootKey)) next.add(key)
+        }
+        expandedRef.current = next
+        return next
+      })
+      setLoadingDirs((prev) => {
+        const next = new Set<string>()
+        for (const key of prev) {
+          if (!isSubtreeKey(key, rootKey)) next.add(key)
+        }
+        return next
+      })
     },
   }), [loadDir])
 
@@ -311,13 +353,17 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
           className={`vd-code-treeitem${selected ? ' active' : ''}${entry.isSymlink ? ' symlink' : ''}`}
           style={{ paddingLeft: (level - 1) * 12 }}
           title={entry.path}
-          onClick={() => {
+          onClick={(event) => {
+            event.stopPropagation()
             setFocusedPath(entry.path)
             onSelect(entry)
             if (entry.isDirectory) toggleDir(entry)
             else onOpenFile(entry)
           }}
-          onFocus={() => setFocusedPath(entry.path)}
+          onFocus={(event) => {
+            event.stopPropagation()
+            setFocusedPath(entry.path)
+          }}
         >
           <span className="vd-code-tree-twistie" aria-hidden="true">{expandable ? (isExpanded ? '▾' : '▸') : entry.isDirectory ? '▸' : '·'}</span>
           <span>{entry.name}{entry.isSymlink ? ' ↗' : ''}</span>
@@ -331,11 +377,15 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
         tabIndex={focusedPath === `${key}::more` ? 0 : -1}
         className="vd-code-tree-more"
         style={{ paddingLeft: (level - 1) * 12 }}
-        onClick={() => {
+        onClick={(event) => {
+          event.stopPropagation()
           setFocusedPath(`${key}::more`)
           showMore(key)
         }}
-        onFocus={() => setFocusedPath(`${key}::more`)}
+        onFocus={(event) => {
+          event.stopPropagation()
+          setFocusedPath(`${key}::more`)
+        }}
       >Show more ({children.length - limit} more)</button> : null}
     </>
   }
