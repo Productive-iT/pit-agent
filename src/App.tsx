@@ -31,6 +31,7 @@ import type { Panel, SharedAppState } from './types'
 import { APP_NAME } from './lib/brand'
 import { applyThemePreference, normalizeThemePreference } from './lib/theme'
 import { attachDialogFocus } from './lib/dialogFocus'
+import { createCleanTab, isTabDirty, markTabSaved, type EditorTabState } from './lib/editorTabs'
 
 type StoreSnapshot = ReturnType<typeof useStore.getState>
 type ScheduledApproval = { taskId: string; runId: string; taskName?: string; prompt: string }
@@ -48,6 +49,7 @@ function ScheduledTaskApprovalOverlay({ request, onDecision }: { request: Schedu
 }
 
 function buildSharedState(state: StoreSnapshot): SharedAppState {
+  const dirtyFiles = state.getDirtyFiles?.() || state.dirtyFiles || []
   return {
     version: 1,
     workspacePath: state.workspacePath,
@@ -55,7 +57,8 @@ function buildSharedState(state: StoreSnapshot): SharedAppState {
     selectedFile: state.selectedFile,
     openFiles: state.openFiles,
     fileContent: state.fileContent,
-    fileDirty: state.fileDirty,
+    fileDirty: dirtyFiles.length > 0 || state.fileDirty,
+    dirtyFiles,
     gitStatus: state.gitStatus,
     gitLog: state.gitLog,
     settings: {
@@ -78,6 +81,37 @@ function applySharedState(snapshot: SharedAppState): void {
     ...provider,
     apiKey: provider.apiKey || current.settings.providers.find((item) => item.id === provider.id)?.apiKey || '',
   }))
+  const dirtyMap = new Map((snapshot.dirtyFiles || []).map((entry) => [entry.path, entry.content]))
+  const openTabs: Record<string, EditorTabState> = { ...current.openTabs }
+  const markDirtyTab = (path: string, content: string) => {
+    openTabs[path] = {
+      ...createCleanTab(content),
+      content,
+      savedContent: content,
+      currentVersionId: 1,
+      savedVersionId: 0,
+      savedAltVersionId: null,
+    }
+  }
+  for (const path of snapshot.openFiles || []) {
+    if (dirtyMap.has(path)) {
+      markDirtyTab(path, dirtyMap.get(path)!)
+    } else if (!openTabs[path]) {
+      const content = path === snapshot.selectedFile ? snapshot.fileContent : ''
+      openTabs[path] = createCleanTab(content)
+    } else if (isTabDirty(openTabs[path])) {
+      // Partial close-save removed this path from dirtyFiles — mark the open tab clean.
+      openTabs[path] = markTabSaved(openTabs[path], openTabs[path].content)
+    }
+  }
+  if (snapshot.selectedFile && dirtyMap.has(snapshot.selectedFile)) {
+    markDirtyTab(snapshot.selectedFile, dirtyMap.get(snapshot.selectedFile)!)
+  } else if (snapshot.selectedFile && snapshot.fileContent && !openTabs[snapshot.selectedFile]) {
+    openTabs[snapshot.selectedFile] = snapshot.fileDirty
+      ? { ...createCleanTab(snapshot.fileContent), currentVersionId: 1, savedVersionId: 0 }
+      : createCleanTab(snapshot.fileContent)
+  }
+  const dirtyFiles = snapshot.dirtyFiles || [...dirtyMap.entries()].map(([path, content]) => ({ path, content }))
   useStore.setState({
     workspacePath: snapshot.workspacePath,
     currentDirectory: snapshot.workspacePath,
@@ -85,8 +119,10 @@ function applySharedState(snapshot: SharedAppState): void {
     allFiles: snapshot.files,
     selectedFile: snapshot.selectedFile,
     openFiles: snapshot.openFiles,
+    openTabs,
     fileContent: snapshot.fileContent,
-    fileDirty: snapshot.fileDirty,
+    fileDirty: dirtyFiles.length > 0 || snapshot.fileDirty,
+    dirtyFiles,
     gitStatus: snapshot.gitStatus,
     gitLog: snapshot.gitLog,
     settings: { ...snapshot.settings, providers },
@@ -222,7 +258,16 @@ export default function App() {
     }
     const schedulePublish = () => {
       if (syncApplying.current || syncTimer.current !== null) return
+      // Debounced shared-state publish (40ms) — dirtyFiles can lag until flush.
       syncTimer.current = window.setTimeout(publish, 40)
+    }
+    const flushDirtyNow = () => {
+      if (syncTimer.current !== null) {
+        window.clearTimeout(syncTimer.current)
+        syncTimer.current = null
+      }
+      publish()
+      window.api.ackEditorFlushDirty?.()
     }
     const unsubscribe = useStore.subscribe(schedulePublish)
     const cleanup = window.api.onSharedState((snapshot) => {
@@ -232,6 +277,7 @@ export default function App() {
       lastPublishedState.current = JSON.stringify(buildSharedState(useStore.getState()))
       syncApplying.current = false
     })
+    const flushCleanup = window.api.onEditorFlushDirty?.(flushDirtyNow)
     void window.api.getSharedState().then((snapshot) => {
       if (snapshot) {
         sharedHydrated.current = true
@@ -254,6 +300,7 @@ export default function App() {
     return () => {
       unsubscribe()
       cleanup()
+      flushCleanup?.()
       if (syncTimer.current !== null) window.clearTimeout(syncTimer.current)
     }
   }, [])

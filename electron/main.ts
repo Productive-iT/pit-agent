@@ -47,7 +47,9 @@ import { SharedStateStore } from './sharedState'
 import { LEGACY_USER_DATA_FOLDER, USER_DATA_FOLDER, migrateLegacyUserData, stableUserDataPath, userDataOverride } from './userDataPath'
 import { APP_NAME } from '../shared/brand'
 import { isSafeWorkspaceFile, nextQaDialogChoice, type UnsavedChoice } from './windowClose'
-import type { SharedAppState } from '../src/types'
+import type { DirtyFileSnapshot, SharedAppState } from '../src/types'
+import { assertInWorkspace } from './lib/workspaceGuard'
+import { remainingDirtyAfterPartialSave, saveDirtyFileSnapshots } from './lib/saveDirtyFiles'
 import { shouldAcceptSharedStateUpdate } from '../src/lib/sharedStateSync'
 import { registerAgentActivityBridge } from './agentActivityBridge'
 import { loadRuntimeSettings } from './handlers/settings'
@@ -212,32 +214,85 @@ function saveIdeBounds(window: BrowserWindow): void {
   }
 }
 
-function saveSharedFile(): boolean {
-  const state = sharedState.get()
-  if (!state?.fileDirty || !state.workspacePath || !state.selectedFile || !isSafeWorkspaceFile(state.workspacePath, state.selectedFile)) return false
-  try {
-    let target = path.resolve(state.selectedFile)
-    try {
-      target = fs.realpathSync(target)
-    } catch { /* new file — keep lexical path */ }
-    if (!isSafeWorkspaceFile(state.workspacePath, target)) return false
-    fs.writeFileSync(target, state.fileContent, 'utf8')
-    sharedState.set({ ...state, fileDirty: false })
-    return true
-  } catch (error) {
-    console.error('Failed to save unsaved file before window close:', error)
-    return false
+function dirtyFilesFromState(state: SharedAppState | null): DirtyFileSnapshot[] {
+  if (!state) return []
+  if (Array.isArray(state.dirtyFiles) && state.dirtyFiles.length > 0) return state.dirtyFiles
+  if (state.fileDirty && state.selectedFile) return [{ path: state.selectedFile, content: state.fileContent }]
+  return []
+}
+
+function broadcastSharedState(): void {
+  for (const window of getRendererWindows()) {
+    if (!window.isDestroyed()) window.webContents.send('shared-state:changed', sharedState.get())
   }
 }
 
-async function unsavedChoice(window: BrowserWindow): Promise<UnsavedChoice> {
+async function requestRendererDirtyFlush(window: BrowserWindow): Promise<void> {
+  if (window.isDestroyed()) return
+  const wc = window.webContents
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      ipcMain.removeListener('editor:flush-dirty-ack', onAck)
+      resolve()
+    }, 250)
+    const onAck = (event: Electron.IpcMainEvent) => {
+      if (event.sender !== wc) return
+      clearTimeout(timer)
+      ipcMain.removeListener('editor:flush-dirty-ack', onAck)
+      resolve()
+    }
+    ipcMain.on('editor:flush-dirty-ack', onAck)
+    wc.send('editor:flush-dirty')
+  })
+}
+
+async function saveSharedDirtyFiles(): Promise<{ ok: true } | { ok: false; path: string; error: string }> {
+  const state = sharedState.get()
+  const dirty = dirtyFilesFromState(state)
+  if (!state || dirty.length === 0 || !state.workspacePath) return { ok: false, path: '', error: 'Nothing to save.' }
+  const saved = await saveDirtyFileSnapshots(
+    dirty,
+    state.workspacePath,
+    assertInWorkspace,
+    (target, content, encoding) => fs.promises.writeFile(target, content, encoding),
+  )
+  if (!saved.ok) {
+    console.error('Failed to save unsaved file before window close:', saved.path, saved.error)
+    const remaining = remainingDirtyAfterPartialSave(dirty, saved.saved)
+    const savedSelected = state.selectedFile
+      ? saved.saved.find((entry) => entry.path === state.selectedFile)?.content
+      : undefined
+    sharedState.set({
+      ...state,
+      fileContent: savedSelected ?? state.fileContent,
+      fileDirty: remaining.length > 0,
+      dirtyFiles: remaining,
+    })
+    broadcastSharedState()
+    return { ok: false, path: saved.path, error: saved.error }
+  }
+  const selectedContent = state.selectedFile
+    ? (dirty.find((entry) => entry.path === state.selectedFile)?.content ?? state.fileContent)
+    : state.fileContent
+  sharedState.set({
+    ...state,
+    fileContent: selectedContent,
+    fileDirty: false,
+    dirtyFiles: [],
+  })
+  broadcastSharedState()
+  return { ok: true }
+}
+
+async function unsavedChoice(window: BrowserWindow, dirty: DirtyFileSnapshot[]): Promise<UnsavedChoice> {
   const qaChoice = nextQaDialogChoice(qaDialogQueue)
   if (qaChoice) return qaChoice
+  const names = dirty.map((entry) => path.basename(entry.path)).join(', ')
   const result = await dialog.showMessageBox(window, {
     type: 'warning',
     title: 'Unsaved changes',
-    message: 'This window has unsaved changes.',
-    detail: 'Save before closing, discard the changes, or keep the window open?',
+    message: dirty.length === 1 ? 'This window has unsaved changes.' : `This window has ${dirty.length} unsaved files.`,
+    detail: `${names}\n\nSave before closing, discard the changes, or keep the window open?`,
     buttons: ['Save', "Don't save", 'Cancel'],
     defaultId: 0,
     cancelId: 2,
@@ -246,13 +301,34 @@ async function unsavedChoice(window: BrowserWindow): Promise<UnsavedChoice> {
 }
 
 function closeWithUnsavedChoice(window: BrowserWindow, allowClose: () => void): void {
-  void unsavedChoice(window).then((choice) => {
+  void (async () => {
+    await requestRendererDirtyFlush(window)
+    const dirty = dirtyFilesFromState(sharedState.get())
+    if (dirty.length === 0) {
+      qaDirtyStateLocked = false
+      allowClose()
+      if (!window.isDestroyed()) window.close()
+      return
+    }
+    const choice = await unsavedChoice(window, dirty)
     if (choice === 'cancel') return
-    if (choice === 'save' && !saveSharedFile()) return
+    if (choice === 'save') {
+      const saved = await saveSharedDirtyFiles()
+      if (!saved.ok) {
+        await dialog.showMessageBox(window, {
+          type: 'error',
+          title: 'Save failed',
+          message: saved.path ? `Could not save ${path.basename(saved.path)}.` : 'Could not save unsaved files.',
+          detail: saved.error || 'Close was cancelled.',
+          buttons: ['OK'],
+        })
+        return
+      }
+    }
     qaDirtyStateLocked = false
     allowClose()
     if (!window.isDestroyed()) window.close()
-  }).catch(() => {})
+  })().catch(() => {})
 }
 
 function createIdeWindow(): BrowserWindow {
@@ -279,7 +355,7 @@ function createIdeWindow(): BrowserWindow {
   ideWindow.on('move', () => saveIdeBounds(ideWindow))
   ideWindow.on('resize', () => saveIdeBounds(ideWindow))
   ideWindow.on('close', (event) => {
-    if (ideCloseAllowed || !sharedState.get()?.fileDirty) return
+    if (ideCloseAllowed) return
     event.preventDefault()
     closeWithUnsavedChoice(ideWindow, () => { ideCloseAllowed = true })
   })
@@ -334,15 +410,18 @@ function createWindow() {
     closeBrowserSessions()
   })
   mainWindow.on('close', (event) => {
-    if (mainCloseAllowed || !sharedState.get()?.fileDirty) return
+    if (mainCloseAllowed) return
     event.preventDefault()
     closeWithUnsavedChoice(mainWindow!, () => { mainCloseAllowed = true })
   })
 }
 
 function sanitizeSharedState(next: SharedAppState): SharedAppState {
+  const dirtyFiles = Array.isArray(next.dirtyFiles) ? next.dirtyFiles : []
   return {
     ...next,
+    dirtyFiles,
+    fileDirty: dirtyFiles.length > 0 || next.fileDirty === true,
     settings: {
       ...next.settings,
       providers: next.settings.providers.map((provider) => ({ ...provider, apiKey: '' })),
@@ -403,7 +482,15 @@ app.whenReady().then(async () => {
   ipcMain.handle('qa:set-dirty-state', (_event, filePath: unknown, content: unknown) => {
     const current = sharedState.get()
     if (!current || typeof filePath !== 'string' || typeof content !== 'string' || !isSafeWorkspaceFile(current.workspacePath, filePath)) return { success: false }
-    const next = sanitizeSharedState({ ...current, selectedFile: filePath, openFiles: [...new Set([...current.openFiles, filePath])], fileContent: content, fileDirty: true })
+    const dirtyFiles = [{ path: filePath, content }]
+    const next = sanitizeSharedState({
+      ...current,
+      selectedFile: filePath,
+      openFiles: [...new Set([...current.openFiles, filePath])],
+      fileContent: content,
+      fileDirty: true,
+      dirtyFiles,
+    })
     qaDirtyStateLocked = true
     sharedState.set(next)
     for (const window of getRendererWindows()) window.webContents.send('shared-state:changed', next)

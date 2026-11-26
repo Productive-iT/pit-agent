@@ -17,6 +17,8 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     getSharedState: vi.fn().mockResolvedValue(null),
     publishSharedState: vi.fn(),
     onSharedState: vi.fn(() => () => {}),
+    onEditorFlushDirty: vi.fn(() => () => {}),
+    ackEditorFlushDirty: vi.fn(),
     onWorkspaceTrustRejected: vi.fn(() => () => {}),
     openDirectory: vi.fn(),
   pickContext: vi.fn(),

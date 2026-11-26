@@ -4,7 +4,10 @@ import { useStore } from '../store'
 import { mergeLayoutPreferences } from '../lib/layoutPersistence'
 import CodeWorkspace from './CodeWorkspace'
 
-vi.mock('./CodeEditor', () => ({ default: () => <div aria-label="Editor empty state">Open a file to start editing</div> }))
+vi.mock('./CodeEditor', () => ({
+  default: () => <div aria-label="Editor empty state">Open a file to start editing</div>,
+  promptDeleteOpenFile: vi.fn(async () => 'close' as const),
+}))
 vi.mock('./GitPanel', () => ({ default: () => <div>Source Control</div> }))
 vi.mock('./MultiTerminal', () => ({ default: () => <div>Terminal</div> }))
 vi.mock('./SearchResults', () => ({ default: () => <div>Search results</div> }))
@@ -13,7 +16,7 @@ vi.mock('./AgentChat', () => ({ default: () => <div>Agent composer</div> }))
 describe('CodeWorkspace', () => {
   beforeEach(() => {
     useStore.setState({
-      workspacePath: '', files: [], selectedFile: null, openFiles: [], fileContent: '', fileDirty: false,
+      workspacePath: '', files: [], selectedFile: null, openFiles: [], openTabs: {}, fileContent: '', fileDirty: false, dirtyFiles: [],
       settings: { ...useStore.getState().settings, layout: mergeLayoutPreferences(useStore.getState().settings.layout, { surface: 'code' }) },
     })
     vi.mocked(window.api.gitLog).mockResolvedValue([])
@@ -65,5 +68,37 @@ describe('CodeWorkspace', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Search' }))
     expect(screen.getByLabelText('Search in files')).toBeInTheDocument()
     await waitFor(() => expect(window.api.gitLog).toHaveBeenCalledWith('C:/workspace', 30))
+  })
+
+  it('dispatches distinct Save and Save all editor events', async () => {
+    useStore.setState({
+      workspacePath: 'C:/workspace',
+      selectedFile: 'C:/workspace/a.ts',
+      openFiles: ['C:/workspace/a.ts', 'C:/workspace/b.ts'],
+      openTabs: {
+        'C:/workspace/a.ts': { content: 'a2', savedContent: 'a', savedVersionId: 0, currentVersionId: 1, savedAltVersionId: null },
+        'C:/workspace/b.ts': { content: 'b2', savedContent: 'b', savedVersionId: 0, currentVersionId: 1, savedAltVersionId: null },
+      },
+      fileDirty: true,
+      dirtyFiles: [
+        { path: 'C:/workspace/a.ts', content: 'a2' },
+        { path: 'C:/workspace/b.ts', content: 'b2' },
+      ],
+      settings: { ...useStore.getState().settings, layout: mergeLayoutPreferences(useStore.getState().settings.layout, { surface: 'code' }) },
+    })
+    const save = vi.fn()
+    const saveAll = vi.fn()
+    window.addEventListener('vd:code-save', save)
+    window.addEventListener('vd:code-save-all', saveAll)
+    render(<CodeWorkspace layout={useStore.getState().settings.layout!} onLayout={vi.fn()} onOpenFolder={vi.fn().mockResolvedValue(undefined)} onSettings={vi.fn()} onHelp={vi.fn()} onCommandPalette={vi.fn()} />)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'File' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save' }))
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(saveAll).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'File' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save all' }))
+    expect(saveAll).toHaveBeenCalledTimes(1)
+    window.removeEventListener('vd:code-save', save)
+    window.removeEventListener('vd:code-save-all', saveAll)
   })
 })
