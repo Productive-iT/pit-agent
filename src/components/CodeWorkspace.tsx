@@ -5,6 +5,8 @@ import MultiTerminal from './MultiTerminal'
 import SearchResults from './SearchResults'
 import AgentChat from './AgentChat'
 import ExplorerTree, { parentDir, type ExplorerTreeHandle } from './ExplorerTree'
+import { promptDeleteOpenFile } from './CodeEditor'
+import { retargetEditorModel } from '../lib/editorModels'
 import { useStore } from '../store'
 import type { FileEntry } from '../types'
 import type { LayoutPreferences } from '../lib/layoutPersistence'
@@ -55,8 +57,8 @@ function CodeMenuBar({ menus }: { menus: Record<string, CodeMenuItem[]> }) {
 
 export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettings, onHelp, onCommandPalette }: CodeWorkspaceProps) {
   const {
-    workspacePath, setAllFiles, selectedFile, setSelectedFile, addOpenFile, openFiles,
-    fileContent, fileDirty, gitStatus, gitLog, setGitLog, settings, setSearchResults,
+    workspacePath, setAllFiles, selectedFile, setSelectedFile, addOpenFile, openFiles, openTabs,
+    fileContent, fileDirty, gitStatus, gitLog, setGitLog, settings, setSearchResults, retargetOpenTab,
   } = useStore()
   const [leftTab, setLeftTab] = useState<'explorer' | 'search' | 'source-control'>('explorer')
   const [searchQuery, setSearchQuery] = useState('')
@@ -137,6 +139,11 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     const result = await window.api.rename(selectedFile, nextPath)
     setStatus('error' in result ? result.error : `Renamed to ${name}`)
     if (!('error' in result)) {
+      const wasOpen = !!openTabs[selectedFile] || openFiles.includes(selectedFile)
+      if (wasOpen) {
+        retargetOpenTab(selectedFile, nextPath)
+        retargetEditorModel(selectedFile, nextPath, nextPath.split('.').pop()?.toLowerCase() === 'ts' || nextPath.endsWith('.tsx') ? 'typescript' : 'plaintext')
+      }
       explorerRef.current?.purgeSubtree(selectedFile)
       setSelectedFile(nextPath)
       explorerRef.current?.reloadDirs([oldParent, newParent])
@@ -146,13 +153,24 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
   const deleteSelected = async () => {
     if (!selectedFile || !window.confirm(`Delete ${baseName(selectedFile)}?`)) return
     const parent = parentDir(selectedFile)
-    const result = await window.api.deleteFile(selectedFile)
-    setStatus('error' in result ? result.error : `Deleted ${baseName(selectedFile)}`)
-    if (!('error' in result)) {
-      explorerRef.current?.purgeSubtree(selectedFile)
-      explorerRef.current?.reloadDirs([parent])
+    const target = selectedFile
+    const isOpen = !!openTabs[target] || openFiles.includes(target)
+    if (isOpen) {
+      const decision = await promptDeleteOpenFile(target)
+      if (decision === 'keep') {
+        setStatus(`Kept unsaved buffer for ${baseName(target)}; disk file still present until deleted.`)
+        // Still attempt disk delete only when user closes? Spec: delete of open file prompts keep/close.
+        // If keep, do not delete disk file.
+        return
+      }
     }
-    setSelectedFile(null)
+    const result = await window.api.deleteFile(target)
+    setStatus('error' in result ? result.error : `Deleted ${baseName(target)}`)
+    if (!('error' in result)) {
+      explorerRef.current?.purgeSubtree(target)
+      explorerRef.current?.reloadDirs([parent])
+      if (!isOpen) setSelectedFile(null)
+    }
     await refreshFiles()
   }
   const searchFiles = async () => {
@@ -184,8 +202,8 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
       { label: 'New file', action: () => { void createEntry(false) } },
       { label: 'New folder', action: () => { void createEntry(true) } },
       { label: 'Save', action: () => dispatchEditor('vd:code-save'), disabled: !selectedFile || !fileDirty },
-      { label: 'Save all', action: () => dispatchEditor('vd:code-save'), disabled: openFiles.length === 0 },
-      { label: 'Close tab', action: () => setSelectedFile(null), disabled: !selectedFile },
+      { label: 'Save all', action: () => dispatchEditor('vd:code-save-all'), disabled: openFiles.length === 0 || !fileDirty },
+      { label: 'Close tab', action: () => dispatchEditor('vd:code-close-tab'), disabled: !selectedFile },
     ],
     Edit: [{ label: 'Find', action: () => dispatchEditor('vd:code-find') }, { label: 'Replace', action: () => dispatchEditor('vd:code-replace') }],
     Selection: [{ label: 'Select all', action: () => dispatchEditor('vd:code-select-all') }],

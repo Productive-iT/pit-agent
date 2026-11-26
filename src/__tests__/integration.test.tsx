@@ -27,6 +27,7 @@ beforeEach(() => {
   state.setStreamingContent('')
   state.setFiles([])
   state.setGitStatus(null)
+  useStore.setState({ openFiles: [], openTabs: {}, selectedFile: null, fileContent: '', fileDirty: false, dirtyFiles: [] })
   state.setSettings({
     providers: [
       { id: 'groq', name: 'Groq', apiKey: 'test-key', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', freeTier: true },
@@ -181,6 +182,7 @@ describe('Integration — File Selection Flow', () => {
   })
 
   it('open tabs track correctly', () => {
+    useStore.setState({ openFiles: [], openTabs: {}, selectedFile: null })
     useStore.getState().addOpenFile('/src/a.ts')
     useStore.getState().addOpenFile('/src/b.ts')
     useStore.getState().addOpenFile('/src/c.ts')

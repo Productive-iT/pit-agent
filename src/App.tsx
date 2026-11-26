@@ -48,6 +48,7 @@ function ScheduledTaskApprovalOverlay({ request, onDecision }: { request: Schedu
 }
 
 function buildSharedState(state: StoreSnapshot): SharedAppState {
+  const dirtyFiles = state.getDirtyFiles?.() || state.dirtyFiles || []
   return {
     version: 1,
     workspacePath: state.workspacePath,
@@ -55,7 +56,8 @@ function buildSharedState(state: StoreSnapshot): SharedAppState {
     selectedFile: state.selectedFile,
     openFiles: state.openFiles,
     fileContent: state.fileContent,
-    fileDirty: state.fileDirty,
+    fileDirty: dirtyFiles.length > 0 || state.fileDirty,
+    dirtyFiles,
     gitStatus: state.gitStatus,
     gitLog: state.gitLog,
     settings: {
@@ -78,6 +80,22 @@ function applySharedState(snapshot: SharedAppState): void {
     ...provider,
     apiKey: provider.apiKey || current.settings.providers.find((item) => item.id === provider.id)?.apiKey || '',
   }))
+  const dirtyMap = new Map((snapshot.dirtyFiles || []).map((entry) => [entry.path, entry.content]))
+  const openTabs: Record<string, { content: string; savedVersionId: number; currentVersionId: number }> = { ...current.openTabs }
+  for (const path of snapshot.openFiles || []) {
+    if (dirtyMap.has(path)) {
+      openTabs[path] = { content: dirtyMap.get(path)!, savedVersionId: 0, currentVersionId: 1 }
+    } else if (!openTabs[path]) {
+      const content = path === snapshot.selectedFile ? snapshot.fileContent : ''
+      openTabs[path] = { content, savedVersionId: 0, currentVersionId: 0 }
+    }
+  }
+  if (snapshot.selectedFile && dirtyMap.has(snapshot.selectedFile)) {
+    openTabs[snapshot.selectedFile] = { content: dirtyMap.get(snapshot.selectedFile)!, savedVersionId: 0, currentVersionId: 1 }
+  } else if (snapshot.selectedFile && snapshot.fileContent && !openTabs[snapshot.selectedFile]) {
+    openTabs[snapshot.selectedFile] = { content: snapshot.fileContent, savedVersionId: 0, currentVersionId: snapshot.fileDirty ? 1 : 0 }
+  }
+  const dirtyFiles = snapshot.dirtyFiles || [...dirtyMap.entries()].map(([path, content]) => ({ path, content }))
   useStore.setState({
     workspacePath: snapshot.workspacePath,
     currentDirectory: snapshot.workspacePath,
@@ -85,8 +103,10 @@ function applySharedState(snapshot: SharedAppState): void {
     allFiles: snapshot.files,
     selectedFile: snapshot.selectedFile,
     openFiles: snapshot.openFiles,
+    openTabs,
     fileContent: snapshot.fileContent,
-    fileDirty: snapshot.fileDirty,
+    fileDirty: dirtyFiles.length > 0 || snapshot.fileDirty,
+    dirtyFiles,
     gitStatus: snapshot.gitStatus,
     gitLog: snapshot.gitLog,
     settings: { ...snapshot.settings, providers },

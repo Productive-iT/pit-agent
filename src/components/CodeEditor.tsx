@@ -29,6 +29,43 @@ import {
 import { buildInlineEditHunks, rejectInlineEditHunk, summarizeInlineEdit, type InlineEditHunk } from '../lib/inlineEdits'
 import { completionWords, filterCompletionWords } from '../lib/editorCompletions'
 import { resolveThemeMode } from '../lib/theme'
+import { attachDialogFocus } from '../lib/dialogFocus'
+import { isTabDirty } from '../lib/editorTabs'
+import {
+  disposeEditorModel,
+  ensureEditorModel,
+  isModelChangeSuppressed,
+  retargetEditorModel,
+  setEditorModelContent,
+  setMonacoApi,
+} from '../lib/editorModels'
+
+export type EditorDeletePromptHandler = (filePath: string) => Promise<'keep' | 'close'>
+
+let deletePromptHandler: EditorDeletePromptHandler | null = null
+
+/** CodeEditor registers the attachDialogFocus delete prompt; tests may stub this. */
+export function registerDeletePromptHandler(handler: EditorDeletePromptHandler | null): void {
+  deletePromptHandler = handler
+}
+
+/** Used by explorer delete of an open file. */
+export async function promptDeleteOpenFile(filePath: string): Promise<'keep' | 'close'> {
+  const tab = useStore.getState().openTabs[filePath]
+  if (!tab || !isTabDirty(tab)) {
+    useStore.getState().closeOpenFile(filePath)
+    disposeEditorModel(filePath)
+    return 'close'
+  }
+  if (deletePromptHandler) return deletePromptHandler(filePath)
+  const choice = window.confirm(`"${filePath.split(/[/\\]/).pop()}" has unsaved changes.\n\nOK = Close without saving\nCancel = Keep as unsaved`)
+  if (choice) {
+    useStore.getState().closeOpenFile(filePath)
+    disposeEditorModel(filePath)
+    return 'close'
+  }
+  return 'keep'
+}
 
 const loadMonacoEditor = () => import('../lib/monacoEditor')
 const Editor = lazy(loadMonacoEditor)
@@ -62,14 +99,20 @@ function getIcon(filePath: string): string {
   return map[ext] || '📄'
 }
 
+type ClosePrompt = {
+  paths: string[]
+  mode: 'tabs' | 'delete'
+  resolveDelete?: (choice: 'keep' | 'close') => void
+}
+
 export default function CodeEditor() {
   const {
     selectedFile, setSelectedFile, fileContent, setFileContent,
-    fileDirty, setFileDirty, openFiles, addOpenFile, closeOpenFile,
+    fileDirty, openFiles, openTabs, addOpenFile, closeOpenFile,
+    ensureOpenTab, applyTabEdit, markTabSaved, getDirtyFiles,
     allFiles, addTerminalEntry, workspacePath, fileEditHistory, removeFileEdit, settings,
   } = useStore()
 
-  const [editorContent, setEditorContent] = useState('')
   const [monacoTheme, setMonacoTheme] = useState<'vs' | 'vs-dark'>(() => (
     resolveThemeMode(settings.theme, window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') === 'dark' ? 'vs-dark' : 'vs'
   ))
@@ -79,11 +122,17 @@ export default function CodeEditor() {
   const [referenceWord, setReferenceWord] = useState('')
   const [pendingReveal, setPendingReveal] = useState<WorkspaceReference | null>(null)
   const [dismissedInlineHunks, setDismissedInlineHunks] = useState<Set<string>>(() => new Set())
+  const [closePrompt, setClosePrompt] = useState<ClosePrompt | null>(null)
+  const [saveAllStatus, setSaveAllStatus] = useState<string | null>(null)
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null)
   const completionProviderRef = useRef<Monaco.IDisposable | null>(null)
   const completionWordsRef = useRef<string[]>([])
   const completionEnabledRef = useRef(false)
+  const closeDialogRef = useRef<HTMLDivElement>(null)
   completionEnabledRef.current = settings.autocompleteEnabled === true
+  const editorContent = selectedFile ? (openTabs[selectedFile]?.content ?? fileContent) : ''
+  const dirtyCount = getDirtyFiles().length
+  const selectedDirty = selectedFile ? isTabDirty(openTabs[selectedFile]) : false
 
   useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)')
@@ -132,17 +181,30 @@ export default function CodeEditor() {
     setDismissedInlineHunks(new Set())
   }, [latestInlineEdit?.timestamp])
 
-  // Load file when selected changes
+  const attachModelForPath = useCallback((filePath: string, content: string) => {
+    const model = ensureEditorModel(filePath, content, getLanguage(filePath))
+    if (model && editorRef.current && editorRef.current.getModel() !== model) {
+      editorRef.current.setModel(model)
+    }
+  }, [])
+
+  // Load from disk only when the tab is not already open; otherwise swap Monaco models.
   useEffect(() => {
     if (!selectedFile) return
+    const existing = useStore.getState().openTabs[selectedFile]
+    if (existing) {
+      attachModelForPath(selectedFile, existing.content)
+      addOpenFile(selectedFile)
+      return
+    }
+    let cancelled = false
     window.api.readFile(selectedFile).then((result) => {
-      if ('content' in result) {
-        setEditorContent(result.content)
-        setFileContent(result.content)
-        addOpenFile(selectedFile)
-      }
+      if (cancelled || !('content' in result)) return
+      ensureOpenTab(selectedFile, result.content)
+      attachModelForPath(selectedFile, result.content)
     })
-  }, [selectedFile])
+    return () => { cancelled = true }
+  }, [selectedFile, addOpenFile, attachModelForPath, ensureOpenTab])
 
   useEffect(() => {
     let cancelled = false
@@ -156,55 +218,99 @@ export default function CodeEditor() {
     return () => { cancelled = true }
   }, [language, selectedFile])
 
+  const savePath = useCallback(async (filePath: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const tab = useStore.getState().openTabs[filePath]
+    if (!tab) return { ok: false, error: 'Tab is not open.' }
+    try {
+      const result = await window.api.writeFile(filePath, tab.content)
+      if ('success' in result) {
+        markTabSaved(filePath, tab.content)
+        return { ok: true }
+      }
+      return { ok: false, error: result.error || 'Save blocked.' }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }, [markTabSaved])
+
   const handleSave = useCallback(async () => {
     if (!selectedFile) return
-    try {
-      const result = await window.api.writeFile(selectedFile, editorContent)
-      if ('success' in result) {
-        setFileContent(editorContent)
-        if (workspacePath && hasLanguageService) {
-          const next = await window.api.lspDiagnostics(workspacePath, selectedFile)
-          if (Array.isArray(next)) setDiagnostics(next)
-        }
-        return
-      }
+    const result = await savePath(selectedFile)
+    if (!result.ok) {
       addTerminalEntry({ id: Date.now().toString(), type: 'error', content: result.error || 'Save blocked.', timestamp: Date.now() })
-    } catch (err) { console.error('Failed to save file:', err) }
-  }, [addTerminalEntry, selectedFile, editorContent, workspacePath, hasLanguageService])
+      return
+    }
+    if (workspacePath && hasLanguageService) {
+      const next = await window.api.lspDiagnostics(workspacePath, selectedFile)
+      if (Array.isArray(next)) setDiagnostics(next)
+    }
+  }, [addTerminalEntry, hasLanguageService, savePath, selectedFile, workspacePath])
 
-  // Ctrl+S handler
+  const handleSaveAll = useCallback(async () => {
+    const dirty = getDirtyFiles()
+    if (dirty.length === 0) {
+      setSaveAllStatus(null)
+      return
+    }
+    const failures: string[] = []
+    for (const file of dirty) {
+      const result = await savePath(file.path)
+      if (!result.ok) failures.push(`${file.path}: ${result.error}`)
+    }
+    if (failures.length) {
+      setSaveAllStatus(`Save all finished with ${failures.length} failure(s).`)
+      addTerminalEntry({ id: Date.now().toString(), type: 'error', content: `Save all failures:\n${failures.join('\n')}`, timestamp: Date.now() })
+    } else {
+      setSaveAllStatus(`Saved ${dirty.length} file(s).`)
+      addTerminalEntry({ id: Date.now().toString(), type: 'success', content: `Saved ${dirty.length} file(s).`, timestamp: Date.now() })
+    }
+  }, [addTerminalEntry, getDirtyFiles, savePath])
+
+  const finishCloseTabs = useCallback((paths: string[]) => {
+    for (const filePath of paths) {
+      closeOpenFile(filePath)
+      disposeEditorModel(filePath)
+    }
+  }, [closeOpenFile])
+
+  const requestCloseTabs = useCallback((paths: string[]) => {
+    const dirtyPaths = paths.filter((filePath) => isTabDirty(useStore.getState().openTabs[filePath]))
+    if (dirtyPaths.length === 0) {
+      finishCloseTabs(paths)
+      return
+    }
+    setClosePrompt({ paths, mode: 'tabs' })
+  }, [finishCloseTabs])
+
+  // Ctrl+S / Ctrl+W
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 's') {
         e.preventDefault()
-        handleSave()
+        void handleSave()
       }
-      // Ctrl+W to close tab
       if ((e.metaKey || e.ctrlKey) && e.key === 'w') {
         e.preventDefault()
-        if (selectedFile) {
-          closeOpenFile(selectedFile)
-          const remaining = openFiles.filter((f) => f !== selectedFile)
-          setSelectedFile(remaining.length ? remaining[remaining.length - 1] : null)
-        }
+        if (selectedFile) requestCloseTabs([selectedFile])
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [handleSave, selectedFile, openFiles])
+  }, [handleSave, requestCloseTabs, selectedFile])
 
-  const handleTabClick = useCallback(async (filePath: string) => {
+  const handleTabClick = useCallback((filePath: string) => {
     setSelectedFile(filePath)
-  }, [])
+  }, [setSelectedFile])
 
   const handleCloseTab = useCallback((e: React.MouseEvent, filePath: string) => {
     e.stopPropagation()
-    closeOpenFile(filePath)
-    if (selectedFile === filePath) {
-      const remaining = openFiles.filter((f) => f !== filePath)
-      setSelectedFile(remaining.length ? remaining[remaining.length - 1] : null)
-    }
-  }, [selectedFile, openFiles])
+    requestCloseTabs([filePath])
+  }, [requestCloseTabs])
+
+  useEffect(() => {
+    if (!closePrompt) return
+    return attachDialogFocus(closeDialogRef.current, () => setClosePrompt(null))
+  }, [closePrompt])
 
   const currentIdentifier = useCallback(() => {
     const editor = editorRef.current
@@ -293,23 +399,27 @@ export default function CodeEditor() {
       return
     }
     const refs = await collectReferences(from)
-    const position = currentPosition()
-    const exactRename = workspacePath && selectedFile && hasLanguageService && position
-    const ok = window.confirm(`Rename ${refs.length} occurrence(s) of "${from}" to "${to}"${exactRename ? ' using language service' : ' across workspace text files'}?`)
+    const ok = window.confirm(`Rename ${refs.length} occurrence(s) of "${from}" to "${to}" across workspace text files?`)
     if (!ok) return
-    const result = exactRename
-      ? await window.api.lspRename(workspacePath, selectedFile, position.line, position.column, to)
-      : await renameWorkspaceIdentifier(allFiles, window.api.readFile, window.api.writeFile, from, to)
+    const openSet = new Set(useStore.getState().openFiles)
+    const readForRename = async (filePath: string) => {
+      const tab = useStore.getState().openTabs[filePath]
+      if (tab) return { content: tab.content }
+      return window.api.readFile(filePath)
+    }
+    // Open tabs: update models and mark dirty. Closed files: write via guarded fs:writeFile.
+    const writeForRename = async (filePath: string, next: string) => {
+      if (openSet.has(filePath)) {
+        applyTabEdit(filePath, next)
+        setEditorModelContent(filePath, next)
+        return { success: true as const }
+      }
+      return window.api.writeFile(filePath, next)
+    }
+    const result = await renameWorkspaceIdentifier(allFiles, readForRename, writeForRename, from, to)
     if ('error' in result) {
       addTerminalEntry({ id: Date.now().toString(), type: 'error', content: `Rename failed: ${result.error}`, timestamp: Date.now() })
       return
-    }
-    if (selectedFile && result.updatedFiles.includes(selectedFile)) {
-      const reloaded = await window.api.readFile(selectedFile)
-      if ('content' in reloaded) {
-        setEditorContent(reloaded.content)
-        setFileContent(reloaded.content)
-      }
     }
     setReferences([])
     addTerminalEntry({
@@ -318,47 +428,56 @@ export default function CodeEditor() {
       content: `Renamed ${result.replacements} occurrence(s) in ${result.updatedFiles.length} file(s).${result.errors.length ? ` ${result.errors.length} file(s) failed.` : ''}`,
       timestamp: Date.now(),
     })
-  }, [addTerminalEntry, allFiles, collectReferences, currentIdentifier, currentPosition, hasLanguageService, selectedFile, setFileContent, workspacePath])
+  }, [addTerminalEntry, allFiles, applyTabEdit, collectReferences, currentIdentifier])
 
   useEffect(() => {
     const onCommand = (event: Event) => {
       const command = event.type
       if (command === 'vd:code-save') void handleSave()
+      if (command === 'vd:code-save-all') void handleSaveAll()
+      if (command === 'vd:code-close-tab' && selectedFile) requestCloseTabs([selectedFile])
       if (command === 'vd:code-find') void editorRef.current?.getAction('actions.find')?.run()
       if (command === 'vd:code-replace') void editorRef.current?.getAction('editor.action.startFindReplaceAction')?.run()
       if (command === 'vd:code-select-all') void editorRef.current?.getAction('editor.action.selectAll')?.run()
       if (command === 'vd:code-definition') void handleGoToDefinition()
     }
-    const commands = ['vd:code-save', 'vd:code-find', 'vd:code-replace', 'vd:code-select-all', 'vd:code-definition']
+    const commands = ['vd:code-save', 'vd:code-save-all', 'vd:code-close-tab', 'vd:code-find', 'vd:code-replace', 'vd:code-select-all', 'vd:code-definition']
     commands.forEach((command) => window.addEventListener(command, onCommand))
     return () => commands.forEach((command) => window.removeEventListener(command, onCommand))
-  }, [handleGoToDefinition, handleSave])
+  }, [handleGoToDefinition, handleSave, handleSaveAll, requestCloseTabs, selectedFile])
+
+  const ensureSelectedDirty = useCallback((filePath: string) => {
+    const tab = useStore.getState().openTabs[filePath]
+    if (tab && !isTabDirty(tab)) useStore.getState().setFileDirty(true)
+  }, [])
 
   const acceptInlineEdit = useCallback(async () => {
     if (!latestInlineEdit || !selectedFile) return
-    setFileContent(latestInlineEdit.after)
-    setEditorContent(latestInlineEdit.after)
+    applyTabEdit(selectedFile, latestInlineEdit.after)
+    setEditorModelContent(selectedFile, latestInlineEdit.after)
+    ensureSelectedDirty(selectedFile)
     removeFileEdit(latestInlineEdit.timestamp)
     setDismissedInlineHunks(new Set())
     addTerminalEntry({ id: Date.now().toString(), type: 'success', content: `Accepted inline edit: ${selectedFile}`, timestamp: Date.now() })
-  }, [addTerminalEntry, latestInlineEdit, removeFileEdit, selectedFile, setFileContent])
+  }, [addTerminalEntry, applyTabEdit, ensureSelectedDirty, latestInlineEdit, removeFileEdit, selectedFile])
 
   const rejectInlineEdit = useCallback(async () => {
     if (!latestInlineEdit || !selectedFile) return
-    const result = await window.api.writeFile(selectedFile, latestInlineEdit.before)
-    if ('error' in result) {
-      addTerminalEntry({ id: Date.now().toString(), type: 'error', content: `Reject inline edit failed: ${result.error}`, timestamp: Date.now() })
-      return
-    }
-    setFileContent(latestInlineEdit.before)
-    setEditorContent(latestInlineEdit.before)
+    applyTabEdit(selectedFile, latestInlineEdit.before)
+    setEditorModelContent(selectedFile, latestInlineEdit.before)
     removeFileEdit(latestInlineEdit.timestamp)
     setDismissedInlineHunks(new Set())
-    addTerminalEntry({ id: Date.now().toString(), type: 'success', content: `Rejected inline edit and restored previous file: ${selectedFile}`, timestamp: Date.now() })
-  }, [addTerminalEntry, latestInlineEdit, removeFileEdit, selectedFile, setFileContent])
+    addTerminalEntry({ id: Date.now().toString(), type: 'success', content: `Rejected inline edit in buffer: ${selectedFile}`, timestamp: Date.now() })
+  }, [addTerminalEntry, applyTabEdit, latestInlineEdit, removeFileEdit, selectedFile])
 
   const acceptInlineHunk = useCallback((hunk: InlineEditHunk) => {
     if (!latestInlineEdit || !selectedFile) return
+    // Hunk accept keeps the proposed buffer content; force dirty without a disk write.
+    if ((editorContent || '') !== latestInlineEdit.after) {
+      applyTabEdit(selectedFile, latestInlineEdit.after)
+      setEditorModelContent(selectedFile, latestInlineEdit.after)
+    }
+    ensureSelectedDirty(selectedFile)
     const remainingHunks = inlineEditHunks.filter((item) => item.id !== hunk.id)
     if (remainingHunks.length === 0) {
       removeFileEdit(latestInlineEdit.timestamp)
@@ -367,18 +486,13 @@ export default function CodeEditor() {
       setDismissedInlineHunks((current) => new Set(current).add(hunk.id))
     }
     addTerminalEntry({ id: Date.now().toString(), type: 'success', content: `Accepted inline edit hunk: ${selectedFile}:${hunk.newStart}`, timestamp: Date.now() })
-  }, [addTerminalEntry, inlineEditHunks, latestInlineEdit, removeFileEdit, selectedFile])
+  }, [addTerminalEntry, applyTabEdit, editorContent, ensureSelectedDirty, inlineEditHunks, latestInlineEdit, removeFileEdit, selectedFile])
 
-  const rejectInlineHunk = useCallback(async (hunk: InlineEditHunk) => {
+  const rejectInlineHunk = useCallback((hunk: InlineEditHunk) => {
     if (!latestInlineEdit || !selectedFile) return
     const nextContent = rejectInlineEditHunk(editorContent || latestInlineEdit.after, hunk)
-    const result = await window.api.writeFile(selectedFile, nextContent)
-    if ('error' in result) {
-      addTerminalEntry({ id: Date.now().toString(), type: 'error', content: `Reject inline edit hunk failed: ${result.error}`, timestamp: Date.now() })
-      return
-    }
-    setFileContent(nextContent)
-    setEditorContent(nextContent)
+    applyTabEdit(selectedFile, nextContent)
+    setEditorModelContent(selectedFile, nextContent)
     const remainingHunks = inlineEditHunks.filter((item) => item.id !== hunk.id)
     if (remainingHunks.length === 0) {
       removeFileEdit(latestInlineEdit.timestamp)
@@ -386,8 +500,8 @@ export default function CodeEditor() {
     } else {
       setDismissedInlineHunks((current) => new Set(current).add(hunk.id))
     }
-    addTerminalEntry({ id: Date.now().toString(), type: 'success', content: `Rejected inline edit hunk: ${selectedFile}:${hunk.newStart}`, timestamp: Date.now() })
-  }, [addTerminalEntry, editorContent, inlineEditHunks, latestInlineEdit, removeFileEdit, selectedFile, setFileContent])
+    addTerminalEntry({ id: Date.now().toString(), type: 'success', content: `Rejected inline edit hunk in buffer: ${selectedFile}:${hunk.newStart}`, timestamp: Date.now() })
+  }, [addTerminalEntry, applyTabEdit, editorContent, inlineEditHunks, latestInlineEdit, removeFileEdit, selectedFile])
 
   useEffect(() => {
     let cancelled = false
@@ -408,6 +522,12 @@ export default function CodeEditor() {
 
   const handleEditorMount = useCallback((editor: Monaco.editor.IStandaloneCodeEditor, monaco: typeof Monaco) => {
     editorRef.current = editor
+    setMonacoApi(monaco)
+    if (selectedFile) {
+      const tab = useStore.getState().openTabs[selectedFile]
+      const model = ensureEditorModel(selectedFile, tab?.content ?? fileContent, language)
+      if (model) editor.setModel(model)
+    }
     editor.onDidChangeCursorPosition((event) => {
       window.dispatchEvent(new CustomEvent('vd:cursor-position', {
         detail: { line: event.position.lineNumber, column: event.position.column },
@@ -456,15 +576,90 @@ export default function CodeEditor() {
       keybindings: [monaco.KeyCode.F2],
       run: () => { void handleRenameSymbol() },
     })
-  }, [handleFindReferences, handleGoToDefinition, handleRenameSymbol, language])
+  }, [fileContent, handleFindReferences, handleGoToDefinition, handleRenameSymbol, language, selectedFile])
 
   useEffect(() => () => {
     completionProviderRef.current?.dispose()
     completionProviderRef.current = null
   }, [])
 
+  useEffect(() => {
+    registerDeletePromptHandler((filePath) => new Promise<'keep' | 'close'>((resolve) => {
+      setClosePrompt({ paths: [filePath], mode: 'delete', resolveDelete: resolve })
+    }))
+    return () => registerDeletePromptHandler(null)
+  }, [])
+
+  const resolveClosePrompt = async (choice: 'save' | 'discard' | 'cancel') => {
+    if (!closePrompt) return
+    const { paths, mode, resolveDelete } = closePrompt
+    if (mode === 'delete') {
+      if (choice === 'discard') {
+        finishCloseTabs(paths)
+        resolveDelete?.('close')
+      } else {
+        resolveDelete?.('keep')
+      }
+      setClosePrompt(null)
+      return
+    }
+    if (choice === 'cancel') {
+      setClosePrompt(null)
+      return
+    }
+    if (choice === 'save') {
+      for (const filePath of paths) {
+        if (!isTabDirty(useStore.getState().openTabs[filePath])) continue
+        const result = await savePath(filePath)
+        if (!result.ok) {
+          addTerminalEntry({ id: Date.now().toString(), type: 'error', content: `Close save failed for ${filePath}: ${result.error}`, timestamp: Date.now() })
+          return
+        }
+      }
+      finishCloseTabs(paths)
+      setClosePrompt(null)
+      return
+    }
+    if (choice === 'discard') {
+      finishCloseTabs(paths)
+      setClosePrompt(null)
+    }
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      {closePrompt && (
+        <div className="vd-scheduled-approval-overlay" role="presentation">
+          <div
+            ref={closeDialogRef}
+            className="vd-scheduled-approval-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={closePrompt.mode === 'delete' ? 'Delete open file' : 'Unsaved changes'}
+          >
+            <h2>{closePrompt.mode === 'delete' ? 'Delete open file' : 'Unsaved changes'}</h2>
+            <p>
+              {closePrompt.mode === 'delete'
+                ? 'Keep the buffer as an unsaved tab, or close it.'
+                : `Save changes to ${closePrompt.paths.map((path) => path.split(/[/\\]/).pop()).join(', ')}?`}
+            </p>
+            <div className="pit-settings-control">
+              {closePrompt.mode === 'delete' ? (
+                <>
+                  <button type="button" onClick={() => { void resolveClosePrompt('cancel') }}>Keep as unsaved</button>
+                  <button type="button" onClick={() => { void resolveClosePrompt('discard') }}>Close</button>
+                </>
+              ) : (
+                <>
+                  <button type="button" onClick={() => { void resolveClosePrompt('save') }}>Save</button>
+                  <button type="button" onClick={() => { void resolveClosePrompt('discard') }}>Don't save</button>
+                  <button type="button" onClick={() => { void resolveClosePrompt('cancel') }}>Cancel</button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {/* Tab bar */}
       {openFiles.length > 0 && (
         <div style={{
@@ -477,9 +672,12 @@ export default function CodeEditor() {
         }}>
           {openFiles.map((filePath) => {
             const isActive = selectedFile === filePath
+            const dirty = isTabDirty(openTabs[filePath])
             return (
               <div
                 key={filePath}
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => handleTabClick(filePath)}
                 style={{
                   display: 'flex',
@@ -500,16 +698,19 @@ export default function CodeEditor() {
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {filePath.split(/[/\\]/).pop()}
                 </span>
-                <span
+                {dirty && <span aria-label="Unsaved changes" title="Unsaved changes" style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--warning)' }} />}
+                <button
+                  type="button"
+                  aria-label={`Close ${filePath.split(/[/\\]/).pop()}`}
                   onClick={(e) => handleCloseTab(e, filePath)}
                   style={{
-                    fontSize: 14, opacity: 0.5, padding: '0 2px', borderRadius: 3,
+                    fontSize: 14, opacity: 0.5, padding: '0 2px', borderRadius: 3, border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer',
                   }}
                   onMouseEnter={(e) => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.background = 'var(--bg-tertiary)' }}
                   onMouseLeave={(e) => { e.currentTarget.style.opacity = '0.5'; e.currentTarget.style.background = 'transparent' }}
                 >
                   ×
-                </span>
+                </button>
               </div>
             )
           })}
@@ -531,12 +732,14 @@ export default function CodeEditor() {
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontFamily: 'monospace' }}>{selectedFile}</span>
-            {fileDirty && (
+            {selectedDirty && (
               <span style={{
                 width: 8, height: 8, borderRadius: '50%',
                 background: 'var(--warning)',
               }} title="Unsaved changes" />
             )}
+            {dirtyCount > 0 && <span aria-label={`${dirtyCount} unsaved files`}>{dirtyCount} unsaved</span>}
+            {saveAllStatus && <span>{saveAllStatus}</span>}
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             <button className="btn btn-sm" onClick={handleGoToDefinition} title="Go to definition (F12)">
@@ -548,9 +751,14 @@ export default function CodeEditor() {
             <button className="btn btn-sm" onClick={handleRenameSymbol} title="Rename exact identifier across workspace text files (F2)">
               Rename
             </button>
-            {fileDirty && (
-              <button className="btn btn-sm btn-success" onClick={handleSave}>
+            {selectedDirty && (
+              <button className="btn btn-sm btn-success" onClick={() => { void handleSave() }}>
                 💾 Save
+              </button>
+            )}
+            {dirtyCount > 1 && (
+              <button className="btn btn-sm" onClick={() => { void handleSaveAll() }} title="Save all dirty tabs">
+                Save all
               </button>
             )}
             <button className="btn btn-sm" onClick={() => window.api.showItemInFolder(selectedFile)} aria-label="Show in Explorer" title="Show in Explorer">
@@ -710,11 +918,11 @@ export default function CodeEditor() {
         <Suspense fallback={<div style={{ padding: 20, color: 'var(--text-muted)' }}>Loading editor...</div>}>
         <Editor
           language={language}
-          value={editorContent}
+          defaultValue={editorContent}
           onMount={handleEditorMount}
           onChange={(val) => {
-            setEditorContent(val || '')
-            if (val !== fileContent) setFileDirty(true)
+            if (!selectedFile || isModelChangeSuppressed()) return
+            applyTabEdit(selectedFile, val || '')
           }}
           theme={monacoTheme}
           options={{

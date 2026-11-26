@@ -26,6 +26,16 @@
 import { create } from 'zustand'
 import { estimateCost, normalizePricingTable } from '../lib/costTable'
 import { normalizeDataToolSettings } from '../lib/dataToolSettings'
+import {
+  anyTabDirty,
+  applyEditToTab,
+  collectDirtyFiles,
+  createCleanTab,
+  markTabDirty,
+  markTabSaved as markTabSavedState,
+  type DirtyFileSnapshot,
+  type EditorTabState,
+} from '../lib/editorTabs'
 import type {
   FileEntry, GitStatus, GitLogEntry, GitBranchInfo, ChatMessage, ChatSession, TerminalEntry, TerminalTab,
   Settings, ProviderConfig, Panel, AgentTask, CheckpointSummary, ToolExecutionSummary, VerificationSummary, RepoIndexStatus,
@@ -126,10 +136,18 @@ interface AppState {
   openFiles: string[]
   addOpenFile: (path: string) => void
   closeOpenFile: (path: string) => void
+  /** Per-path editor buffers (content + version ids). Monaco models live outside the store. */
+  openTabs: Record<string, EditorTabState>
+  ensureOpenTab: (path: string, content: string) => void
+  applyTabEdit: (path: string, content: string) => void
+  markTabSaved: (path: string, content?: string) => void
+  retargetOpenTab: (oldPath: string, newPath: string) => void
+  getDirtyFiles: () => DirtyFileSnapshot[]
   fileContent: string
   setFileContent: (content: string) => void
   fileDirty: boolean
   setFileDirty: (dirty: boolean) => void
+  dirtyFiles: DirtyFileSnapshot[]
   expandedDirs: Set<string>
   toggleDir: (path: string) => void
 
@@ -276,20 +294,151 @@ export const useStore = create<AppState>((set, get) => ({
   files: [],
   setFiles: (files) => set({ files }),
   selectedFile: null,
-  setSelectedFile: (path) => { set({ selectedFile: path }); get().scheduleSessionSave() },
+  setSelectedFile: (path) => {
+    const tab = path ? get().openTabs[path] : undefined
+    set({
+      selectedFile: path,
+      fileContent: tab?.content ?? (path ? get().fileContent : ''),
+    })
+    get().scheduleSessionSave()
+  },
   openFiles: [],
+  openTabs: {},
+  dirtyFiles: [],
   addOpenFile: (path) => {
     set((s) => ({ openFiles: s.openFiles.includes(path) ? s.openFiles : [...s.openFiles, path] }))
     get().scheduleSessionSave()
   },
   closeOpenFile: (path) => {
-    set((s) => ({ openFiles: s.openFiles.filter((f) => f !== path) }))
+    set((s) => {
+      const { [path]: _removed, ...openTabs } = s.openTabs
+      const openFiles = s.openFiles.filter((f) => f !== path)
+      const selectedFile = s.selectedFile === path
+        ? (openFiles[openFiles.length - 1] || null)
+        : s.selectedFile
+      const selectedTab = selectedFile ? openTabs[selectedFile] : undefined
+      const dirtyFiles = collectDirtyFiles(openTabs)
+      return {
+        openFiles,
+        openTabs,
+        selectedFile,
+        fileContent: selectedTab?.content ?? '',
+        fileDirty: anyTabDirty(openTabs),
+        dirtyFiles,
+      }
+    })
     get().scheduleSessionSave()
   },
+  ensureOpenTab: (path, content) => {
+    set((s) => {
+      if (s.openTabs[path]) {
+        const openFiles = s.openFiles.includes(path) ? s.openFiles : [...s.openFiles, path]
+        return { openFiles }
+      }
+      const openTabs = { ...s.openTabs, [path]: createCleanTab(content) }
+      const openFiles = s.openFiles.includes(path) ? s.openFiles : [...s.openFiles, path]
+      const dirtyFiles = collectDirtyFiles(openTabs)
+      return {
+        openTabs,
+        openFiles,
+        fileContent: s.selectedFile === path || !s.selectedFile ? content : s.fileContent,
+        fileDirty: anyTabDirty(openTabs),
+        dirtyFiles,
+      }
+    })
+    get().scheduleSessionSave()
+  },
+  applyTabEdit: (path, content) => {
+    set((s) => {
+      const previous = s.openTabs[path] || createCleanTab(content)
+      const nextTab = applyEditToTab(previous, content)
+      const openTabs = { ...s.openTabs, [path]: nextTab }
+      const openFiles = s.openFiles.includes(path) ? s.openFiles : [...s.openFiles, path]
+      const dirtyFiles = collectDirtyFiles(openTabs)
+      return {
+        openTabs,
+        openFiles,
+        fileContent: s.selectedFile === path ? content : s.fileContent,
+        fileDirty: anyTabDirty(openTabs),
+        dirtyFiles,
+      }
+    })
+  },
+  markTabSaved: (path, content) => {
+    set((s) => {
+      const previous = s.openTabs[path]
+      if (!previous) return {}
+      const nextTab = markTabSavedState(previous, content)
+      const openTabs = { ...s.openTabs, [path]: nextTab }
+      const dirtyFiles = collectDirtyFiles(openTabs)
+      return {
+        openTabs,
+        fileContent: s.selectedFile === path ? nextTab.content : s.fileContent,
+        fileDirty: anyTabDirty(openTabs),
+        dirtyFiles,
+      }
+    })
+  },
+  retargetOpenTab: (oldPath, newPath) => {
+    set((s) => {
+      const tab = s.openTabs[oldPath]
+      if (!tab) return {}
+      const { [oldPath]: _removed, ...rest } = s.openTabs
+      const openTabs = { ...rest, [newPath]: tab }
+      const openFiles = s.openFiles.map((path) => (path === oldPath ? newPath : path))
+      const selectedFile = s.selectedFile === oldPath ? newPath : s.selectedFile
+      const dirtyFiles = collectDirtyFiles(openTabs)
+      return {
+        openTabs,
+        openFiles,
+        selectedFile,
+        fileContent: selectedFile === newPath ? tab.content : s.fileContent,
+        fileDirty: anyTabDirty(openTabs),
+        dirtyFiles,
+      }
+    })
+    get().scheduleSessionSave()
+  },
+  getDirtyFiles: () => collectDirtyFiles(get().openTabs),
   fileContent: '',
-  setFileContent: (content) => set({ fileContent: content, fileDirty: false }),
+  setFileContent: (content) => {
+    const selected = get().selectedFile
+    if (!selected) {
+      set({ fileContent: content, fileDirty: false, dirtyFiles: collectDirtyFiles(get().openTabs) })
+      return
+    }
+    set((s) => {
+      const openTabs = { ...s.openTabs, [selected]: createCleanTab(content) }
+      const openFiles = s.openFiles.includes(selected) ? s.openFiles : [...s.openFiles, selected]
+      const dirtyFiles = collectDirtyFiles(openTabs)
+      return {
+        openTabs,
+        openFiles,
+        fileContent: content,
+        fileDirty: anyTabDirty(openTabs),
+        dirtyFiles,
+      }
+    })
+  },
   fileDirty: false,
-  setFileDirty: (dirty) => set({ fileDirty: dirty }),
+  setFileDirty: (dirty) => {
+    const selected = get().selectedFile
+    if (!selected) {
+      set({ fileDirty: dirty })
+      return
+    }
+    set((s) => {
+      const previous = s.openTabs[selected] || createCleanTab(s.fileContent)
+      const nextTab = dirty ? markTabDirty(previous) : markTabSavedState(previous)
+      const openTabs = { ...s.openTabs, [selected]: nextTab }
+      const dirtyFiles = collectDirtyFiles(openTabs)
+      return {
+        openTabs,
+        fileDirty: anyTabDirty(openTabs),
+        dirtyFiles,
+      }
+    })
+  },
   expandedDirs: new Set<string>(),
   toggleDir: (path) =>
     set((s) => {

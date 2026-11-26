@@ -208,6 +208,9 @@ export interface ChatSession {
   resume?: SessionResumeState
 }
 
+/** Dirty editor buffers mirrored to the main process for close-save. */
+export type DirtyFileSnapshot = { path: string; content: string }
+
 /** State shared between the primary Agent window and the optional IDE window. */
 export interface SharedAppState {
   version: 1
@@ -215,8 +218,12 @@ export interface SharedAppState {
   files: FileEntry[]
   selectedFile: string | null
   openFiles: string[]
+  /** Content of the selected tab (agent context / legacy readers). */
   fileContent: string
+  /** True when any open tab is dirty. */
   fileDirty: boolean
+  /** All dirty tabs with current buffer content. */
+  dirtyFiles: DirtyFileSnapshot[]
   gitStatus: GitStatus | null
   gitLog: GitLogEntry[]
   settings: Settings
