@@ -18,6 +18,8 @@ describe('CodeWorkspace', () => {
     })
     vi.mocked(window.api.gitLog).mockResolvedValue([])
     vi.mocked(window.api.lspDiagnostics).mockResolvedValue([])
+    vi.mocked(window.api.readDirectory).mockReset()
+    vi.mocked(window.api.readDirectory).mockResolvedValue([])
   })
 
   it('does not crash without a folder and exposes real open-folder actions', async () => {
@@ -29,6 +31,8 @@ describe('CodeWorkspace', () => {
     expect(screen.getByLabelText('Editor empty state')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Open folder' })[0])
     expect(onOpenFolder).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Folder' }))
+    expect(onOpenFolder).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('menuitem', { name: 'View' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Toggle terminal' }))
     expect(onLayout).toHaveBeenCalledWith(expect.objectContaining({ terminalCollapsed: true }), true)
@@ -48,9 +52,11 @@ describe('CodeWorkspace', () => {
       gitStatus: { branch: 'feature/ui', tracking: 'origin/feature/ui', ahead: 0, behind: 0, staged: [], modified: ['main.ts'], not_added: [], deleted: [], renamed: [], isClean: false },
       settings: { ...useStore.getState().settings, layout },
     })
+    vi.mocked(window.api.readDirectory).mockResolvedValue([{ name: 'main.ts', path: 'C:/workspace/main.ts', isDirectory: false }])
     vi.mocked(window.api.gitLog).mockResolvedValue([{ hash: '123456789', date: 'today', message: 'Initial commit', author: 'VD' }])
     render(<CodeWorkspace layout={layout} onLayout={vi.fn()} onOpenFolder={vi.fn().mockResolvedValue(undefined)} onSettings={vi.fn()} onHelp={vi.fn()} onCommandPalette={vi.fn()} />)
-    expect(screen.getByRole('treeitem', { name: /main\.ts/ })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: /main\.ts/ })).toBeInTheDocument())
+    expect(window.api.readDirectory).toHaveBeenCalledWith('C:/workspace')
     expect(screen.getByText(/⑂ feature\/ui/)).toBeInTheDocument()
     expect(screen.getByText('debug')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Collapse' })).toBeInTheDocument()

@@ -75,17 +75,31 @@ export function registerFsHandlers(
   ipcMain.handle('fs:readDirectory', async (_event, dirPath: string) => {
     try {
       const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
-      return entries
-        .filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== 'dist' && e.name !== '__pycache__' && e.name !== '.git')
-        .map((e) => ({
-          name: e.name,
-          isDirectory: e.isDirectory(),
-          path: path.join(dirPath, e.name),
-        }))
-        .sort((a, b) => {
-          if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
-          return a.name.localeCompare(b.name)
-        })
+      const filtered = entries.filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== 'dist' && e.name !== '__pycache__' && e.name !== '.git')
+      const mapped = await Promise.all(filtered.map(async (e) => {
+        const fullPath = path.join(dirPath, e.name)
+        let isSymlink = typeof e.isSymbolicLink === 'function' ? e.isSymbolicLink() : false
+        if (!isSymlink) {
+          try {
+            isSymlink = (await fs.promises.lstat(fullPath)).isSymbolicLink()
+          } catch {
+            isSymlink = false
+          }
+        }
+        let isDirectory = e.isDirectory()
+        if (isSymlink) {
+          try {
+            isDirectory = (await fs.promises.stat(fullPath)).isDirectory()
+          } catch {
+            isDirectory = false
+          }
+        }
+        return { name: e.name, isDirectory, isSymlink, path: fullPath }
+      }))
+      return mapped.sort((a, b) => {
+        if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
+        return a.name.localeCompare(b.name)
+      })
     } catch (err: any) {
       return { error: err.message }
     }
