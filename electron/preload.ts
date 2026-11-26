@@ -51,6 +51,12 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('shared-state:changed', listener)
     return () => { ipcRenderer.removeListener('shared-state:changed', listener) }
   },
+  onEditorFlushDirty: (cb: () => void) => {
+    const listener = () => cb()
+    ipcRenderer.on('editor:flush-dirty', listener)
+    return () => { ipcRenderer.removeListener('editor:flush-dirty', listener) }
+  },
+  ackEditorFlushDirty: () => { ipcRenderer.send('editor:flush-dirty-ack') },
   onWorkspaceTrustRejected: (cb: (payload: { path?: string; message: string }) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: { path?: string; message: string }) => cb(payload)
     ipcRenderer.on('workspace:trust-rejected', listener)
@@ -366,6 +372,8 @@ export type ElectronAPI = {
   getSharedState: () => Promise<SharedAppState | null>
   publishSharedState: (state: SharedAppState) => void
   onSharedState: (cb: (state: SharedAppState) => void) => () => void
+  onEditorFlushDirty: (cb: () => void) => () => void
+  ackEditorFlushDirty: () => void
   onWorkspaceTrustRejected: (cb: (payload: { path?: string; message: string }) => void) => () => void
   qaSetDialogSequence?: (choices: string[]) => Promise<{ success: boolean }>
   qaSetDirtyState?: (filePath: string, content: string) => Promise<{ success: boolean }>

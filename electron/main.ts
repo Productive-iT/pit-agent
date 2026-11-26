@@ -49,7 +49,7 @@ import { APP_NAME } from '../shared/brand'
 import { isSafeWorkspaceFile, nextQaDialogChoice, type UnsavedChoice } from './windowClose'
 import type { DirtyFileSnapshot, SharedAppState } from '../src/types'
 import { assertInWorkspace } from './lib/workspaceGuard'
-import { saveDirtyFileSnapshots } from './lib/saveDirtyFiles'
+import { remainingDirtyAfterPartialSave, saveDirtyFileSnapshots } from './lib/saveDirtyFiles'
 import { shouldAcceptSharedStateUpdate } from '../src/lib/sharedStateSync'
 import { registerAgentActivityBridge } from './agentActivityBridge'
 import { loadRuntimeSettings } from './handlers/settings'
@@ -221,6 +221,31 @@ function dirtyFilesFromState(state: SharedAppState | null): DirtyFileSnapshot[] 
   return []
 }
 
+function broadcastSharedState(): void {
+  for (const window of getRendererWindows()) {
+    if (!window.isDestroyed()) window.webContents.send('shared-state:changed', sharedState.get())
+  }
+}
+
+async function requestRendererDirtyFlush(window: BrowserWindow): Promise<void> {
+  if (window.isDestroyed()) return
+  const wc = window.webContents
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      ipcMain.removeListener('editor:flush-dirty-ack', onAck)
+      resolve()
+    }, 250)
+    const onAck = (event: Electron.IpcMainEvent) => {
+      if (event.sender !== wc) return
+      clearTimeout(timer)
+      ipcMain.removeListener('editor:flush-dirty-ack', onAck)
+      resolve()
+    }
+    ipcMain.on('editor:flush-dirty-ack', onAck)
+    wc.send('editor:flush-dirty')
+  })
+}
+
 async function saveSharedDirtyFiles(): Promise<{ ok: true } | { ok: false; path: string; error: string }> {
   const state = sharedState.get()
   const dirty = dirtyFilesFromState(state)
@@ -233,7 +258,18 @@ async function saveSharedDirtyFiles(): Promise<{ ok: true } | { ok: false; path:
   )
   if (!saved.ok) {
     console.error('Failed to save unsaved file before window close:', saved.path, saved.error)
-    return saved
+    const remaining = remainingDirtyAfterPartialSave(dirty, saved.saved)
+    const savedSelected = state.selectedFile
+      ? saved.saved.find((entry) => entry.path === state.selectedFile)?.content
+      : undefined
+    sharedState.set({
+      ...state,
+      fileContent: savedSelected ?? state.fileContent,
+      fileDirty: remaining.length > 0,
+      dirtyFiles: remaining,
+    })
+    broadcastSharedState()
+    return { ok: false, path: saved.path, error: saved.error }
   }
   const selectedContent = state.selectedFile
     ? (dirty.find((entry) => entry.path === state.selectedFile)?.content ?? state.fileContent)
@@ -244,9 +280,7 @@ async function saveSharedDirtyFiles(): Promise<{ ok: true } | { ok: false; path:
     fileDirty: false,
     dirtyFiles: [],
   })
-  for (const window of getRendererWindows()) {
-    if (!window.isDestroyed()) window.webContents.send('shared-state:changed', sharedState.get())
-  }
+  broadcastSharedState()
   return { ok: true }
 }
 
@@ -267,8 +301,16 @@ async function unsavedChoice(window: BrowserWindow, dirty: DirtyFileSnapshot[]):
 }
 
 function closeWithUnsavedChoice(window: BrowserWindow, allowClose: () => void): void {
-  const dirty = dirtyFilesFromState(sharedState.get())
-  void unsavedChoice(window, dirty).then(async (choice) => {
+  void (async () => {
+    await requestRendererDirtyFlush(window)
+    const dirty = dirtyFilesFromState(sharedState.get())
+    if (dirty.length === 0) {
+      qaDirtyStateLocked = false
+      allowClose()
+      if (!window.isDestroyed()) window.close()
+      return
+    }
+    const choice = await unsavedChoice(window, dirty)
     if (choice === 'cancel') return
     if (choice === 'save') {
       const saved = await saveSharedDirtyFiles()
@@ -286,7 +328,7 @@ function closeWithUnsavedChoice(window: BrowserWindow, allowClose: () => void): 
     qaDirtyStateLocked = false
     allowClose()
     if (!window.isDestroyed()) window.close()
-  }).catch(() => {})
+  })().catch(() => {})
 }
 
 function createIdeWindow(): BrowserWindow {
@@ -313,7 +355,7 @@ function createIdeWindow(): BrowserWindow {
   ideWindow.on('move', () => saveIdeBounds(ideWindow))
   ideWindow.on('resize', () => saveIdeBounds(ideWindow))
   ideWindow.on('close', (event) => {
-    if (ideCloseAllowed || !sharedState.get()?.fileDirty) return
+    if (ideCloseAllowed) return
     event.preventDefault()
     closeWithUnsavedChoice(ideWindow, () => { ideCloseAllowed = true })
   })
@@ -368,7 +410,7 @@ function createWindow() {
     closeBrowserSessions()
   })
   mainWindow.on('close', (event) => {
-    if (mainCloseAllowed || !sharedState.get()?.fileDirty) return
+    if (mainCloseAllowed) return
     event.preventDefault()
     closeWithUnsavedChoice(mainWindow!, () => { mainCloseAllowed = true })
   })

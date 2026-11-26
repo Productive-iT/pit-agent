@@ -33,9 +33,11 @@ import {
   createCleanTab,
   markTabDirty,
   markTabSaved as markTabSavedState,
+  setSavedAltVersion,
   type DirtyFileSnapshot,
   type EditorTabState,
 } from '../lib/editorTabs'
+import { getEditorModel } from '../lib/editorModels'
 import type {
   FileEntry, GitStatus, GitLogEntry, GitBranchInfo, ChatMessage, ChatSession, TerminalEntry, TerminalTab,
   Settings, ProviderConfig, Panel, AgentTask, CheckpointSummary, ToolExecutionSummary, VerificationSummary, RepoIndexStatus,
@@ -45,6 +47,12 @@ import { MAX_AGENT_ACTIVITY_DETAIL_CHARS, MAX_AGENT_ACTIVITY_STEPS } from '../li
 
 export const AUTOSAVE_DELAY_MS = 800
 export const MAX_SESSIONS_IN_MEMORY = 100
+
+function tabAltVersion(path: string): number | null {
+  const model = getEditorModel(path)
+  if (!model || model.isDisposed()) return null
+  return model.getAlternativeVersionId()
+}
 
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null
 let autosaveInFlight: Promise<void> | null = null
@@ -140,7 +148,8 @@ interface AppState {
   openTabs: Record<string, EditorTabState>
   ensureOpenTab: (path: string, content: string) => void
   applyTabEdit: (path: string, content: string) => void
-  markTabSaved: (path: string, content?: string) => void
+  markTabSaved: (path: string, content?: string, savedAltVersionId?: number | null) => void
+  setTabSavedAltVersion: (path: string, savedAltVersionId: number) => void
   retargetOpenTab: (oldPath: string, newPath: string) => void
   getDirtyFiles: () => DirtyFileSnapshot[]
   fileContent: string
@@ -317,13 +326,13 @@ export const useStore = create<AppState>((set, get) => ({
         ? (openFiles[openFiles.length - 1] || null)
         : s.selectedFile
       const selectedTab = selectedFile ? openTabs[selectedFile] : undefined
-      const dirtyFiles = collectDirtyFiles(openTabs)
+      const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openFiles,
         openTabs,
         selectedFile,
         fileContent: selectedTab?.content ?? '',
-        fileDirty: anyTabDirty(openTabs),
+        fileDirty: anyTabDirty(openTabs, tabAltVersion),
         dirtyFiles,
       }
     })
@@ -337,12 +346,12 @@ export const useStore = create<AppState>((set, get) => ({
       }
       const openTabs = { ...s.openTabs, [path]: createCleanTab(content) }
       const openFiles = s.openFiles.includes(path) ? s.openFiles : [...s.openFiles, path]
-      const dirtyFiles = collectDirtyFiles(openTabs)
+      const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openTabs,
         openFiles,
         fileContent: s.selectedFile === path || !s.selectedFile ? content : s.fileContent,
-        fileDirty: anyTabDirty(openTabs),
+        fileDirty: anyTabDirty(openTabs, tabAltVersion),
         dirtyFiles,
       }
     })
@@ -354,27 +363,41 @@ export const useStore = create<AppState>((set, get) => ({
       const nextTab = applyEditToTab(previous, content)
       const openTabs = { ...s.openTabs, [path]: nextTab }
       const openFiles = s.openFiles.includes(path) ? s.openFiles : [...s.openFiles, path]
-      const dirtyFiles = collectDirtyFiles(openTabs)
+      const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openTabs,
         openFiles,
         fileContent: s.selectedFile === path ? content : s.fileContent,
-        fileDirty: anyTabDirty(openTabs),
+        fileDirty: anyTabDirty(openTabs, tabAltVersion),
         dirtyFiles,
       }
     })
   },
-  markTabSaved: (path, content) => {
+  markTabSaved: (path, content, savedAltVersionId) => {
     set((s) => {
       const previous = s.openTabs[path]
       if (!previous) return {}
-      const nextTab = markTabSavedState(previous, content)
+      const alt = savedAltVersionId !== undefined ? savedAltVersionId : tabAltVersion(path) ?? previous.savedAltVersionId
+      const nextTab = markTabSavedState(previous, content ?? previous.content, alt)
       const openTabs = { ...s.openTabs, [path]: nextTab }
-      const dirtyFiles = collectDirtyFiles(openTabs)
+      const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openTabs,
         fileContent: s.selectedFile === path ? nextTab.content : s.fileContent,
-        fileDirty: anyTabDirty(openTabs),
+        fileDirty: anyTabDirty(openTabs, tabAltVersion),
+        dirtyFiles,
+      }
+    })
+  },
+  setTabSavedAltVersion: (path, savedAltVersionId) => {
+    set((s) => {
+      const previous = s.openTabs[path]
+      if (!previous) return {}
+      const openTabs = { ...s.openTabs, [path]: setSavedAltVersion(previous, savedAltVersionId) }
+      const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
+      return {
+        openTabs,
+        fileDirty: anyTabDirty(openTabs, tabAltVersion),
         dirtyFiles,
       }
     })
@@ -387,35 +410,35 @@ export const useStore = create<AppState>((set, get) => ({
       const openTabs = { ...rest, [newPath]: tab }
       const openFiles = s.openFiles.map((path) => (path === oldPath ? newPath : path))
       const selectedFile = s.selectedFile === oldPath ? newPath : s.selectedFile
-      const dirtyFiles = collectDirtyFiles(openTabs)
+      const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openTabs,
         openFiles,
         selectedFile,
         fileContent: selectedFile === newPath ? tab.content : s.fileContent,
-        fileDirty: anyTabDirty(openTabs),
+        fileDirty: anyTabDirty(openTabs, tabAltVersion),
         dirtyFiles,
       }
     })
     get().scheduleSessionSave()
   },
-  getDirtyFiles: () => collectDirtyFiles(get().openTabs),
+  getDirtyFiles: () => collectDirtyFiles(get().openTabs, tabAltVersion),
   fileContent: '',
   setFileContent: (content) => {
     const selected = get().selectedFile
     if (!selected) {
-      set({ fileContent: content, fileDirty: false, dirtyFiles: collectDirtyFiles(get().openTabs) })
+      set({ fileContent: content, fileDirty: false, dirtyFiles: collectDirtyFiles(get().openTabs, tabAltVersion) })
       return
     }
     set((s) => {
       const openTabs = { ...s.openTabs, [selected]: createCleanTab(content) }
       const openFiles = s.openFiles.includes(selected) ? s.openFiles : [...s.openFiles, selected]
-      const dirtyFiles = collectDirtyFiles(openTabs)
+      const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openTabs,
         openFiles,
         fileContent: content,
-        fileDirty: anyTabDirty(openTabs),
+        fileDirty: anyTabDirty(openTabs, tabAltVersion),
         dirtyFiles,
       }
     })
@@ -431,10 +454,10 @@ export const useStore = create<AppState>((set, get) => ({
       const previous = s.openTabs[selected] || createCleanTab(s.fileContent)
       const nextTab = dirty ? markTabDirty(previous) : markTabSavedState(previous)
       const openTabs = { ...s.openTabs, [selected]: nextTab }
-      const dirtyFiles = collectDirtyFiles(openTabs)
+      const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openTabs,
-        fileDirty: anyTabDirty(openTabs),
+        fileDirty: anyTabDirty(openTabs, tabAltVersion),
         dirtyFiles,
       }
     })

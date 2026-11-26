@@ -76,8 +76,8 @@ describe('CodeWorkspace', () => {
       selectedFile: 'C:/workspace/a.ts',
       openFiles: ['C:/workspace/a.ts', 'C:/workspace/b.ts'],
       openTabs: {
-        'C:/workspace/a.ts': { content: 'a2', savedVersionId: 0, currentVersionId: 1 },
-        'C:/workspace/b.ts': { content: 'b2', savedVersionId: 0, currentVersionId: 1 },
+        'C:/workspace/a.ts': { content: 'a2', savedContent: 'a', savedVersionId: 0, currentVersionId: 1, savedAltVersionId: null },
+        'C:/workspace/b.ts': { content: 'b2', savedContent: 'b', savedVersionId: 0, currentVersionId: 1, savedAltVersionId: null },
       },
       fileDirty: true,
       dirtyFiles: [

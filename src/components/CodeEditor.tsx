@@ -34,6 +34,7 @@ import { isTabDirty } from '../lib/editorTabs'
 import {
   disposeEditorModel,
   ensureEditorModel,
+  getEditorModel,
   isModelChangeSuppressed,
   retargetEditorModel,
   setEditorModelContent,
@@ -50,9 +51,14 @@ export function registerDeletePromptHandler(handler: EditorDeletePromptHandler |
 }
 
 /** Used by explorer delete of an open file. */
-export async function promptDeleteOpenFile(filePath: string): Promise<'keep' | 'close'> {
+function tabIsDirty(filePath: string): boolean {
   const tab = useStore.getState().openTabs[filePath]
-  if (!tab || !isTabDirty(tab)) {
+  const alt = getEditorModel(filePath)?.getAlternativeVersionId()
+  return isTabDirty(tab, alt)
+}
+
+export async function promptDeleteOpenFile(filePath: string): Promise<'keep' | 'close'> {
+  if (!tabIsDirty(filePath)) {
     useStore.getState().closeOpenFile(filePath)
     disposeEditorModel(filePath)
     return 'close'
@@ -109,7 +115,7 @@ export default function CodeEditor() {
   const {
     selectedFile, setSelectedFile, fileContent, setFileContent,
     fileDirty, openFiles, openTabs, addOpenFile, closeOpenFile,
-    ensureOpenTab, applyTabEdit, markTabSaved, getDirtyFiles,
+    ensureOpenTab, applyTabEdit, markTabSaved, setTabSavedAltVersion, getDirtyFiles,
     allFiles, addTerminalEntry, workspacePath, fileEditHistory, removeFileEdit, settings,
   } = useStore()
 
@@ -132,7 +138,7 @@ export default function CodeEditor() {
   completionEnabledRef.current = settings.autocompleteEnabled === true
   const editorContent = selectedFile ? (openTabs[selectedFile]?.content ?? fileContent) : ''
   const dirtyCount = getDirtyFiles().length
-  const selectedDirty = selectedFile ? isTabDirty(openTabs[selectedFile]) : false
+  const selectedDirty = selectedFile ? tabIsDirty(selectedFile) : false
 
   useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)')
@@ -183,10 +189,16 @@ export default function CodeEditor() {
 
   const attachModelForPath = useCallback((filePath: string, content: string) => {
     const model = ensureEditorModel(filePath, content, getLanguage(filePath))
-    if (model && editorRef.current && editorRef.current.getModel() !== model) {
-      editorRef.current.setModel(model)
+    if (model) {
+      const tab = useStore.getState().openTabs[filePath]
+      if (tab && tab.savedAltVersionId == null && !isTabDirty(tab)) {
+        setTabSavedAltVersion(filePath, model.getAlternativeVersionId())
+      }
+      if (editorRef.current && editorRef.current.getModel() !== model) {
+        editorRef.current.setModel(model)
+      }
     }
-  }, [])
+  }, [setTabSavedAltVersion])
 
   // Load from disk only when the tab is not already open; otherwise swap Monaco models.
   useEffect(() => {
@@ -224,7 +236,8 @@ export default function CodeEditor() {
     try {
       const result = await window.api.writeFile(filePath, tab.content)
       if ('success' in result) {
-        markTabSaved(filePath, tab.content)
+        const alt = getEditorModel(filePath)?.getAlternativeVersionId() ?? null
+        markTabSaved(filePath, tab.content, alt)
         return { ok: true }
       }
       return { ok: false, error: result.error || 'Save blocked.' }
@@ -274,7 +287,7 @@ export default function CodeEditor() {
   }, [closeOpenFile])
 
   const requestCloseTabs = useCallback((paths: string[]) => {
-    const dirtyPaths = paths.filter((filePath) => isTabDirty(useStore.getState().openTabs[filePath]))
+    const dirtyPaths = paths.filter((filePath) => tabIsDirty(filePath))
     if (dirtyPaths.length === 0) {
       finishCloseTabs(paths)
       return
@@ -447,8 +460,7 @@ export default function CodeEditor() {
   }, [handleGoToDefinition, handleSave, handleSaveAll, requestCloseTabs, selectedFile])
 
   const ensureSelectedDirty = useCallback((filePath: string) => {
-    const tab = useStore.getState().openTabs[filePath]
-    if (tab && !isTabDirty(tab)) useStore.getState().setFileDirty(true)
+    if (!tabIsDirty(filePath)) useStore.getState().setFileDirty(true)
   }, [])
 
   const acceptInlineEdit = useCallback(async () => {
@@ -526,7 +538,12 @@ export default function CodeEditor() {
     if (selectedFile) {
       const tab = useStore.getState().openTabs[selectedFile]
       const model = ensureEditorModel(selectedFile, tab?.content ?? fileContent, language)
-      if (model) editor.setModel(model)
+      if (model) {
+        editor.setModel(model)
+        if (tab && tab.savedAltVersionId == null && !isTabDirty(tab)) {
+          setTabSavedAltVersion(selectedFile, model.getAlternativeVersionId())
+        }
+      }
     }
     editor.onDidChangeCursorPosition((event) => {
       window.dispatchEvent(new CustomEvent('vd:cursor-position', {
@@ -576,7 +593,7 @@ export default function CodeEditor() {
       keybindings: [monaco.KeyCode.F2],
       run: () => { void handleRenameSymbol() },
     })
-  }, [fileContent, handleFindReferences, handleGoToDefinition, handleRenameSymbol, language, selectedFile])
+  }, [fileContent, handleFindReferences, handleGoToDefinition, handleRenameSymbol, language, selectedFile, setTabSavedAltVersion])
 
   useEffect(() => () => {
     completionProviderRef.current?.dispose()
@@ -609,7 +626,7 @@ export default function CodeEditor() {
     }
     if (choice === 'save') {
       for (const filePath of paths) {
-        if (!isTabDirty(useStore.getState().openTabs[filePath])) continue
+        if (!tabIsDirty(filePath)) continue
         const result = await savePath(filePath)
         if (!result.ok) {
           addTerminalEntry({ id: Date.now().toString(), type: 'error', content: `Close save failed for ${filePath}: ${result.error}`, timestamp: Date.now() })
@@ -672,7 +689,7 @@ export default function CodeEditor() {
         }}>
           {openFiles.map((filePath) => {
             const isActive = selectedFile === filePath
-            const dirty = isTabDirty(openTabs[filePath])
+            const dirty = tabIsDirty(filePath)
             return (
               <div
                 key={filePath}
