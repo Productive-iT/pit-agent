@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import CodeEditor from './CodeEditor'
 import GitPanel from './GitPanel'
 import MultiTerminal from './MultiTerminal'
-import SearchResults from './SearchResults'
+import WorkspaceSearchPanel from './WorkspaceSearchPanel'
 import AgentChat from './AgentChat'
 import ExplorerTree, { parentDir, type ExplorerTreeHandle } from './ExplorerTree'
 import { promptDeleteOpenFile } from './CodeEditor'
@@ -58,10 +58,9 @@ function CodeMenuBar({ menus }: { menus: Record<string, CodeMenuItem[]> }) {
 export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettings, onHelp, onCommandPalette }: CodeWorkspaceProps) {
   const {
     workspacePath, setAllFiles, selectedFile, setSelectedFile, addOpenFile, openFiles, openTabs,
-    fileContent, fileDirty, gitStatus, gitLog, setGitLog, settings, setSearchResults, retargetOpenTab,
+    fileContent, fileDirty, gitStatus, gitLog, setGitLog, settings, retargetOpenTab,
   } = useStore()
   const [leftTab, setLeftTab] = useState<'explorer' | 'search' | 'source-control'>('explorer')
-  const [searchQuery, setSearchQuery] = useState('')
   const [status, setStatus] = useState('Ready')
   const [diagnostics, setDiagnostics] = useState<Array<{ severity?: string }>>([])
   const [outlineOpen, setOutlineOpen] = useState(true)
@@ -173,12 +172,6 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     }
     await refreshFiles()
   }
-  const searchFiles = async () => {
-    if (!workspacePath || !searchQuery.trim()) return
-    const result = await window.api.toolExecute({ name: 'search_code', args: { pattern: searchQuery.trim(), limit: 100 }, workspace: workspacePath })
-    if ('error' in result) setStatus(result.error || 'Search failed.')
-    else { setSearchResults(result.result || ''); setStatus(`Search complete for ${searchQuery.trim()}`) }
-  }
   const openVsCode = async () => {
     if (!workspacePath) { setStatus('Open a folder first to use VS Code.'); return }
     const result = await window.api.vscodeOpenWorkspace(workspacePath)
@@ -239,7 +232,7 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
           {selectedFile && <div className="vd-code-outline"><button className="vd-code-section" onClick={() => setOutlineOpen((value) => !value)}>{outlineOpen ? '⌄' : '›'} Outline</button>{outlineOpen && (outlineItems.length ? outlineItems.map((item) => <button key={`${item.name}-${item.line}`} onClick={() => { setStatus(`Outline: ${item.name} at line ${item.line}`) }}>ƒ {item.name} <small>:{item.line}</small></button>) : <div className="vd-code-empty">No symbols detected.</div>)}</div>}
           <div className="vd-code-timeline"><button className="vd-code-section" onClick={() => setTimelineOpen((value) => !value)}>{timelineOpen ? '⌄' : '›'} Timeline</button>{timelineOpen && (selectedFile ? (fileGitLog.length ? fileGitLog.slice(0, 8).map((entry) => <div key={entry.hash} title={entry.message}><strong>{entry.hash.slice(0, 7)}</strong> {entry.message}</div>) : <div className="vd-code-empty">No git history for this file.</div>) : <div className="vd-code-empty">Open a file to view its timeline.</div>)}</div>
         </>}
-        {leftTab === 'search' && <div className="vd-code-search"><div className="vd-code-search-row"><input aria-label="Search in files" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void searchFiles() }} placeholder="Search in files" /><button onClick={() => { void searchFiles() }} aria-label="Run search" title="Run search">⌕</button></div><SearchResults /></div>}
+        {leftTab === 'search' && <WorkspaceSearchPanel />}
         {leftTab === 'source-control' && <div className="vd-code-panel-scroll"><GitPanel /></div>}
       </aside>}
       {!layout.sidebarCollapsed && <div className="vd-code-resize" role="separator" aria-label="Resize code explorer" onPointerDown={(event) => beginResize('left', event)} />}
