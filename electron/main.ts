@@ -36,6 +36,7 @@ import { registerWorkspaceStateHandlers } from './handlers/workspaceState'
 import { registerUpdateHandlers } from './handlers/updates'
 import { registerDiagnosticsHandlers } from './handlers/diagnostics'
 import { registerLspHandlers } from './handlers/lsp'
+import { registerWorkspaceSearchHandlers } from './handlers/workspaceSearch'
 import { registerPrerequisiteHandlers } from './handlers/prerequisites'
 import { registerConnectorHandlers } from './handlers/connectors'
 import { registerScheduledTaskHandlers } from './handlers/scheduledTasks'
@@ -624,6 +625,7 @@ app.whenReady().then(async () => {
   registerUpdateHandlers(getRendererWindows)
   registerDiagnosticsHandlers()
   registerLspHandlers(() => sharedState.get()?.workspacePath)
+  registerWorkspaceSearchHandlers(() => sharedState.get()?.workspacePath)
   registerAiHandlers(getRendererWindows)
   registerShellHandlers()
   registerPrerequisiteHandlers(getMainWindow)

@@ -10,7 +10,7 @@ vi.mock('./CodeEditor', () => ({
 }))
 vi.mock('./GitPanel', () => ({ default: () => <div>Source Control</div> }))
 vi.mock('./MultiTerminal', () => ({ default: () => <div>Terminal</div> }))
-vi.mock('./SearchResults', () => ({ default: () => <div>Search results</div> }))
+vi.mock('./WorkspaceSearchPanel', () => ({ default: () => <div aria-label="Workspace search and replace">Search results</div> }))
 vi.mock('./AgentChat', () => ({ default: () => <div>Agent composer</div> }))
 
 describe('CodeWorkspace', () => {
@@ -66,7 +66,7 @@ describe('CodeWorkspace', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Source Control' }))
     expect(screen.getByText('Source Control', { selector: 'div' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: 'Search' }))
-    expect(screen.getByLabelText('Search in files')).toBeInTheDocument()
+    expect(screen.getByLabelText('Workspace search and replace')).toBeInTheDocument()
     await waitFor(() => expect(window.api.gitLog).toHaveBeenCalledWith('C:/workspace', 30))
   })
 

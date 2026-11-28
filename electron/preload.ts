@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld('api', {
   deleteFile: (filePath: string) => invokeWithTimeout('fs:deleteFile', filePath),
   rename: (oldPath: string, newPath: string) => invokeWithTimeout('fs:rename', oldPath, newPath),
   walkDirectory: (dirPath: string) => invokeWithTimeout('fs:walkDirectory', dirPath),
+  workspaceSearch: (options: Record<string, unknown>) => invokeWithTimeout('search:workspace', options),
+  workspaceSearchCancel: (searchId: string) => invokeWithTimeout('search:cancel', searchId),
 
   // ═══ Git ══════════════════════════════════════════════════════════════════════
   // Full git operations: status, diff, commit, push, pull, branches, stash
@@ -389,6 +391,8 @@ export type ElectronAPI = {
   deleteFile: (filePath: string) => Promise<{ success: boolean } | { error: string }>
   rename: (oldPath: string, newPath: string) => Promise<{ success: boolean } | { error: string }>
   walkDirectory: (dirPath: string) => Promise<{ name: string; path: string; isDirectory: boolean }[]>
+  workspaceSearch: (options: Record<string, unknown>) => Promise<Record<string, unknown>>
+  workspaceSearchCancel: (searchId: string) => Promise<{ success: boolean; alreadyDone?: boolean }>
   gitStatus: (repoPath: string) => Promise<GitStatus | { error: string }>
   gitDiff: (repoPath: string, filePath?: string) => Promise<string | { error: string }>
   gitDiffStaged: (repoPath: string) => Promise<string | { error: string }>

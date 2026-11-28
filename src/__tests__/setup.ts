@@ -31,6 +31,8 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     deleteFile: vi.fn(),
     rename: vi.fn(),
     walkDirectory: vi.fn().mockResolvedValue([]),
+    workspaceSearch: vi.fn().mockResolvedValue({ matches: [], truncated: false, skipped: [], fingerprints: {}, filesSearched: 0 }),
+    workspaceSearchCancel: vi.fn().mockResolvedValue({ success: true }),
     gitStatus: vi.fn(),
     gitDiff: vi.fn(),
     gitDiffStaged: vi.fn(),
