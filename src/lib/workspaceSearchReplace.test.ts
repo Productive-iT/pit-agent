@@ -31,4 +31,21 @@ describe('workspaceSearchReplace', () => {
     expect(pathMatchesGlobs('src/a.ts', ['**/*.ts'], ['**/a.ts'])).toBe(false)
     expect(pathMatchesGlobs('readme.md', ['**/*.ts'], [])).toBe(false)
   })
+
+  it('keeps mixed CRLF/LF endings byte-for-byte except replaced text', () => {
+    const content = 'alpha\r\nbeta\ngamma\r\n'
+    const regexp = buildSearchRegExp('beta', {})
+    const matches = findMatchesInContent('mixed.txt', content, regexp, 'BETA', 10)
+    const next = applySelectedMatchesToContent(content, matches, 'BETA', () => buildSearchRegExp('beta', {}))
+    expect(next).toBe('alpha\r\nBETA\ngamma\r\n')
+  })
+
+  it('keeps a leading BOM after replace', () => {
+    const content = '\uFEFFold value'
+    const regexp = buildSearchRegExp('old', {})
+    const matches = findMatchesInContent('bom.txt', content, regexp, 'new', 10)
+    const next = applySelectedMatchesToContent(content, matches, 'new', () => buildSearchRegExp('old', {}))
+    expect(next.startsWith('\uFEFF')).toBe(true)
+    expect(next).toBe('\uFEFFnew value')
+  })
 })

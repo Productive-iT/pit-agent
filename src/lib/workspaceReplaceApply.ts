@@ -21,9 +21,16 @@ export type ReplaceFileResult = {
   wroteDisk: boolean
 }
 
+export type DiskUndoEntry = {
+  path: string
+  original: string
+  /** Content written at apply time; undo skips if disk no longer matches this. */
+  written: string
+}
+
 export type ReplaceApplySummary = {
   results: ReplaceFileResult[]
-  undoables: { path: string; original: string }[]
+  undoables: DiskUndoEntry[]
 }
 
 export type ReplaceApplyDeps = {
@@ -41,7 +48,7 @@ export function isStaleFileContent(
   fingerprint?: FileFingerprint,
 ): boolean {
   if (fingerprint && content.length !== fingerprint.size) return true
-  const lines = content.split(/\r?\n/)
+  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/)
   return matches.some((match) => lines[match.line - 1] !== match.lineBefore)
 }
 
@@ -53,7 +60,7 @@ export async function applyWorkspaceReplace(
   const replaceTemplate = options.replace || ''
   const groups = groupMatchesByFile(matches)
   const results: ReplaceFileResult[] = []
-  const undoables: { path: string; original: string }[] = []
+  const undoables: DiskUndoEntry[] = []
   const regexpFactory = () => buildSearchRegExp(options.query, options)
 
   for (const [filePath, fileMatches] of groups) {
@@ -86,7 +93,7 @@ export async function applyWorkspaceReplace(
         results.push({ path: filePath, status: 'failed', reason: write.error, matchCount, wroteDisk: false })
         continue
       }
-      undoables.push({ path: filePath, original: read.content })
+      undoables.push({ path: filePath, original: read.content, written: next })
       results.push({ path: filePath, status: 'replaced', matchCount, wroteDisk: true })
     } catch (error) {
       results.push({
@@ -103,11 +110,27 @@ export async function applyWorkspaceReplace(
 }
 
 export async function undoDiskReplacements(
-  undoables: { path: string; original: string }[],
+  undoables: DiskUndoEntry[],
   writeFile: (path: string, content: string) => Promise<{ success: boolean } | { error: string }>,
+  readFile: (path: string) => Promise<{ content: string } | { error: string }>,
 ): Promise<ReplaceFileResult[]> {
   const results: ReplaceFileResult[] = []
   for (const entry of [...undoables].reverse()) {
+    const current = await readFile(entry.path)
+    if ('error' in current) {
+      results.push({ path: entry.path, status: 'failed', reason: current.error, matchCount: 0, wroteDisk: false })
+      continue
+    }
+    if (current.content !== entry.written) {
+      results.push({
+        path: entry.path,
+        status: 'skipped',
+        reason: 'File changed after replace.',
+        matchCount: 0,
+        wroteDisk: false,
+      })
+      continue
+    }
     const write = await writeFile(entry.path, entry.original)
     if ('error' in write) {
       results.push({ path: entry.path, status: 'failed', reason: write.error, matchCount: 0, wroteDisk: false })

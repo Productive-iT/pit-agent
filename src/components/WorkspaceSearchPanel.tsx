@@ -13,7 +13,7 @@ import {
   type SkippedFile,
   type WorkspaceSearchMatch,
 } from '../lib/workspaceSearchReplace'
-import { applyWorkspaceReplace, undoDiskReplacements, type ReplaceFileResult } from '../lib/workspaceReplaceApply'
+import { applyWorkspaceReplace, undoDiskReplacements, type DiskUndoEntry, type ReplaceFileResult } from '../lib/workspaceReplaceApply'
 
 type ConfirmState = {
   mode: 'selected' | 'file' | 'all'
@@ -52,7 +52,7 @@ export default function WorkspaceSearchPanel() {
   const [searchId, setSearchId] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [summary, setSummary] = useState<ReplaceFileResult[] | null>(null)
-  const [undoables, setUndoables] = useState<{ path: string; original: string }[]>([])
+  const [undoables, setUndoables] = useState<DiskUndoEntry[]>([])
   const confirmRef = useRef<HTMLDivElement>(null)
   const searchIdRef = useRef<string | null>(null)
 
@@ -208,10 +208,20 @@ export default function WorkspaceSearchPanel() {
 
   const undoLast = async () => {
     if (undoables.length === 0) return
-    const results = await undoDiskReplacements(undoables, (filePath, content) => window.api.writeFile(filePath, content))
+    const results = await undoDiskReplacements(
+      undoables,
+      (filePath, content) => window.api.writeFile(filePath, content),
+      async (filePath) => {
+        const result = await window.api.readFile(filePath)
+        if ('error' in result) return result
+        return { content: result.content }
+      },
+    )
     setUndoables([])
     setSummary(results)
-    setStatus(`Undo replace: restored ${results.filter((item) => item.status === 'replaced').length} file(s) on disk.`)
+    const restored = results.filter((item) => item.status === 'replaced').length
+    const skippedCount = results.filter((item) => item.status === 'skipped').length
+    setStatus(`Undo replace: restored ${restored}, skipped ${skippedCount}.`)
   }
 
   const confirmFiles = confirm ? new Set(confirm.matches.map((match) => match.path)).size : 0

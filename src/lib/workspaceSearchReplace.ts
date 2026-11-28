@@ -86,6 +86,26 @@ export function expandReplaceTemplate(template: string, match: RegExpExecArray):
   })
 }
 
+const BOM = '\uFEFF'
+
+/** Split text into bodies + per-line endings (`\r\n` / `\n` / `\r` / ''). */
+export function splitLinesPreservingEndings(text: string): { body: string; ending: string }[] {
+  const lines: { body: string; ending: string }[] = []
+  const re = /([^\r\n]*)(\r\n|\n|\r)?/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text)) !== null) {
+    if (match[0] === '' && match.index === text.length) break
+    lines.push({ body: match[1], ending: match[2] || '' })
+    if (!match[2]) break
+  }
+  return lines
+}
+
+export function stripBom(content: string): { bom: string; text: string } {
+  if (content.startsWith(BOM)) return { bom: BOM, text: content.slice(BOM.length) }
+  return { bom: '', text: content }
+}
+
 export function findMatchesInContent(
   filePath: string,
   content: string,
@@ -93,11 +113,12 @@ export function findMatchesInContent(
   replaceTemplate = '',
   limit = DEFAULT_LIMIT,
 ): WorkspaceSearchMatch[] {
+  const { text } = stripBom(content)
   const matches: WorkspaceSearchMatch[] = []
-  const lines = content.split(/\r?\n/)
+  const lines = splitLinesPreservingEndings(text)
   let absoluteOffset = 0
   for (let lineIndex = 0; lineIndex < lines.length && matches.length < limit; lineIndex++) {
-    const line = lines[lineIndex]
+    const line = lines[lineIndex].body
     regexp.lastIndex = 0
     let match: RegExpExecArray | null
     while ((match = regexp.exec(line)) && matches.length < limit) {
@@ -120,7 +141,7 @@ export function findMatchesInContent(
       })
       if (!regexp.global) break
     }
-    absoluteOffset += line.length + 1
+    absoluteOffset += line.length + lines[lineIndex].ending.length
   }
   return matches
 }
@@ -132,7 +153,8 @@ export function applySelectedMatchesToContent(
   replaceTemplate: string,
   regexpFactory: () => RegExp,
 ): string {
-  const lines = content.split(/\r?\n/)
+  const { bom, text } = stripBom(content)
+  const lines = splitLinesPreservingEndings(text)
   const byLine = new Map<number, WorkspaceSearchMatch[]>()
   for (const match of matches) {
     const list = byLine.get(match.line) || []
@@ -142,7 +164,7 @@ export function applySelectedMatchesToContent(
   for (const [lineNumber, lineMatches] of byLine) {
     const index = lineNumber - 1
     if (index < 0 || index >= lines.length) continue
-    let line = lines[index]
+    let line = lines[index].body
     const ordered = [...lineMatches].sort((a, b) => b.column - a.column)
     for (const item of ordered) {
       const regexp = regexpFactory()
@@ -158,15 +180,14 @@ export function applySelectedMatchesToContent(
         }
         if (!regexp.global) break
       }
-      if (!applied && item.lineBefore === lines[index]) {
+      if (!applied && item.lineBefore === lines[index].body) {
         // Fallback: use precomputed lineAfter when the line is unchanged since search.
         line = item.lineAfter
       }
     }
-    lines[index] = line
+    lines[index] = { body: line, ending: lines[index].ending }
   }
-  const newline = content.includes('\r\n') ? '\r\n' : '\n'
-  return lines.join(newline)
+  return bom + lines.map((line) => `${line.body}${line.ending}`).join('')
 }
 
 export function groupMatchesByFile(matches: WorkspaceSearchMatch[]): Map<string, WorkspaceSearchMatch[]> {

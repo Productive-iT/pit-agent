@@ -35,10 +35,43 @@ describe('workspaceReplaceApply', () => {
       fingerprints: { 'C:/ws/b.ts': { mtimeMs: 1, size: 'old value'.length, hash: 'x' } },
     })
     expect(writeFile).toHaveBeenCalledWith('C:/ws/b.ts', 'new value')
-    expect(summary.undoables).toEqual([{ path: 'C:/ws/b.ts', original: 'old value' }])
+    expect(summary.undoables).toEqual([{ path: 'C:/ws/b.ts', original: 'old value', written: 'new value' }])
     writeFile.mockClear()
-    await undoDiskReplacements(summary.undoables, writeFile)
+    const disk = new Map<string, string>([['C:/ws/b.ts', 'new value']])
+    await undoDiskReplacements(
+      summary.undoables,
+      writeFile,
+      async (path) => ({ content: disk.get(path)! }),
+    )
     expect(writeFile).toHaveBeenCalledWith('C:/ws/b.ts', 'old value')
+  })
+
+  it('undo skips file edited after apply and restores the untouched one', async () => {
+    const writeFile = vi.fn(async () => ({ success: true as const }))
+    const disk = new Map<string, string>([
+      ['C:/ws/changed.ts', 'edited-after-replace'],
+      ['C:/ws/ok.ts', 'written-ok'],
+    ])
+    const results = await undoDiskReplacements(
+      [
+        { path: 'C:/ws/changed.ts', original: 'original-changed', written: 'written-changed' },
+        { path: 'C:/ws/ok.ts', original: 'original-ok', written: 'written-ok' },
+      ],
+      writeFile,
+      async (path) => ({ content: disk.get(path)! }),
+    )
+    expect(results).toEqual([
+      { path: 'C:/ws/ok.ts', status: 'replaced', matchCount: 0, wroteDisk: true },
+      {
+        path: 'C:/ws/changed.ts',
+        status: 'skipped',
+        reason: 'File changed after replace.',
+        matchCount: 0,
+        wroteDisk: false,
+      },
+    ])
+    expect(writeFile).toHaveBeenCalledTimes(1)
+    expect(writeFile).toHaveBeenCalledWith('C:/ws/ok.ts', 'original-ok')
   })
 
   it('skips stale files and reports outside-workspace write failures', async () => {
