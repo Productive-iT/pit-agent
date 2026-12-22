@@ -2,7 +2,18 @@
 
 Status uses **implemented**, **scaffolded**, or **planned**. “Tested” means the
 named automated or manual check actually ran; it does not imply every OS or
-provider was exercised.
+provider was exercised. This table reflects released 1.4.0 plus the merged
+1.5.0 work (#75–#79); see `docs/ROADMAP.md`.
+
+## Release status
+
+- **1.4.0** — released 2026-11-21 (tag `v1.4.0`). Open items: #64 (Windows code
+  signing), #65 (macOS packaging, signing, notarization, and Intel/Apple
+  Silicon QA), #66 (Microsoft 365 sign-in needs an Azure app registration).
+  Unsigned builds show OS first-launch warnings, and live Microsoft 365 sign-in
+  is not available until #66 closes.
+- **1.5.0** — in progress: merged #75–#79 (PRs #94, #95, #98, #99, #100); open
+  #80–#93, #96, #97.
 
 | Capability | Status | Tested where | How to use | Gap |
 |---|---|---|---|---|
@@ -23,6 +34,11 @@ provider was exercised.
 | Local diagnostics | implemented | redaction/rotation tests, packaged Help-panel flow | Open Help → Diagnostics to inspect the last 200 redacted local log lines and copy the bounded report | Logs are local-only; clipboard access depends on the desktop environment |
 | Deep project index | implemented | index tests, 5,000-file benchmark, packaged smoke | Enable indexing, then use `search_code`, `go_to_definition`, or `find_usages`; the sidebar shows index status | Current symbol extraction is TypeScript-service/regex based rather than a universal parser; large-repo limits are bounded |
 | Safe agent changes and undo | implemented | approval-page/policy/checkpoint tests, packaged UI prompt path | Choose Always ask, Ask risky only, or Auto in Settings; review exact previews, then approve/edit/reject; use Sessions → Undo last agent change | Undo refuses ambiguous later edits rather than overwriting user work; commands still require policy approval |
+| Workspace file mutation gate | implemented | workspace guard and policy tests, packaged smoke | Use editor and explorer file actions; renderer writes, creates, renames, and deletes outside the active workspace root are rejected (path normalization, symlink and `..` escape checks), and workspace switches confirm | Agent shell commands still follow their own approval policy |
+| Terminal secret env filter | implemented | `electron/__tests__/terminalEnv.test.ts`, sandbox env-filter tests | Enable Settings → Tools & Approvals → Hide secrets from integrated terminal (off by default) | Filters env vars matching token/secret/password/key/credential at PTY spawn; the integrated terminal is not sandboxed (live PTY sandbox is open as #96) |
+| Lazy explorer tree | implemented | `ExplorerTree.test.tsx`, smoke | Open a folder in Code → Explorer and expand folders on demand | Symlinked folders are listed but not expandable; each folder page loads 200 entries plus Show more |
+| Per-tab dirty buffers and Save all | implemented | editor tab tests, window-close helper tests, smoke | Edit open tabs, use File → Save all, and answer the close prompt | Explorer rename recreates the tab model and drops that tab’s undo history; a hung renderer falls back to the last published dirty snapshot |
+| Workspace search and replace | implemented | `workspaceSearch.test.ts`, `workspaceReplaceApply.test.ts`, `WorkspaceSearchPanel.test.tsx` | Open Code → Search, review the grouped preview, then replace selected, in one file, or all | Search respects `.gitignore`, lists skipped binary/large files, skips files changed since the search, and edits open tabs as unsaved buffers |
 | Resumable sessions | implemented | conversation/reliability/session tests, packaged restart harness | Sessions are saved locally; press Resume after restart to restore chat and workspace context | A forced kill can lose the most recent unsaved debounce window; resume never runs commands automatically |
 
 ## Environment evidence
