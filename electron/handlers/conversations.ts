@@ -23,6 +23,8 @@ export function registerConversationHandlers() {
     title?: string
     createdAt?: number
     messages: unknown[]
+    branches?: unknown[]
+    activeBranchId?: string
     pinned?: boolean
     summary?: string
     resume?: Record<string, unknown>

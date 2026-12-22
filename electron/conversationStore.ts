@@ -15,6 +15,7 @@ import { sanitizeAgentActivityRun, type AgentActivityRun } from '../src/lib/agen
 
 export const CONVERSATION_VERSION = 2
 export const MAX_STORED_MESSAGES = 1000
+export const MAX_STORED_BRANCHES = 20
 export const MAX_STORED_MESSAGE_CHARS = 64_000
 export const MAX_STORED_CONVERSATION_BYTES = 512 * 1024
 export const DEFAULT_LIST_LIMIT = 100
@@ -29,6 +30,15 @@ export interface StoredMessage {
   activity?: AgentActivityRun
 }
 
+export interface StoredBranch {
+  id: string
+  label: string
+  parentBranchId?: string
+  forkedFromMessageId?: string
+  createdAt: number
+  messages: StoredMessage[]
+}
+
 export interface StoredConversation {
   version: number
   id: string
@@ -36,6 +46,8 @@ export interface StoredConversation {
   createdAt: number
   updatedAt: number
   messages: StoredMessage[]
+  branches?: StoredBranch[]
+  activeBranchId?: string
   earlierMessages?: StoredMessage[]
   pinnedSummary?: string
   parentSessionId?: string
@@ -109,6 +121,25 @@ function normalizeMessages(value: unknown, id: string, fallbackTime: number, sec
   }).slice(-MAX_STORED_MESSAGES)
 }
 
+function normalizeBranches(value: unknown, id: string, fallbackTime: number, secrets: string[] = []): StoredBranch[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const branches = value.flatMap((b: any, i) => {
+    if (!b || typeof b !== 'object') return []
+    const branchId = typeof b.id === 'string' && SESSION_ID.test(b.id) ? b.id : `branch-${i}`
+    const messages = normalizeMessages(b.messages, `${id}-${branchId}`, fallbackTime, secrets)
+    if (messages.length === 0) return []
+    return [{
+      id: branchId,
+      label: typeof b.label === 'string' && b.label.trim() ? b.label.trim().slice(0, 80) : `Branch ${i + 1}`,
+      parentBranchId: typeof b.parentBranchId === 'string' && SESSION_ID.test(b.parentBranchId) ? b.parentBranchId : undefined,
+      forkedFromMessageId: typeof b.forkedFromMessageId === 'string' ? b.forkedFromMessageId.slice(0, 120) : undefined,
+      createdAt: toTimestamp(b.createdAt, fallbackTime),
+      messages: messages.slice(-MAX_STORED_MESSAGES),
+    }]
+  }).slice(-MAX_STORED_BRANCHES)
+  return branches.length > 0 ? branches : undefined
+}
+
 /**
  * Accepts the current format and the legacy `{ messages, taskId }` files.
  * Returns null when there is nothing usable to show.
@@ -126,6 +157,10 @@ export function normalizeConversation(raw: unknown, id: string, fallbackTime: nu
   const createdAt = toTimestamp(data.createdAt, firstTs)
   const updatedAt = Math.max(toTimestamp(data.updatedAt, lastTs), createdAt)
   const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim().slice(0, 80) : deriveTitle(messages)
+  const branches = normalizeBranches(data.branches, id, fallbackTime, secrets)
+  const activeBranchId = branches && typeof data.activeBranchId === 'string' && branches.some((branch) => branch.id === data.activeBranchId)
+    ? data.activeBranchId
+    : branches?.[0]?.id
 
   return {
     version: CONVERSATION_VERSION,
@@ -134,6 +169,8 @@ export function normalizeConversation(raw: unknown, id: string, fallbackTime: nu
     createdAt,
     updatedAt,
     messages: messages.slice(-MAX_STORED_MESSAGES),
+    branches,
+    activeBranchId,
     earlierMessages: normalizeMessages(data.earlierMessages, `${id}-earlier`, fallbackTime, secrets),
     pinnedSummary: typeof data.pinnedSummary === 'string' ? data.pinnedSummary.slice(0, 12_000) : undefined,
     parentSessionId: isValidSessionId(data.parentSessionId) ? data.parentSessionId : undefined,
@@ -157,6 +194,8 @@ export async function saveConversation(
     title?: string
     createdAt?: number
     messages: unknown[]
+    branches?: unknown[]
+    activeBranchId?: string
     earlierMessages?: unknown[]
     pinnedSummary?: string
     parentSessionId?: string
@@ -181,6 +220,11 @@ export async function saveConversation(
     ...normalized,
     title: redactSecrets(normalized.title, secrets),
     messages: normalized.messages.map((m) => ({ ...m, content: redactSecrets(m.content, secrets) })),
+    branches: normalized.branches?.map((branch) => ({
+      ...branch,
+      messages: branch.messages.map((m) => ({ ...m, content: redactSecrets(m.content, secrets) })),
+    })),
+    activeBranchId: normalized.activeBranchId,
     earlierMessages: normalized.earlierMessages?.map((m) => ({ ...m, content: redactSecrets(m.content, secrets) })),
     pinnedSummary: input.pinnedSummary ? redactSecrets(input.pinnedSummary.slice(0, 12_000), secrets) : undefined,
     parentSessionId: input.parentSessionId,
@@ -248,14 +292,25 @@ function stripSensitiveResumeFields(value: unknown): unknown {
 
 function boundConversation(record: StoredConversation): StoredConversation {
   let messages = record.messages
-  const fits = (candidate: StoredMessage[]) =>
-    Buffer.byteLength(JSON.stringify({ ...record, messages: candidate }, null, 2), 'utf8') <= MAX_STORED_CONVERSATION_BYTES
+  let branches = record.branches
+  const fits = (candidate: StoredMessage[], candidateBranches: StoredBranch[] | undefined = branches) =>
+    Buffer.byteLength(JSON.stringify({ ...record, messages: candidate, branches: candidateBranches }, null, 2), 'utf8') <= MAX_STORED_CONVERSATION_BYTES
   while (messages.length > 1 && !fits(messages)) messages = messages.slice(1)
   if (!fits(messages)) {
     messages = messages.map((message) => ({ ...message, content: message.content.slice(0, 4_000) }))
     while (messages.length > 1 && !fits(messages)) messages = messages.slice(1)
   }
-  return { ...record, messages }
+  if (branches && branches.length > 0 && !fits(messages, branches)) {
+    branches = branches.map((branch) => ({
+      ...branch,
+      messages: branch.messages.map((message) => ({ ...message, content: message.content.slice(0, 4_000) })),
+    }))
+    while (branches.length > 1 && !fits(messages, branches)) {
+      const dropIndex = branches.findIndex((branch) => branch.id !== record.activeBranchId)
+      branches = branches.filter((_, index) => index !== (dropIndex >= 0 ? dropIndex : 0))
+    }
+  }
+  return { ...record, messages, ...(branches ? { branches } : {}) }
 }
 
 export async function listConversations(dir: string, limit = DEFAULT_LIST_LIMIT): Promise<StoredConversation[]> {

@@ -39,7 +39,7 @@ import {
 } from '../lib/editorTabs'
 import { getEditorModel } from '../lib/editorModels'
 import type {
-  FileEntry, GitStatus, GitLogEntry, GitBranchInfo, ChatMessage, ChatSession, TerminalEntry, TerminalTab,
+  FileEntry, GitStatus, GitLogEntry, GitBranchInfo, ChatMessage, ChatBranch, ChatSession, TerminalEntry, TerminalTab,
   Settings, ProviderConfig, Panel, AgentTask, CheckpointSummary, ToolExecutionSummary, VerificationSummary, RepoIndexStatus,
 } from '../types'
 import { compactConversation, summarizeMessages } from '../lib/chatControl'
@@ -68,6 +68,49 @@ function trackAutosave(pending: Promise<void>): Promise<void> {
 
 function newSessionId() {
   return `session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function newBranchId() {
+  return `branch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function branchLabel(branches: ChatBranch[]): string {
+  return branches.length === 0 ? 'Main' : `Branch ${branches.length + 1}`
+}
+
+/** Returns the branch list with the active branch synced to the current messages. */
+function branchesWithActive(state: { branches: ChatBranch[]; activeBranchId: string | null; messages: ChatMessage[] }): ChatBranch[] {
+  const activeId = state.activeBranchId || state.branches[state.branches.length - 1]?.id || 'main'
+  if (state.branches.some((branch) => branch.id === activeId)) {
+    return state.branches.map((branch) => (branch.id === activeId ? { ...branch, messages: state.messages } : branch))
+  }
+  return [...state.branches, { id: activeId, label: branchLabel(state.branches), createdAt: state.messages[0]?.timestamp || Date.now(), messages: state.messages }]
+}
+
+/** Restores branch state for a session; legacy flat-message sessions get one Main branch. */
+function restoreBranches(
+  messages: ChatMessage[],
+  branches?: ChatBranch[],
+  activeBranchId?: string,
+): { branches: ChatBranch[]; activeBranchId: string; messages: ChatMessage[] } {
+  const list = Array.isArray(branches)
+    ? branches.filter((branch) => branch && typeof branch.id === 'string' && Array.isArray(branch.messages))
+    : []
+  if (list.length === 0) {
+    return {
+      branches: [{ id: 'main', label: 'Main', createdAt: messages[0]?.timestamp || Date.now(), messages }],
+      activeBranchId: 'main',
+      messages,
+    }
+  }
+  const activeId = activeBranchId && list.some((branch) => branch.id === activeBranchId) ? activeBranchId : list[0].id
+  const active = list.find((branch) => branch.id === activeId) || list[0]
+  return { branches: list, activeBranchId: active.id, messages: active.messages }
+}
+
+function stripContextHint(content: string): string {
+  const index = content.indexOf('\n\nAttached context:')
+  return (index >= 0 ? content.slice(0, index) : content).trim()
 }
 
 export function sessionTitle(messages: ChatMessage[]): string {
@@ -185,8 +228,13 @@ interface AppState {
 
   // Chat
   messages: ChatMessage[]
+  branches: ChatBranch[]
+  activeBranchId: string | null
   addMessage: (msg: ChatMessage) => void
   updateMessage: (id: string, updates: Partial<ChatMessage>) => void
+  editCommittedMessage: (messageId: string, content: string) => { text: string; userContent: string; userMessageId: string } | null
+  regenerateReply: (messageId: string) => { text: string; userContent: string; userMessageId: string } | null
+  switchBranch: (branchId: string) => void
   clearMessages: () => void
   chatLoading: boolean
   setChatLoading: (loading: boolean) => void
@@ -499,17 +547,25 @@ export const useStore = create<AppState>((set, get) => ({
 
   // Chat
   messages: [],
+  branches: [],
+  activeBranchId: null,
   addMessage: (msg) => {
-    set((s) => ({
-      messages: [...s.messages, msg],
-      currentSessionId: s.currentSessionId || newSessionId(),
-    }))
+    set((s) => {
+      const messages = [...s.messages, msg]
+      return {
+        messages,
+        branches: branchesWithActive({ ...s, messages }),
+        activeBranchId: s.activeBranchId || s.branches[s.branches.length - 1]?.id || 'main',
+        currentSessionId: s.currentSessionId || newSessionId(),
+      }
+    })
     get().scheduleSessionSave()
   },
   updateMessage: (id, updates) => {
-    set((s) => ({
-      messages: s.messages.map((m) => (m.id === id ? { ...m, ...updates } : m)),
-    }))
+    set((s) => {
+      const messages = s.messages.map((m) => (m.id === id ? { ...m, ...updates } : m))
+      return { messages, branches: branchesWithActive({ ...s, messages }) }
+    })
     get().scheduleSessionSave()
   },
   /** Starts a fresh chat. The previous conversation stays in history. */
@@ -583,7 +639,8 @@ export const useStore = create<AppState>((set, get) => ({
     const state = get()
     if (state.messages.length <= 6) return
     const compacted = compactConversation(state.messages, state.settings.goal, state.projectNotes, 6)
-    set({ messages: [summaryMessage(compacted.summary), ...compacted.recent], earlierMessages: compacted.earlier, pinnedSummary: compacted.summary })
+    const messages = [summaryMessage(compacted.summary), ...compacted.recent]
+    set({ messages, branches: branchesWithActive({ ...state, messages }), earlierMessages: compacted.earlier, pinnedSummary: compacted.summary })
     await get().saveSession()
   },
   forkChat: async () => {
@@ -594,7 +651,8 @@ export const useStore = create<AppState>((set, get) => ({
     const recent = source.messages.slice(-6)
     const parent = source.currentSessionId || undefined
     const id = newSessionId()
-    set({ currentSessionId: id, messages: [summaryMessage(summary), ...recent], earlierMessages: source.messages.slice(0, -6), pinnedSummary: summary, parentSessionId: parent, forkedFromMessageId: undefined, tasks: [], toolExecutions: [], latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined })
+    const nextMessages = [summaryMessage(summary), ...recent]
+    set({ currentSessionId: id, messages: nextMessages, branches: [{ id: 'main', label: 'Main', createdAt: Date.now(), messages: nextMessages }], activeBranchId: 'main', earlierMessages: source.messages.slice(0, -6), pinnedSummary: summary, parentSessionId: parent, forkedFromMessageId: undefined, tasks: [], toolExecutions: [], latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined })
     await get().saveSession()
   },
   forkFromMessage: async (messageId) => {
@@ -606,8 +664,68 @@ export const useStore = create<AppState>((set, get) => ({
     const selected = source.messages.slice(0, index + 1)
     const summary = summarizeMessages(selected, source.settings.goal, source.projectNotes)
     const recent = selected.slice(-6)
-    set({ currentSessionId: newSessionId(), messages: [summaryMessage(summary), ...recent], earlierMessages: selected.slice(0, -6), pinnedSummary: summary, parentSessionId: source.currentSessionId || undefined, forkedFromMessageId: messageId, tasks: [], toolExecutions: [], latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined })
+    const nextMessages = [summaryMessage(summary), ...recent]
+    set({ currentSessionId: newSessionId(), messages: nextMessages, branches: [{ id: 'main', label: 'Main', createdAt: Date.now(), messages: nextMessages }], activeBranchId: 'main', earlierMessages: selected.slice(0, -6), pinnedSummary: summary, parentSessionId: source.currentSessionId || undefined, forkedFromMessageId: messageId, tasks: [], toolExecutions: [], latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined })
     await get().saveSession()
+  },
+  editCommittedMessage: (messageId, content) => {
+    const state = get()
+    const index = state.messages.findIndex((message) => message.id === messageId)
+    if (index < 0) return null
+    const target = state.messages[index]
+    if (target.role !== 'user') return null
+    const clean = content.trim()
+    if (!clean) return null
+    const parentBranches = branchesWithActive(state)
+    const parentId = state.activeBranchId || parentBranches[parentBranches.length - 1]?.id || 'main'
+    const messages = [...state.messages.slice(0, index), { ...target, content: clean }]
+    const branch: ChatBranch = {
+      id: newBranchId(),
+      label: `Edit: ${clean.split('\n')[0].slice(0, 40)}`,
+      parentBranchId: parentId,
+      forkedFromMessageId: messageId,
+      createdAt: Date.now(),
+      messages,
+    }
+    set({ branches: [...parentBranches, branch], activeBranchId: branch.id, messages, streamingContent: '' })
+    get().scheduleSessionSave()
+    return { text: clean, userContent: clean, userMessageId: target.id }
+  },
+  regenerateReply: (messageId) => {
+    const state = get()
+    const index = state.messages.findIndex((message) => message.id === messageId)
+    if (index < 0) return null
+    if (state.messages[index].role !== 'assistant') return null
+    let userIndex = index - 1
+    while (userIndex >= 0 && state.messages[userIndex].role !== 'user') userIndex--
+    if (userIndex < 0) return null
+    const userMessage = state.messages[userIndex]
+    const text = stripContextHint(userMessage.content)
+    if (!text) return null
+    const parentBranches = branchesWithActive(state)
+    const parentId = state.activeBranchId || parentBranches[parentBranches.length - 1]?.id || 'main'
+    const messages = state.messages.slice(0, userIndex + 1)
+    const branch: ChatBranch = {
+      id: newBranchId(),
+      label: `Regenerate: ${text.split('\n')[0].slice(0, 40)}`,
+      parentBranchId: parentId,
+      forkedFromMessageId: messageId,
+      createdAt: Date.now(),
+      messages,
+    }
+    set({ branches: [...parentBranches, branch], activeBranchId: branch.id, messages, streamingContent: '' })
+    get().scheduleSessionSave()
+    return { text, userContent: userMessage.content, userMessageId: userMessage.id }
+  },
+  switchBranch: (branchId) => {
+    const state = get()
+    const target = state.branches.find((branch) => branch.id === branchId)
+    if (!target || state.activeBranchId === branchId) return
+    if (state.chatLoading) state.stopGeneration()
+    const branches = branchesWithActive(state)
+    const next = branches.find((branch) => branch.id === branchId) || target
+    set({ branches, activeBranchId: branchId, messages: next.messages, streamingContent: '' })
+    get().scheduleSessionSave()
   },
 
   // Tasks
@@ -682,12 +800,16 @@ export const useStore = create<AppState>((set, get) => ({
     const now = Date.now()
     const activeProvider = state.settings.providers.find((provider) => provider.id === state.settings.activeProvider)
     const summary = buildConversationSummary(messages)
+    const branches = branchesWithActive(state)
+    const activeBranchId = state.activeBranchId || branches[branches.length - 1]?.id || 'main'
     const session: ChatSession = {
       id,
       title: existing?.title || sessionTitle(messages),
       createdAt: existing?.createdAt ?? messages[0]?.timestamp ?? now,
       updatedAt: now,
       messages,
+      branches,
+      activeBranchId,
       earlierMessages: state.earlierMessages,
       pinnedSummary: state.pinnedSummary || undefined,
       parentSessionId: state.parentSessionId,
@@ -724,6 +846,8 @@ export const useStore = create<AppState>((set, get) => ({
         .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt)
         .slice(0, MAX_SESSIONS_IN_MEMORY),
       currentSessionId: id,
+      branches,
+      activeBranchId,
     })
     try {
       const result = await window.api.saveConversation({
@@ -731,6 +855,15 @@ export const useStore = create<AppState>((set, get) => ({
         title: session.title,
         createdAt: session.createdAt,
         messages: toStoredMessages(messages),
+        branches: branches.map((branch) => ({
+          id: branch.id,
+          label: branch.label,
+          parentBranchId: branch.parentBranchId,
+          forkedFromMessageId: branch.forkedFromMessageId,
+          createdAt: branch.createdAt,
+          messages: toStoredMessages(branch.messages),
+        })),
+        activeBranchId,
         earlierMessages: toStoredMessages(state.earlierMessages),
         pinnedSummary: session.pinnedSummary,
         parentSessionId: session.parentSessionId,
@@ -765,8 +898,11 @@ export const useStore = create<AppState>((set, get) => ({
     const session = get().sessions.find((s) => s.id === id)
     if (session) {
       const resume = session.resume
+      const restored = restoreBranches(session.messages, session.branches, session.activeBranchId)
       set({
-        messages: session.messages,
+        messages: restored.messages,
+        branches: restored.branches,
+        activeBranchId: restored.activeBranchId,
         earlierMessages: session.earlierMessages || [],
         pinnedSummary: session.pinnedSummary || resume?.pinnedSummary || '',
         parentSessionId: session.parentSessionId || resume?.parentSessionId,
@@ -819,7 +955,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (wasCurrent && autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
     set((s) => ({
       sessions: s.sessions.filter((x) => x.id !== id),
-      ...(wasCurrent ? { messages: [], currentSessionId: null, streamingContent: '' } : {}),
+      ...(wasCurrent ? { messages: [], currentSessionId: null, streamingContent: '', branches: [], activeBranchId: null } : {}),
     }))
     try {
       const result = await window.api.deleteConversation(id)
@@ -833,6 +969,7 @@ export const useStore = create<AppState>((set, get) => ({
     await get().flushSessionSave()
     set({
       messages: [], currentSessionId: null, streamingContent: '', tasks: [], toolExecutions: [],
+      branches: [], activeBranchId: null,
       latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined,
       sessionStats: { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
       earlierMessages: [], pinnedSummary: '', parentSessionId: undefined, forkedFromMessageId: undefined,
@@ -850,6 +987,10 @@ export const useStore = create<AppState>((set, get) => ({
         createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : updatedAt,
         updatedAt,
         messages: rec.messages,
+        branches: Array.isArray(rec.branches)
+          ? rec.branches.filter((branch): branch is ChatBranch => Boolean(branch) && typeof branch.id === 'string' && Array.isArray(branch.messages))
+          : undefined,
+        activeBranchId: typeof rec.activeBranchId === 'string' ? rec.activeBranchId : undefined,
         earlierMessages: Array.isArray(rec.earlierMessages) ? rec.earlierMessages : [],
         pinnedSummary: typeof rec.pinnedSummary === 'string' ? rec.pinnedSummary : '',
         parentSessionId: typeof rec.parentSessionId === 'string' ? rec.parentSessionId : undefined,
@@ -864,6 +1005,7 @@ export const useStore = create<AppState>((set, get) => ({
     const { messages } = get()
     const restore = options?.restoreLatest && messages.length === 0 ? sessions[0] : undefined
     const resume = restore?.resume
+    const restored = restore ? restoreBranches(restore.messages, restore.branches, restore.activeBranchId) : undefined
     const currentSettings = get().settings
     const restoredSettings = resume && (resume.workspacePath || resume.providerId || resume.checklistState) ? {
       ...currentSettings,
@@ -878,8 +1020,10 @@ export const useStore = create<AppState>((set, get) => ({
     } : currentSettings
     set({
       sessions: sessions.slice(0, MAX_SESSIONS_IN_MEMORY),
-      ...(restore ? {
-        messages: restore.messages,
+      ...(restore && restored ? {
+        messages: restored.messages,
+        branches: restored.branches,
+        activeBranchId: restored.activeBranchId,
         currentSessionId: restore.id,
         ...(resume?.workspacePath ? { workspacePath: resume.workspacePath, currentDirectory: resume.workspacePath } : {}),
         tasks: resume?.tasks || [],

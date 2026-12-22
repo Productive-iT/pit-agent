@@ -23,6 +23,7 @@ beforeEach(() => {
     workspacePath: '', selectedFile: null, openFiles: [], tasks: [], toolExecutions: [],
     projectMemory: '', latestCheckpoint: undefined, lastVerification: undefined,
     projectNotes: '', earlierMessages: [], pinnedSummary: '', parentSessionId: undefined, forkedFromMessageId: undefined,
+    branches: [], activeBranchId: null,
   })
   api.saveConversation.mockClear()
   api.deleteConversation.mockClear()
@@ -287,6 +288,108 @@ describe('hydrateSessions (startup)', () => {
     expect(state.earlierMessages).toHaveLength(4)
     expect(state.pinnedSummary).toContain('Keep the API stable')
     expect(state.earlierMessages.concat(state.messages.slice(1)).map((message) => message.id)).toEqual(['u-0', 'a-0', 'a-1', 'a-2', 'a-3', 'a-4', 'a-5', 'a-6', 'a-7', 'a-8'])
+  })
+
+  it('editing a committed user message creates a sibling branch and keeps the original path', async () => {
+    const history = [
+      user('u-1', 'First question'), assistant('a-1', 'First answer'),
+      user('u-2', 'Follow up'), assistant('a-2', 'Second answer'),
+    ]
+    useStore.setState({ messages: history, currentSessionId: 'session-edit', branches: [], activeBranchId: null })
+
+    const result = useStore.getState().editCommittedMessage('u-2', 'Edited follow up')
+
+    expect(result).toEqual({ text: 'Edited follow up', userContent: 'Edited follow up', userMessageId: 'u-2' })
+    const state = useStore.getState()
+    expect(state.branches).toHaveLength(2)
+    expect(state.messages.map((message) => message.content)).toEqual(['First question', 'First answer', 'Edited follow up'])
+    expect(state.branches[0].messages.map((message) => message.content)).toEqual(['First question', 'First answer', 'Follow up', 'Second answer'])
+    const active = state.branches.find((branch) => branch.id === state.activeBranchId)
+    expect(active?.parentBranchId).toBe('main')
+    expect(active?.forkedFromMessageId).toBe('u-2')
+    expect(active?.messages).toEqual(state.messages)
+    expect(useStore.getState().editCommittedMessage('a-1', 'Not a user message')).toBeNull()
+    expect(useStore.getState().editCommittedMessage('missing', 'Nope')).toBeNull()
+  })
+
+  it('regenerating an assistant reply creates a sibling branch for that turn', async () => {
+    const history = [
+      user('u-1', 'First'), assistant('a-1', 'Answer one'),
+      user('u-2', 'Second'), assistant('a-2', 'Answer two'),
+    ]
+    useStore.setState({
+      messages: history, currentSessionId: 'session-regen',
+      branches: [{ id: 'main', label: 'Main', createdAt: 1, messages: history }], activeBranchId: 'main',
+    })
+
+    const result = useStore.getState().regenerateReply('a-2')
+
+    expect(result).toEqual({ text: 'Second', userContent: 'Second', userMessageId: 'u-2' })
+    const state = useStore.getState()
+    expect(state.branches).toHaveLength(2)
+    expect(state.messages.map((message) => message.content)).toEqual(['First', 'Answer one', 'Second'])
+    expect(state.branches[0].messages).toHaveLength(4)
+    const active = state.branches.find((branch) => branch.id === state.activeBranchId)
+    expect(active?.parentBranchId).toBe('main')
+    expect(active?.forkedFromMessageId).toBe('a-2')
+    expect(useStore.getState().regenerateReply('u-1')).toBeNull()
+  })
+
+  it('switches branches cleanly and persists branches with the active branch', async () => {
+    const history = [
+      user('u-1', 'First'), assistant('a-1', 'Answer one'),
+      user('u-2', 'Second'), assistant('a-2', 'Answer two'),
+    ]
+    useStore.setState({
+      messages: history, currentSessionId: 'session-switch',
+      branches: [{ id: 'main', label: 'Main', createdAt: 1, messages: history }], activeBranchId: 'main',
+    })
+    useStore.getState().regenerateReply('a-2')
+    expect(useStore.getState().branches).toHaveLength(2)
+
+    useStore.getState().switchBranch('main')
+    expect(useStore.getState().activeBranchId).toBe('main')
+    expect(useStore.getState().messages.map((message) => message.content)).toEqual(['First', 'Answer one', 'Second', 'Answer two'])
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 10)
+
+    const calls = api.saveConversation.mock.calls
+    const saved = calls[calls.length - 1]?.[0]
+    expect(saved.activeBranchId).toBe('main')
+    expect(saved.branches).toHaveLength(2)
+    expect(saved.branches[0].messages).toHaveLength(4)
+    expect(saved.branches[1]).toMatchObject({ label: 'Regenerate: Second', parentBranchId: 'main', forkedFromMessageId: 'a-2' })
+  })
+
+  it('restores branches and the active branch after reload and keeps legacy flat chats working', async () => {
+    useStore.setState({
+      messages: [user('u-1', 'First'), assistant('a-1', 'Answer')], currentSessionId: 'session-saved',
+      branches: [{ id: 'main', label: 'Main', createdAt: 1, messages: [user('u-1', 'First'), assistant('a-1', 'Answer')] }], activeBranchId: 'main',
+    })
+    useStore.getState().editCommittedMessage('u-1', 'Changed')
+    const savedState = useStore.getState()
+    const savedBranches = savedState.branches
+    const savedActiveBranchId = savedState.activeBranchId
+    const savedMessages = savedState.messages
+
+    useStore.setState({ messages: [], branches: [], activeBranchId: null, sessions: [], currentSessionId: null })
+    useStore.getState().hydrateSessions([{
+      id: 'session-restored', title: 'Restored', createdAt: 1, updatedAt: 2,
+      messages: savedMessages, branches: savedBranches, activeBranchId: savedActiveBranchId,
+    }], { restoreLatest: true })
+    const restored = useStore.getState()
+    expect(restored.activeBranchId).toBe(savedActiveBranchId)
+    expect(restored.branches).toHaveLength(2)
+    expect(restored.messages.map((message) => message.content)).toEqual(['Changed'])
+
+    useStore.getState().hydrateSessions([
+      { id: 'legacy-flat', title: 'Legacy', createdAt: 1, updatedAt: 2, messages: [user('u-1', 'old question')] },
+    ], { restoreLatest: false })
+    await useStore.getState().loadSession('legacy-flat')
+    const legacy = useStore.getState()
+    expect(legacy.activeBranchId).toBe('main')
+    expect(legacy.branches).toHaveLength(1)
+    expect(legacy.branches[0]).toMatchObject({ id: 'main', label: 'Main' })
+    expect(legacy.messages[0].content).toBe('old question')
   })
 
   it('forks from the current chat without changing the parent record', async () => {

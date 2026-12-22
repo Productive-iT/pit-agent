@@ -192,12 +192,24 @@ export interface ChatMessage {
   activity?: AgentActivityRun
 }
 
+/** One conversation path inside a session. In-chat edit and regenerate add sibling branches. */
+export interface ChatBranch {
+  id: string
+  label: string
+  parentBranchId?: string
+  forkedFromMessageId?: string
+  createdAt: number
+  messages: ChatMessage[]
+}
+
 export interface ChatSession {
   id: string
   title: string
   createdAt: number
   updatedAt: number
   messages: ChatMessage[]
+  branches?: ChatBranch[]
+  activeBranchId?: string
   pinned?: boolean
   recovered?: boolean
   summary?: string

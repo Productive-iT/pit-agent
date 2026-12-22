@@ -263,6 +263,53 @@ describe('conversationStore', () => {
     expect(saved?.messages).toHaveLength(1)
   })
 
+  it('saves and restores branches with the active branch while legacy flat sessions still load', async () => {
+    await saveConversation(dir, {
+      id: 'session-branched',
+      messages: [msg('u-1', 'user', 'Edited question'), msg('a-1', 'assistant', 'Fresh answer')],
+      branches: [
+        { id: 'main', label: 'Main', createdAt: 1000, messages: [msg('u-1', 'user', 'Original'), msg('a-1', 'assistant', 'Old answer')] },
+        {
+          id: 'branch-2', label: 'Edit: Edited question', parentBranchId: 'main', forkedFromMessageId: 'u-1', createdAt: 2000,
+          messages: [msg('u-1', 'user', 'Edited question'), msg('a-1', 'assistant', 'Fresh answer')],
+        },
+      ],
+      activeBranchId: 'branch-2',
+    })
+
+    const saved = await readConversation(dir, 'session-branched')
+    expect(saved?.activeBranchId).toBe('branch-2')
+    expect(saved?.branches).toHaveLength(2)
+    expect(saved?.branches?.[0]).toMatchObject({ id: 'main', label: 'Main' })
+    expect(saved?.branches?.[1]).toMatchObject({ id: 'branch-2', parentBranchId: 'main', forkedFromMessageId: 'u-1' })
+    expect(saved?.branches?.[1].messages.map((m) => m.content)).toEqual(['Edited question', 'Fresh answer'])
+
+    const legacy = normalizeConversation({ messages: [msg('u-1', 'user', 'Legacy question')] }, 'session-legacy', 42)
+    expect(legacy?.branches).toBeUndefined()
+    expect(legacy?.activeBranchId).toBeUndefined()
+    expect(legacy?.messages[0].content).toBe('Legacy question')
+  })
+
+  it('drops invalid branches, falls back to an existing active branch, and redacts secrets inside branches', async () => {
+    const secret = 'gsk_' + 'q'.repeat(32)
+    await saveConversation(dir, {
+      id: 'session-branch-secret',
+      messages: [msg('u-1', 'user', 'main')],
+      branches: [
+        { id: 'main', label: 'Main', messages: [msg('u-1', 'user', 'main')] },
+        { id: 'branch-2', label: 'Leak', messages: [msg('u-2', 'user', `use ${secret}`)] },
+        { id: 'empty', label: 'Empty', messages: [] },
+      ],
+      activeBranchId: 'missing-branch',
+    })
+
+    const saved = await readConversation(dir, 'session-branch-secret')
+    expect(saved?.branches?.map((branch) => branch.id)).toEqual(['main', 'branch-2'])
+    expect(saved?.activeBranchId).toBe('main')
+    expect(JSON.stringify(saved?.branches)).not.toContain(secret)
+    expect(saved?.branches?.[1].messages[0].content).toContain('[redacted-key]')
+  })
+
   it('normalizeConversation drops invalid messages and returns null when nothing is left', () => {
     expect(normalizeConversation({ messages: [{ role: 'user' }] }, 'ok-id', 1)).toBeNull()
     expect(normalizeConversation(null, 'ok-id', 1)).toBeNull()

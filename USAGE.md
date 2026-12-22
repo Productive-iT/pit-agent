@@ -104,6 +104,16 @@ See [docs/PROVIDERS.md](./docs/PROVIDERS.md) for the provider categories and mor
 2. Type a message and press **Enter** (**Shift+Enter** for a new line).
 3. The response streams in. Click **⏹ Stop** to cancel the request.
 
+### Edit, regenerate, and branches
+
+- **Edit** on any sent user message changes that message and runs the request again from that point.
+- **Regenerate** on an assistant reply asks for a new reply for that turn. It does not need an error or failure.
+- Each edit or regenerate adds a sibling branch to the same chat. The earlier branch stays in the chat. Use the branch selector (`‹ 2 / 2 ›`) to switch branches.
+- **Fork from here** is different: it creates a new forked chat session in Chat History and leaves the parent chat unchanged. Use **Fork from here** to keep a separate conversation, and use **Edit** or **Regenerate** to compare versions inside one chat.
+- Branches and the active branch are saved with the chat. Older saved chats load as one Main branch.
+
+The empty chat shows four quick actions. Click **Show all suggestions** to see the rest.
+
 ### How the agent behaves
 
 The agent is prompted to act like a senior engineer:
@@ -186,6 +196,8 @@ After each batch of tool calls, the results go back to the model and it continue
 | `@path` | A file or folder in the workspace | `@src/App.tsx explain this` |
 | `@web` | Search the web | `@web latest Node.js LTS` |
 
+Type `@` to open the mention menu. The menu lists `@web` and safe workspace files and folders. Picking a file or folder attaches it as context and removes the typed `@query` text from the input. Picking `@web` puts `@web ` into the input.
+
 ---
 
 ## 5. Code Editor
@@ -241,7 +253,7 @@ Commands include panel navigation, toggling the terminal, **New Chat**, and **Go
 
 ## 10. Chat History
 
-- Chats are **saved automatically** shortly after changes and flushed periodically to `<userData>/conversations/<session-id>.json`. Each chat keeps one file and a last-known-good backup.
+- Chats are **saved automatically** shortly after changes and flushed periodically to `<userData>/conversations/<session-id>.json`. Each chat keeps one file and a last-known-good backup. In-chat branches and the active branch are saved in the same file; older files without branches still load.
   - Windows: `%APPDATA%\VD Agent\conversations`
   - macOS: `~/Library/Application Support/VD Agent/conversations`
   - Linux: `~/.config/VD Agent/conversations`
