@@ -148,6 +148,11 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('checkpoint:created', listener)
     return () => { ipcRenderer.removeListener('checkpoint:created', listener) }
   },
+  onCheckpointUpdated: (cb: (checkpoint: CheckpointSummary) => void) => {
+    const listener = (_e: unknown, checkpoint: CheckpointSummary) => cb(checkpoint)
+    ipcRenderer.on('checkpoint:updated', listener)
+    return () => { ipcRenderer.removeListener('checkpoint:updated', listener) }
+  },
 
   // ═══ Settings ══════════════════════════════════════════════════════════════════
   // API keys, providers, workspace config
@@ -263,7 +268,7 @@ contextBridge.exposeInMainWorld('api', {
   memoryClear: (scope?: 'global' | 'workspace', workspace?: string) => invokeWithTimeout('memory:clear', scope, workspace),
   workspaceRulesLoad: (workspace: string, mentions: string[] = []) => invokeWithTimeout('workspaceRules:load', workspace, mentions),
   listCheckpoints: (sessionId: string) => invokeWithTimeout('checkpoints:list', sessionId),
-  restoreCheckpoint: (sessionId: string, checkpointId: string) => invokeWithTimeout('checkpoints:restore', sessionId, checkpointId),
+  restoreCheckpoint: (sessionId: string, checkpointId: string, activeWorkspace?: string | null) => invokeWithTimeout('checkpoints:restore', sessionId, checkpointId, activeWorkspace),
 
   // Packaged-app updates with release metadata integrity checks
   updateStatus: () => invokeWithTimeout('updates:status'),
@@ -294,7 +299,7 @@ window.addEventListener('unhandledrejection', (event) => {
 })
 
 export type ConversationMessage = { id: string; role: 'user' | 'assistant' | 'system'; content: string; timestamp: number }
-export type CheckpointSummary = { id: string; sessionId: string; createdAt: number; label: string; files: string[] }
+export type CheckpointSummary = { id: string; sessionId: string; createdAt: number; label: string; files: string[]; workspace?: string; taskId?: string; status?: 'pending' | 'finalized' }
 export type UpdateStatus = { state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'current' | 'error' | 'unavailable'; message: string; version?: string; percent?: number }
 export type PrerequisiteCatalogItem = SetupDefinition
 export type PrerequisiteProgress = {
@@ -432,6 +437,7 @@ export type ElectronAPI = {
   vscodeInstallBridge: () => Promise<{ result?: string; error?: string }>
   vscodeOpenWorkspace: (workspace: string) => Promise<{ result?: string; error?: string }>
   onCheckpointCreated: (cb: (checkpoint: CheckpointSummary) => void) => () => void
+  onCheckpointUpdated: (cb: (checkpoint: CheckpointSummary) => void) => () => void
   loadSettings: () => Promise<Settings>
   saveSettings: (settings: Settings) => Promise<{ success: boolean } | { error: string }>
   ollamaModels: () => Promise<{ models: string[] } | { error: string }>
@@ -516,8 +522,8 @@ export type ElectronAPI = {
   memoryDelete: (id: string) => Promise<{ deleted: boolean }>
   memoryClear: (scope?: 'global' | 'workspace', workspace?: string) => Promise<{ cleared: number }>
   workspaceRulesLoad: (workspace: string, mentions?: string[]) => Promise<WorkspaceRules | { error: string }>
-  listCheckpoints: (sessionId: string) => Promise<Array<CheckpointSummary & { workspace: string }> | { error: string }>
-  restoreCheckpoint: (sessionId: string, checkpointId: string) => Promise<{ success: boolean; restored: string[]; removed: string[]; skipped: string[]; workspace: string } | { error: string }>
+  listCheckpoints: (sessionId: string) => Promise<CheckpointSummary[] | { error: string }>
+  restoreCheckpoint: (sessionId: string, checkpointId: string, activeWorkspace?: string | null) => Promise<{ success: boolean; restored: string[]; removed: string[]; skipped: string[]; workspace: string } | { error: string }>
   updateStatus: () => Promise<UpdateStatus>
   checkForUpdates: () => Promise<UpdateStatus>
   installUpdate: () => Promise<{ success: boolean } | { error: string }>

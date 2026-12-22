@@ -85,6 +85,7 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     vscodeInstallBridge: vi.fn().mockResolvedValue({ result: 'Installed' }),
     vscodeOpenWorkspace: vi.fn().mockResolvedValue({ result: 'Opened' }),
     onCheckpointCreated: vi.fn(() => () => {}),
+    onCheckpointUpdated: vi.fn(() => () => {}),
     loadSettings: vi.fn(),
     saveSettings: vi.fn(),
     ollamaModels: vi.fn().mockResolvedValue({ models: [] }),

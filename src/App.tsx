@@ -222,7 +222,8 @@ export default function App() {
       void useStore.getState().flushSessionSave()
       window.api.publishSharedState(buildSharedState(useStore.getState()))
     }
-    const checkpointCleanup = window.api.onCheckpointCreated((checkpoint) => useStore.getState().setLatestCheckpoint(checkpoint))
+    const checkpointCleanup = window.api.onCheckpointCreated((checkpoint) => useStore.getState().recordCheckpoint(checkpoint))
+    const checkpointUpdateCleanup = window.api.onCheckpointUpdated((checkpoint) => useStore.getState().recordCheckpoint(checkpoint))
     const indexStatusCleanup = window.api.onRepoIndexStatus((status) => setRepoIndexStatus(status))
     const trustRejectedCleanup = window.api.onWorkspaceTrustRejected?.((payload) => {
       useStore.getState().addTerminalEntry({
@@ -241,6 +242,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility)
       window.clearInterval(autosaveInterval)
       checkpointCleanup()
+      checkpointUpdateCleanup()
       indexStatusCleanup()
       trustRejectedCleanup?.()
     }

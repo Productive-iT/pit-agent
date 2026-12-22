@@ -21,7 +21,7 @@ import { geminiGenerateContentRequest } from '../geminiRequest'
 import { COMMAND_TIMEOUT_MS, formatCommandResult, resolveToolArgs } from '../toolSupport'
 import { assessToolPolicy, checkpointTargets, resolvesInsideWorkspace, shouldAutoApproveReadOnlyTool, toolApprovalDetail, type PermissionMode } from '../toolPolicy'
 import { appendAuditEvent } from '../auditLog'
-import { createCheckpoint, finalizeCheckpoint, listCheckpoints, type WorkspaceCheckpoint } from '../checkpointStore'
+import { checkpointLabel, createCheckpoint, discardCheckpoint, finalizeCheckpoint, summarizeCheckpoint, type WorkspaceCheckpoint } from '../checkpointStore'
 import { archiveOutputPaths, extractZipArchive, inspectZipArchive, type ArchiveInspection } from '../archiveStore'
 import { buildRepoIndex, buildRepoMap, findRepoUsages, goToRepoDefinition, onRepoIndexStatus, repoIndexStats, searchCode, searchRepo, startRepoIndexWatcher } from '../repoIndex'
 import { planRepoChange } from '../repoPlanner'
@@ -221,6 +221,7 @@ export function registerToolHandlers() {
   ipcMain.handle(
     'tool:execute',
     async (event, tool: { name: string; args: Record<string, any>; workspace?: string; sessionId?: string; taskId?: string; activityRunId?: string; workingMode?: 'plan' | 'build' | 'multitask' | 'ask' | 'review' | 'debug' }) => {
+      let pendingCheckpoint: WorkspaceCheckpoint | undefined
       try {
         tool.args = resolveToolArgs(tool.name, tool.args, tool.workspace)
         const policySettings = await loadToolSettings()
@@ -417,30 +418,39 @@ export function registerToolHandlers() {
           archiveInspection = await inspectZipArchive(tool.args.archive_path)
           targets = archiveOutputPaths(tool.args.output_path, archiveInspection)
         }
+        const checkpointsRoot = path.join(app.getPath('userData'), 'checkpoints')
         let checkpoint: WorkspaceCheckpoint | undefined
-        if (tool.workspace && tool.sessionId && targets.length > 0 && (await listCheckpoints(path.join(app.getPath('userData'), 'checkpoints'), tool.sessionId)).length === 0) {
-          const created = await createCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), {
+        // Store a pre-edit checkpoint before every agent file-mutating call, not only the first one.
+        if (tool.workspace && tool.sessionId && targets.length > 0) {
+          const created = await createCheckpoint(checkpointsRoot, {
             sessionId: tool.sessionId,
             workspace: tool.workspace,
-            label: `${tool.name}${tool.taskId ? ` for task ${tool.taskId}` : ''}`,
+            label: checkpointLabel(tool.name, targets, tool.workspace),
             paths: targets,
+            taskId: tool.taskId,
           })
           if (created) {
             checkpoint = created
-            event.sender.send('checkpoint:created', {
-              id: checkpoint.id,
-              sessionId: checkpoint.sessionId,
-              createdAt: checkpoint.createdAt,
-              label: checkpoint.label,
-              files: checkpoint.files.map((file) => file.relativePath),
-            })
+            pendingCheckpoint = created
+            event.sender.send('checkpoint:created', summarizeCheckpoint(created))
           }
+        }
+        const finalize = async () => {
+          if (!checkpoint) return
+          await finalizeCheckpoint(checkpointsRoot, checkpoint)
+          if (pendingCheckpoint?.id === checkpoint.id) pendingCheckpoint = undefined
+          event.sender.send('checkpoint:updated', summarizeCheckpoint(checkpoint))
+        }
+        const discard = async () => {
+          if (!checkpoint) return
+          await discardCheckpoint(checkpointsRoot, checkpoint)
+          if (pendingCheckpoint?.id === checkpoint.id) pendingCheckpoint = undefined
         }
 
         if (acceptedHunks) {
           const applied = await applyReviewHunks(acceptedHunks)
-          if ('error' in applied) return applied
-          if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+          if ('error' in applied) { await discard(); return applied }
+          await finalize()
           return { result: `Applied ${applied.applied} accepted patch hunk${applied.applied === 1 ? '' : 's'} in ${applied.files.length} file${applied.files.length === 1 ? '' : 's'}.` }
         }
         switch (tool.name) {
@@ -476,27 +486,28 @@ export function registerToolHandlers() {
           }
           case 'write_file': {
             await fs.promises.writeFile(tool.args.path, approvedContent ?? tool.args.content, 'utf-8')
-            if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+            await finalize()
             return { result: `File written: ${tool.args.path}` }
           }
           case 'edit_file': {
             const content = await fs.promises.readFile(tool.args.path, 'utf-8')
             if (!content.includes(tool.args.old_string)) {
+              await discard()
               return { error: `old_string not found in ${tool.args.path}` }
             }
             const newContent = approvedContent ?? content.replace(tool.args.old_string, tool.args.new_string)
             await fs.promises.writeFile(tool.args.path, newContent, 'utf-8')
-            if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+            await finalize()
             return { result: `Edited ${tool.args.path}: replaced ${tool.args.old_string.length} chars` }
           }
           case 'create_file': {
             await fs.promises.writeFile(tool.args.path, approvedContent ?? (tool.args.content || ''), 'utf-8')
-            if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+            await finalize()
             return { result: `Created: ${tool.args.path}` }
           }
           case 'delete_file': {
             await fs.promises.unlink(tool.args.path)
-            if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+            await finalize()
             return { result: `Deleted: ${tool.args.path}` }
           }
           case 'list_files': {
@@ -615,7 +626,7 @@ export function registerToolHandlers() {
               action: 'apply_edit',
               args: { path: tool.args.path, old_string: tool.args.old_string, new_string: tool.args.new_string },
             })
-            if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+            await finalize()
             return { result }
           }
           case 'vscode_show_diff': {
@@ -885,7 +896,7 @@ export function registerToolHandlers() {
                 results.push(`${edit.path}: ✓ edited`)
               } catch (err: any) { results.push(`${edit.path}: ✕ ${err.message}`) }
             }
-            if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+            await finalize()
             return { result: results.join('\n') }
           }
           case 'preview_edits': {
@@ -928,7 +939,7 @@ export function registerToolHandlers() {
               overwrite: tool.args.overwrite === true,
               inspection: archiveInspection,
             })
-            if (checkpoint) await finalizeCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), checkpoint)
+            await finalize()
             const shown = result.extracted.slice(0, 200)
             const omitted = result.extracted.length - shown.length
             return {
@@ -1102,6 +1113,9 @@ export function registerToolHandlers() {
             return { error: `Unknown tool: ${tool.name}` }
         }
       } catch (err: any) {
+        if (pendingCheckpoint) {
+          await discardCheckpoint(path.join(app.getPath('userData'), 'checkpoints'), pendingCheckpoint).catch(() => {})
+        }
         return { error: err.message }
       }
     }

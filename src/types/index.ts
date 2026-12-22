@@ -242,6 +242,9 @@ export interface CheckpointSummary {
   createdAt: number
   label: string
   files: string[]
+  workspace?: string
+  taskId?: string
+  status?: 'pending' | 'finalized'
 }
 
 export interface ToolExecutionSummary {

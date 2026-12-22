@@ -44,6 +44,8 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
 | #97 | Reliability | Queued shared-state replay must skip destroyed sender windows |
 
+**Pending merge:** #93 (Checkpoint and undo timeline) is implemented in the open PR and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
+
 **Overlap note:** PIT Agent already has a `Ctrl+P` file search and `Ctrl+Shift+P` command palette, and `@`-mentions for workspace files, folders, and `@web`. Issues #84 and #89 cover only the remaining work (the full editor command set and quick-open behavior for #84; symbol and git-diff context for #89). Do not duplicate what already exists.
 
 ## 1.6.0 / Next (planned desktop-agent updates)

@@ -1,7 +1,7 @@
 /** IPC for local project memory and resumable file checkpoints. */
 import { app, ipcMain } from 'electron'
 import path from 'path'
-import { listCheckpoints, restoreCheckpoint } from '../checkpointStore'
+import { listCheckpointSummaries, restoreCheckpoint } from '../checkpointStore'
 import { loadGlobalNotes, loadProjectMemory, loadProjectNotes, saveGlobalNotes, saveProjectNotes } from '../projectMemoryStore'
 import { loadWorkspaceRules } from '../workspaceRules'
 import { clearMemories, deleteMemory, exportMemories, listMemories, memoryToolDisabledReason, saveMemory, searchMemories, semanticMemoryStatus } from '../memoryStore'
@@ -76,15 +76,16 @@ export function registerWorkspaceStateHandlers() {
 
   ipcMain.handle('checkpoints:list', async (_event, sessionId: string) => {
     try {
-      return await listCheckpoints(checkpointsDir(), sessionId)
+      return await listCheckpointSummaries(checkpointsDir(), sessionId)
     } catch (err: any) {
       return { error: err?.message || String(err) }
     }
   })
 
-  ipcMain.handle('checkpoints:restore', async (_event, sessionId: string, checkpointId: string) => {
+  ipcMain.handle('checkpoints:restore', async (_event, sessionId: string, checkpointId: string, activeWorkspace?: string | null) => {
     try {
-      const restored = await restoreCheckpoint(checkpointsDir(), sessionId, checkpointId)
+      // Restore is a file mutation: the checkpoint workspace must match the active workspace (#75 guard).
+      const restored = await restoreCheckpoint(checkpointsDir(), sessionId, checkpointId, { workspace: activeWorkspace })
       return {
         success: true,
         restored: restored.restored,
