@@ -78,6 +78,35 @@ export function isStaleAfterTrustPrompt(workspaceAtStart: string, workspaceNow: 
   return !sameWorkspace(workspaceAtStart, workspaceNow)
 }
 
+/** Minimal shape of a renderer sender that can be checked before sending. */
+export type PublishSenderLike = {
+  isDestroyed?: () => boolean
+  send?: (...args: any[]) => void
+}
+
+/** True when a sender is missing or its webContents reports it is destroyed. */
+export function isSenderDestroyed(sender: PublishSenderLike | null | undefined): boolean {
+  if (!sender) return true
+  if (typeof sender.isDestroyed !== 'function') return false
+  try {
+    return sender.isDestroyed() === true
+  } catch {
+    return true
+  }
+}
+
+/** Send to a renderer only when its webContents is still alive; never throws. */
+export function sendToSender(sender: PublishSenderLike | null | undefined, channel: string, payload: unknown): boolean {
+  if (isSenderDestroyed(sender)) return false
+  if (typeof sender?.send !== 'function') return false
+  try {
+    sender.send(channel, payload)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Whether a queued shared-state publish should run after a trust prompt settles.
  * Drops pre-switch snapshots that still point at the workspace from when they were queued.
