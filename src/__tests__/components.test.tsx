@@ -417,6 +417,90 @@ describe('TaskPanel — post-run review', () => {
   })
 })
 
+describe('chat branching and composer polish', () => {
+  const api = window.api as any
+  const provider = { id: 'groq', name: 'Groq', apiKey: 'test-key', baseUrl: 'https://api.groq.com/v1', model: 'llama-3.3-70b-versatile', freeTier: true }
+
+  beforeEach(() => {
+    useStore.getState().setWorkspacePath('')
+    useStore.setState({ messages: [], branches: [], activeBranchId: null, sessions: [], currentSessionId: null, tasks: [], chatLoading: false, streamingContent: '', allFiles: [] })
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+    })
+    api.openDirectory.mockReset()
+    api.aiChat.mockReset().mockResolvedValue({ content: 'Fresh answer', model: 'llama-3.3-70b-versatile' })
+    api.saveConversation.mockResolvedValue({ success: true })
+  })
+
+  it('edits a committed message, regenerates a reply, and switches branches', async () => {
+    const history = [
+      { id: 'u-1', role: 'user' as const, content: 'First question', timestamp: 1 },
+      { id: 'a-1', role: 'assistant' as const, content: 'First answer', timestamp: 2 },
+    ]
+    useStore.setState({
+      messages: history, branches: [{ id: 'main', label: 'Main', createdAt: 1, messages: history }], activeBranchId: 'main', currentSessionId: 'session-chat',
+    })
+    render(<AgentChat />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Edit message'), { target: { value: 'Edited question' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and run' }))
+
+    expect(await screen.findByRole('group', { name: 'Chat branches' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Active branch')).toHaveTextContent('2 / 2')
+    expect(screen.getByText('Edited question')).toBeInTheDocument()
+    await waitFor(() => expect(api.aiChat).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(useStore.getState().messages.some((message) => message.content === 'Fresh answer')).toBe(true))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous branch' }))
+    expect(screen.getByLabelText('Active branch')).toHaveTextContent('1 / 2')
+    expect(screen.getByText('First question')).toBeInTheDocument()
+    expect(screen.getByText('First answer')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next branch' }))
+    expect(screen.getByLabelText('Active branch')).toHaveTextContent('2 / 2')
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate' }))
+    await waitFor(() => expect(useStore.getState().branches).toHaveLength(3))
+    expect(screen.getByLabelText('Active branch')).toHaveTextContent('3 / 3')
+    await waitFor(() => expect(api.aiChat).toHaveBeenCalledTimes(2))
+  })
+
+  it('removes the typed @query after a file pick and shows @web in the @ menu', () => {
+    useStore.getState().setWorkspacePath('C:\\work')
+    useStore.setState({ allFiles: [{ name: 'app.ts', path: 'C:\\work\\src\\app.ts', isDirectory: false }] })
+    render(<AgentChat />)
+    const input = screen.getByLabelText('Chat message input')
+
+    fireEvent.change(input, { target: { value: 'explain @ap' } })
+    fireEvent.click(screen.getByRole('menuitem', { name: /app\.ts/ }))
+    expect(input).toHaveValue('explain ')
+    expect(screen.getByLabelText('Attached context')).toHaveTextContent('app.ts')
+
+    fireEvent.change(input, { target: { value: '@we' } })
+    fireEvent.click(screen.getByRole('menuitem', { name: /@web/ }))
+    expect(input).toHaveValue('@web ')
+  })
+
+  it('wires the empty-state This PC button to the folder picker', async () => {
+    api.openDirectory.mockResolvedValue('C:\\work\\picked')
+    render(<AgentChat />)
+    fireEvent.click(screen.getByRole('button', { name: /This PC/ }))
+    await waitFor(() => expect(api.openDirectory).toHaveBeenCalled())
+    await waitFor(() => expect(useStore.getState().workspacePath).toBe('C:\\work\\picked'))
+  })
+
+  it('surfaces more quick actions on demand without cluttering the empty state', () => {
+    useStore.getState().setWorkspacePath('C:\\work')
+    render(<AgentChat />)
+    expect(screen.getByRole('button', { name: /Show git status/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Search web/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Show all 10 suggestions/ }))
+    expect(screen.getByRole('button', { name: /Search web/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Show fewer suggestions/ })).toBeInTheDocument()
+  })
+})
+
 describe('checkpoint timeline', () => {
   it('links a task review to the newest checkpoint recorded for that task', () => {
     const task: AgentTask = { id: 'task-9', title: 'Edit app', status: 'done', createdAt: 10, steps: [] }

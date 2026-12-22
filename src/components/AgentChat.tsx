@@ -128,6 +128,23 @@ function toolArgsSummary(args: Record<string, any> = {}): string {
     .join(', ')
 }
 
+const WEB_MENTION_ITEM: ComposerMenuItem = {
+  id: 'mention:web', section: 'tools', label: '@web', description: 'Search the web with web_search', icon: '🌐',
+}
+
+/** Removes the active trailing @query token so picking a menu item does not leave it in the input. */
+function stripActiveMention(value: string): string {
+  const at = value.lastIndexOf('@')
+  if (at < 0) return value
+  const head = value.slice(0, at).replace(/[ \t]+$/, '')
+  return head ? `${head} ` : ''
+}
+
+function stripContextHint(content: string): string {
+  const index = content.indexOf('\n\nAttached context:')
+  return (index >= 0 ? content.slice(0, index) : content).trim()
+}
+
 function ToolPreview({ tool, afterTool, imageData }: { tool: { name: string; args?: Record<string, any> }; afterTool?: string; imageData?: string | null }) {
   const args = tool.args || {}
   const edits = Array.isArray(args.edits) ? args.edits : []
@@ -477,6 +494,7 @@ export default function AgentChat() {
     openFiles, fileEditHistory,
     earlierMessages, pinnedSummary, parentSessionId, projectNotes, sessions,
     summarizeAndContinue, forkChat, forkFromMessage, setProjectNotes, loadSession,
+    branches, activeBranchId, editCommittedMessage, regenerateReply, switchBranch,
   } = useStore()
 
   const [input, setInput] = useState('')
@@ -498,6 +516,9 @@ export default function AgentChat() {
   const [goalEditorOpen, setGoalEditorOpen] = useState(false)
   const [goalDraft, setGoalDraft] = useState('')
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null)
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
+  const [editingDraft, setEditingDraft] = useState('')
+  const [showAllQuickActions, setShowAllQuickActions] = useState(false)
   const [pendingPlan, setPendingPlan] = useState<{ job: QueuedQuery } | null>(null)
   const [activityRuns, setActivityRuns] = useState<Map<string, AgentActivityRun>>(() => new Map())
   const activityRunsRef = useRef<Map<string, AgentActivityRun>>(new Map())
@@ -572,17 +593,25 @@ export default function AgentChat() {
       description: chatConnectors[connector.id] ? 'Enabled for this chat' : 'Enable for this chat', icon: connector.icon,
     })),
   ]
-  const contextMenuItems: ComposerMenuItem[] = buildContextMentionItems(allFiles, workspacePath, addMenuQuery)
-    .map((file) => ({
-      id: `context:${file.path}`,
-      section: 'add',
-      label: file.relativePath,
-      description: file.kind === 'rules' ? 'Workspace rules (AGENTS.md)' : file.isDirectory ? 'Workspace folder' : file.kind === 'document' ? 'Workspace document' : file.path,
-      icon: file.kind === 'rules' ? '🛡️' : file.isDirectory ? '📂' : '📄',
-      hint: file.path,
-    }))
+  const contextMenuItems: ComposerMenuItem[] = [
+    ...filterComposerItems([WEB_MENTION_ITEM], addMenuQuery),
+    ...buildContextMentionItems(allFiles, workspacePath, addMenuQuery)
+      .map((file) => ({
+        id: `context:${file.path}`,
+        section: 'add' as const,
+        label: file.relativePath,
+        description: file.kind === 'rules' ? 'Workspace rules (AGENTS.md)' : file.isDirectory ? 'Workspace folder' : file.kind === 'document' ? 'Workspace document' : file.path,
+        icon: file.kind === 'rules' ? '🛡️' : file.isDirectory ? '📂' : '📄',
+        hint: file.path,
+      })),
+  ]
   const visibleComposerItems = filterComposerItems(
-    addMenuTrigger === 'at' ? [...contextMenuItems, ...composerItems.filter((item) => item.id.startsWith('connector:'))] : composerItems,
+    addMenuTrigger === 'at'
+      ? [
+          ...contextMenuItems,
+          ...filterComposerItems(composerItems.filter((item) => item.id.startsWith('connector:')), addMenuQuery),
+        ]
+      : composerItems,
     addMenuTrigger === 'at' ? '' : addMenuQuery,
   )
 
@@ -636,6 +665,7 @@ export default function AgentChat() {
           if (!('error' in rules)) setWorkspaceRules(rules.content)
         }
       }
+      if (addMenuTrigger === 'at') setInput((value) => stripActiveMention(value))
       closeAddMenu()
       return
     }
@@ -652,6 +682,17 @@ export default function AgentChat() {
       } else if (result?.error) {
         setVoiceStatus(result.error)
       }
+      if (addMenuTrigger === 'at') setInput((value) => stripActiveMention(value))
+      closeAddMenu()
+      return
+    }
+    if (item.id === 'mention:web') {
+      setInput((value) => {
+        const base = addMenuTrigger === 'at'
+          ? stripActiveMention(value)
+          : (value.trim() ? `${value.replace(/[ \t]+$/, '')} ` : '')
+        return `${base}@web `
+      })
       closeAddMenu()
       return
     }
@@ -694,10 +735,13 @@ export default function AgentChat() {
       return
     }
     if (item.hint) {
-      setInput((value) => `${value.trim()}${value.trim() ? '\n' : ''}${item.hint}`)
+      setInput((value) => {
+        const base = addMenuTrigger === 'at' ? stripActiveMention(value) : value.trim()
+        return `${base}${base ? '\n' : ''}${item.hint}`
+      })
       closeAddMenu()
     }
-  }, [appSettings, appSettings.composerGoal, appSettings.workspaceRulesEnabled, closeAddMenu, setActivePanel, setAppSettings, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
+  }, [addMenuTrigger, appSettings, appSettings.composerGoal, appSettings.workspaceRulesEnabled, closeAddMenu, setActivePanel, setAppSettings, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
 
   const syncQueryQueue = useCallback((updater: (jobs: QueuedQuery[]) => QueuedQuery[]) => {
     const next = updater(queryQueueRef.current)
@@ -1570,6 +1614,52 @@ export default function AgentChat() {
     updateMessage(job.userMessageId, { content: `[Cancelled queued query]\n${job.userContent}` })
   }, [syncQueryQueue, updateMessage])
 
+  const chooseWorkspaceFolder = useCallback(async () => {
+    const dir = await window.api.openDirectory()
+    if (dir) setWorkspacePath(dir)
+  }, [setWorkspacePath])
+
+  const runBranchQuery = useCallback((branch: { text: string; userContent: string; userMessageId: string } | null) => {
+    if (!branch?.text.trim()) return
+    const provider = getActiveProvider()
+    if (!providerIsConfigured(provider)) {
+      addMessage({ id: `${Date.now()}-notice`, role: 'system', content: missingKeyNotice(provider?.name), timestamp: Date.now() })
+      return
+    }
+    const job: QueuedQuery = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      text: branch.text,
+      userContent: branch.userContent,
+      images: [],
+      status: 'queued',
+      createdAt: Date.now(),
+      userMessageId: branch.userMessageId,
+      planMode,
+    }
+    syncQueryQueue((jobs) => [...jobs, job])
+    setTimeout(() => pumpQueryQueue(), 0)
+  }, [addMessage, getActiveProvider, planMode, pumpQueryQueue, syncQueryQueue])
+
+  const startEditingMessage = useCallback((message: ChatMessage) => {
+    setEditingMessageId(message.id)
+    setEditingDraft(stripContextHint(message.content))
+  }, [])
+
+  const cancelEditingMessage = useCallback(() => {
+    setEditingMessageId(null)
+    setEditingDraft('')
+  }, [])
+
+  const saveEditedMessage = useCallback((messageId: string) => {
+    const branch = editCommittedMessage(messageId, editingDraft)
+    cancelEditingMessage()
+    runBranchQuery(branch)
+  }, [cancelEditingMessage, editCommittedMessage, editingDraft, runBranchQuery])
+
+  const regenerateAssistantMessage = useCallback((messageId: string) => {
+    runBranchQuery(regenerateReply(messageId))
+  }, [regenerateReply, runBranchQuery])
+
   const startVoiceInput = useCallback(() => {
     if (listening) return
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
@@ -1685,6 +1775,8 @@ export default function AgentChat() {
         { icon: '💡', label: 'What can you do?', action: 'What are your capabilities? What tools do you have access to?' },
         { icon: '🚀', label: 'Quick start', action: 'Give me a quick overview of how to use this agent effectively.' },
       ]
+  const branchIndex = Math.max(0, branches.findIndex((branch) => branch.id === activeBranchId))
+  const visibleQuickActions = showAllQuickActions ? quickActions : quickActions.slice(0, 4)
 
   return (
     <div
@@ -1728,6 +1820,17 @@ export default function AgentChat() {
           <button className="vd-icon-button" aria-label="Edit pinned project notes" title="Edit pinned project notes" onClick={() => setShowProjectNotes((open) => !open)}>📌</button>
         </div>
       </div>
+      {branches.length > 1 && (
+        <div className="vd-branch-switcher" role="group" aria-label="Chat branches" style={{
+          display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px',
+          borderBottom: '1px solid var(--border)', background: 'var(--bg-secondary)',
+        }}>
+          <button className="btn btn-sm" aria-label="Previous branch" disabled={branchIndex <= 0} onClick={() => switchBranch(branches[branchIndex - 1].id)}>‹</button>
+          <span aria-label="Active branch" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>{branchIndex + 1} / {branches.length}</span>
+          <button className="btn btn-sm" aria-label="Next branch" disabled={branchIndex >= branches.length - 1} onClick={() => switchBranch(branches[branchIndex + 1].id)}>›</button>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{branches[branchIndex]?.label}</span>
+        </div>
+      )}
       {showProjectNotes && (
         <div className="vd-pinned-notes-editor">
           <label htmlFor="vd-pinned-notes">Pinned project notes</label>
@@ -1790,7 +1893,7 @@ export default function AgentChat() {
               </div>
             )}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 12, width: '100%', maxWidth: 480 }}>
-              {quickActions.slice(0, 4).map((qa) => (
+              {visibleQuickActions.map((qa) => (
                 <button
                   key={qa.label}
                   className="btn"
@@ -1801,6 +1904,17 @@ export default function AgentChat() {
                 </button>
               ))}
             </div>
+            {quickActions.length > 4 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-expanded={showAllQuickActions}
+                onClick={() => setShowAllQuickActions((open) => !open)}
+                style={{ marginTop: 8, fontSize: 12 }}
+              >
+                {showAllQuickActions ? 'Show fewer suggestions' : `Show all ${quickActions.length} suggestions`}
+              </button>
+            )}
             <div style={{ marginTop: 16, fontSize: 11, color: 'var(--text-muted)', textAlign: 'center' }}>
               by <a href={AUTHOR_URL} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-secondary)' }}>{AUTHOR_NAME}</a>
               {' · '}
@@ -1820,6 +1934,12 @@ export default function AgentChat() {
                     {new Date(msg.timestamp).toLocaleTimeString()}
                   </span>
                   <button className="vd-message-fork" title="Create a new chat from this message" onClick={() => void forkFromMessage(msg.id)}>Fork from here</button>
+                  {msg.role === 'user' && (
+                    <button className="vd-message-edit" title="Edit this message and run a new branch in this chat" onClick={() => startEditingMessage(msg)}>Edit</button>
+                  )}
+                  {msg.role === 'assistant' && (
+                    <button className="vd-message-regenerate" title="Regenerate this reply as a new branch in this chat" onClick={() => regenerateAssistantMessage(msg.id)}>Regenerate</button>
+                  )}
                 </div>
                 <div style={{
                   padding: '10px 14px',
@@ -1829,6 +1949,21 @@ export default function AgentChat() {
                   {msg.activity && <AgentActivityPanel run={msg.activity} onOpenFile={(path) => { void openActivityFile(path) }} />}
                   {msg.role === 'assistant' ? (
                     <MarkdownContent content={msg.content} />
+                  ) : editingMessageId === msg.id ? (
+                    <div style={{ display: 'grid', gap: 6 }}>
+                      <textarea
+                        className="input"
+                        aria-label="Edit message"
+                        value={editingDraft}
+                        onChange={(event) => setEditingDraft(event.target.value)}
+                        rows={4}
+                        style={{ fontSize: 13, resize: 'vertical' }}
+                      />
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button className="btn btn-sm btn-primary" disabled={!editingDraft.trim()} onClick={() => saveEditedMessage(msg.id)}>Save and run</button>
+                        <button className="btn btn-sm" onClick={cancelEditingMessage}>Cancel</button>
+                      </div>
+                    </div>
                   ) : (
                     <div style={{ fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
                       {msg.content.split('```tool').map((part, i) => {
@@ -1998,8 +2133,8 @@ export default function AgentChat() {
         position: 'relative',
       }}>
         {messages.length === 0 && <div className="vd-empty-context-pickers">
-          <button className="vd-context-picker" onClick={async () => { const dir = await window.api.openDirectory(); if (dir) setWorkspacePath(dir) }} aria-label="Choose repository">▰ {workspacePath ? workspacePath.split(/[\\/]/).filter(Boolean).pop() : 'Choose repository'}⌄</button>
-          <button className="vd-context-picker" aria-label="Choose machine">▣ This PC⌄</button>
+          <button className="vd-context-picker" onClick={() => void chooseWorkspaceFolder()} aria-label="Choose repository">▰ {workspacePath ? workspacePath.split(/[\\/]/).filter(Boolean).pop() : 'Choose repository'}⌄</button>
+          <button className="vd-context-picker" onClick={() => void chooseWorkspaceFolder()} aria-label="Choose folder on This PC" title="Open the folder picker for this PC">▣ This PC⌄</button>
         </div>}
         {goalEditorOpen && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
