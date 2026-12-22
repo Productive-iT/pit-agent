@@ -15,19 +15,18 @@ export const MAX_PERSONAS = 30
 export const MAX_PERSONA_NAME_CHARS = 60
 export const MAX_PERSONA_INSTRUCTIONS_CHARS = 4_000
 
-/** Trimmed persona record, or null when the id or name is missing. */
-export function sanitizePersona(value: unknown): Persona | null {
+/** Trimmed persona, or null when the id, name, or instructions are blank. */
+function sanitizePersona(value: unknown): Persona | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Record<string, unknown>
   const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : ''
   const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, MAX_PERSONA_NAME_CHARS) : ''
-  if (!id || !name) return null
   const instructions = typeof raw.instructions === 'string' ? raw.instructions.trim().slice(0, MAX_PERSONA_INSTRUCTIONS_CHARS) : ''
+  if (!id || !name || !instructions) return null
   return { id, name, instructions }
 }
 
-/** Valid persona list with duplicate ids dropped and the count capped. */
-export function normalizePersonas(value: unknown): Persona[] {
+function normalizePersonas(value: unknown): Persona[] {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
   const personas: Persona[] = []
@@ -41,25 +40,12 @@ export function normalizePersonas(value: unknown): Persona[] {
   return personas
 }
 
-/** Keep the selected id only when it points at a stored persona. */
-export function normalizeActivePersonaId(value: unknown, personas: Persona[]): string {
-  const id = typeof value === 'string' ? value.trim() : ''
-  return id && personas.some((persona) => persona.id === id) ? id : ''
-}
-
+/** Valid personas plus the active id only when it points at one of them. */
 export function normalizePersonaSettings(settings: { personas?: unknown; activePersonaId?: unknown } = {}) {
   const personas = normalizePersonas(settings.personas)
+  const id = typeof settings.activePersonaId === 'string' ? settings.activePersonaId.trim() : ''
   return {
     personas,
-    activePersonaId: normalizeActivePersonaId(settings.activePersonaId, personas),
+    activePersonaId: id && personas.some((persona) => persona.id === id) ? id : '',
   }
-}
-
-/** The persona that changes the system prompt, or null when personas are off or instructions are blank. */
-export function resolveActivePersona(settings: { personas?: unknown; activePersonaId?: unknown }): Persona | null {
-  const personas = normalizePersonas(settings.personas)
-  const id = normalizeActivePersonaId(settings.activePersonaId, personas)
-  if (!id) return null
-  const persona = personas.find((item) => item.id === id)
-  return persona && persona.instructions.trim() ? persona : null
 }

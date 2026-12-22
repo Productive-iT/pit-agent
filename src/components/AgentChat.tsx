@@ -62,7 +62,7 @@ import {
 } from '../lib/composerAddMenu'
 import { buildContextMentionItems } from '../lib/contextMentions'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
-import { normalizePersonas, resolveActivePersona } from '../lib/personas'
+import { normalizePersonaSettings } from '../lib/personas'
 import { commandsFromPackageJson, runBoundedVerificationLoop } from '../lib/verificationLoop'
 
 type ChatOutcome =
@@ -571,8 +571,8 @@ export default function AgentChat() {
 
   const { allFiles, newChat, currentSessionId, setActivePanel,
     planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules, setWorkspaceRules } = useStore()
-  const availablePersonas = normalizePersonas(appSettings.personas)
-  const activePersona = resolveActivePersona(appSettings)
+  const { personas: availablePersonas, activePersonaId } = normalizePersonaSettings(appSettings)
+  const activePersona = availablePersonas.find((persona) => persona.id === activePersonaId) || null
   const activeProvider = settings.providers.find((p) => p.id === settings.activeProvider)
   const selectedModel = modelOverride || activeProvider?.model
   const contextTokens = estimateTokens([...messages, ...(input ? [{ content: input }] : [])])
@@ -2190,7 +2190,7 @@ export default function AgentChat() {
           />
           <WorkingModeSelector settings={appSettings} onChange={(next) => { setPlanMode(next.planMode === true); setAppSettings(next); void window.api.saveSettings(next) }} />
           {availablePersonas.length > 0 && <div className="vd-composer-optional">
-            <select className="vd-composer-select" value={activePersona?.id || ''} onChange={(event) => { const next = { ...appSettings, activePersonaId: event.target.value }; setAppSettings(next); void window.api.saveSettings(next) }} aria-label="Active chat persona" title="Persona added on top of the base prompt and rules">
+            <select className="vd-composer-select" value={activePersonaId} onChange={(event) => { const next = { ...appSettings, activePersonaId: event.target.value }; setAppSettings(next); void window.api.saveSettings(next) }} aria-label="Active chat persona" title="Persona added on top of the base prompt and rules">
               <option value="">Persona: Off</option>
               {availablePersonas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
             </select>

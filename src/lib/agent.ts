@@ -197,7 +197,7 @@ export function buildContext({
   return parts.join('\n\n')
 }
 
-export type PersonaPrompt = { name?: string; instructions?: string }
+type PersonaPrompt = { name?: string; instructions?: string }
 
 export function buildSystemPrompt(opts: { planMode: boolean; context: string; customRules?: string; responseEffort?: 'low' | 'medium' | 'high'; strictGrounding?: boolean; persona?: PersonaPrompt | null }): string {
   const modeLine = opts.planMode

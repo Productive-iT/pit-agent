@@ -10,7 +10,7 @@ import type { McpServerConfig, Persona, RepoMcpConfigStatus, Settings, TeamPrese
 import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL, supportDonateHref } from '../lib/brand'
 import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
-import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, normalizeActivePersonaId, normalizePersonas } from '../lib/personas'
+import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, normalizePersonaSettings } from '../lib/personas'
 import { SETTINGS_PAGES, searchSettings, type SettingsPage, type SettingsSearchItem } from '../lib/settingsNavigation'
 import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
 import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
@@ -104,8 +104,7 @@ export default function SettingsPanel() {
       return true
     } catch { setMessage('Could not save settings.'); return false }
   }
-  const personas = normalizePersonas(settings.personas)
-  const activePersonaId = normalizeActivePersonaId(settings.activePersonaId, personas)
+  const { personas, activePersonaId } = normalizePersonaSettings(settings)
   const savePersonaDraft = async () => {
     const name = personaDraft.name.trim().slice(0, MAX_PERSONA_NAME_CHARS)
     const instructions = personaDraft.instructions.trim().slice(0, MAX_PERSONA_INSTRUCTIONS_CHARS)
@@ -324,7 +323,7 @@ export default function SettingsPanel() {
     {personas.length === 0
       ? <p className="pit-settings-empty">No personas yet. Create one below.</p>
       : personas.map((persona) => <div className="pit-settings-row" key={persona.id}>
-        <div className="pit-settings-row-copy"><strong>{persona.name}{persona.id === activePersonaId ? ' · Active' : ''}</strong><span>{persona.instructions || 'No instructions yet.'}</span></div>
+        <div className="pit-settings-row-copy"><strong>{persona.name}{persona.id === activePersonaId ? ' · Active' : ''}</strong><span>{persona.instructions}</span></div>
         <div className="pit-settings-control">
           <button onClick={() => setPersonaDraft({ id: persona.id, name: persona.name, instructions: persona.instructions })}>Edit persona</button>
           <button onClick={() => { void deletePersona(persona.id) }}>Delete persona</button>

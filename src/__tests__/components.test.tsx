@@ -527,6 +527,33 @@ describe('chat branching and composer polish', () => {
     fireEvent.change(selector, { target: { value: 'persona-risk' } })
     expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
   })
+
+  it('shows the composer persona selector as Off when the active id is unknown or points at a blank persona', () => {
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [
+        { id: 'blank', name: 'Blank', instructions: '   ' },
+        { id: 'valid', name: 'Writer', instructions: 'Use short sentences.' },
+      ],
+      activePersonaId: 'blank',
+    })
+    render(<AgentChat />)
+    const selector = screen.getByRole('combobox', { name: 'Active chat persona' })
+    expect(selector).toHaveValue('')
+    expect(selector).toHaveDisplayValue('Persona: Off')
+    expect(screen.queryByRole('option', { name: 'Blank' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear active persona' })).not.toBeInTheDocument()
+
+    fireEvent.change(selector, { target: { value: 'valid' } })
+    expect(useStore.getState().settings.activePersonaId).toBe('valid')
+    expect(selector).toHaveValue('valid')
+    expect(screen.getByRole('button', { name: 'Clear active persona' })).toBeInTheDocument()
+
+    act(() => { useStore.getState().setSettings({ ...useStore.getState().settings, activePersonaId: 'missing' }) })
+    expect(selector).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Clear active persona' })).not.toBeInTheDocument()
+  })
 })
 
 describe('checkpoint timeline', () => {
