@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useStore } from '../store'
 import SettingsPanel from './SettingsPanel'
+import { PERSONA_OFF_ID } from '../lib/personas'
 
 beforeEach(() => {
   useStore.getState().setSettings({
@@ -18,6 +19,7 @@ beforeEach(() => {
     mcp: { enabled: false, servers: [] },
     personas: [],
     activePersonaId: '',
+    workspacePersonas: {},
   })
   vi.mocked(window.api.saveSettings).mockReset().mockResolvedValue({ success: true })
 })
@@ -103,9 +105,10 @@ describe('Settings navigation and persistence', () => {
     expect(useStore.getState().settings.activePersonaId).toBe('')
     const id = useStore.getState().settings.personas![0].id
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Active persona' }), { target: { value: id } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Default persona' }), { target: { value: id } })
     await waitFor(() => expect(useStore.getState().settings.activePersonaId).toBe(id))
-    fireEvent.click(screen.getByRole('button', { name: 'Clear persona' }))
+    expect(screen.getByText('Security reviewer · Default')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear default persona' }))
     await waitFor(() => expect(useStore.getState().settings.activePersonaId).toBe(''))
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit persona' }))
@@ -116,5 +119,34 @@ describe('Settings navigation and persistence', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete persona' }))
     await waitFor(() => expect(useStore.getState().settings.personas).toEqual([]))
     expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ personas: [], activePersonaId: '' }))
+  })
+
+  it('binds a workspace persona over the global default and clears it back to the default', async () => {
+    useStore.getState().setWorkspacePath('C:/repo')
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      personas: [
+        { id: 'p-global', name: 'Global brief', instructions: 'Be brief.' },
+        { id: 'p-workspace', name: 'Test focus', instructions: 'Check tests first.' },
+      ],
+      activePersonaId: 'p-global',
+      workspacePersonas: {},
+    })
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Context & Rules' }))
+    const select = screen.getByRole('combobox', { name: 'Workspace persona' })
+    expect(select).not.toBeDisabled()
+    expect(select).toHaveValue('')
+
+    fireEvent.change(select, { target: { value: 'p-workspace' } })
+    await waitFor(() => expect(useStore.getState().settings.workspacePersonas).toEqual({ 'c:/repo': 'p-workspace' }))
+    expect(screen.getByText('Global brief · Default')).toBeInTheDocument()
+    expect(screen.getByText('Test focus · Workspace')).toBeInTheDocument()
+    expect(useStore.getState().settings.activePersonaId).toBe('p-global')
+
+    fireEvent.change(select, { target: { value: PERSONA_OFF_ID } })
+    await waitFor(() => expect(useStore.getState().settings.workspacePersonas).toEqual({ 'c:/repo': PERSONA_OFF_ID }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear workspace persona' }))
+    await waitFor(() => expect(useStore.getState().settings.workspacePersonas).toEqual({}))
   })
 })

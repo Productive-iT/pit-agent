@@ -53,6 +53,8 @@ export interface StoredConversation {
   parentSessionId?: string
   forkedFromMessageId?: string
   pinned?: boolean
+  /** Persona chosen for this chat; empty follows the workspace or global default. */
+  personaId?: string
   summary?: string
   resume?: Record<string, unknown>
 }
@@ -176,6 +178,7 @@ export function normalizeConversation(raw: unknown, id: string, fallbackTime: nu
     parentSessionId: isValidSessionId(data.parentSessionId) ? data.parentSessionId : undefined,
     forkedFromMessageId: typeof data.forkedFromMessageId === 'string' ? data.forkedFromMessageId.slice(0, 120) : undefined,
     pinned: data.pinned === true,
+    personaId: typeof data.personaId === 'string' && data.personaId.trim() ? data.personaId.trim().slice(0, 80) : undefined,
     summary: typeof data.summary === 'string' ? data.summary.slice(0, 12_000) : undefined,
     resume: data.resume && typeof data.resume === 'object' && !Array.isArray(data.resume)
       ? data.resume as Record<string, unknown>
@@ -201,6 +204,7 @@ export async function saveConversation(
     parentSessionId?: string
     forkedFromMessageId?: string
     pinned?: boolean
+    personaId?: string
     summary?: string
     resume?: Record<string, unknown>
   },

@@ -62,7 +62,7 @@ import {
 } from '../lib/composerAddMenu'
 import { buildContextMentionItems } from '../lib/contextMentions'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
-import { normalizePersonaSettings } from '../lib/personas'
+import { PERSONA_OFF_ID, normalizePersonaSettings, resolveChatPersona } from '../lib/personas'
 import { commandsFromPackageJson, runBoundedVerificationLoop } from '../lib/verificationLoop'
 
 type ChatOutcome =
@@ -494,7 +494,7 @@ export default function AgentChat() {
     toolExecutions, tasks,
     openFiles, fileEditHistory,
     earlierMessages, pinnedSummary, parentSessionId, projectNotes, sessions,
-    summarizeAndContinue, forkChat, forkFromMessage, setProjectNotes, loadSession,
+    summarizeAndContinue, forkChat, forkFromMessage, setProjectNotes, loadSession, chatPersonaId, setChatPersona,
     branches, activeBranchId, editCommittedMessage, regenerateReply, switchBranch,
   } = useStore()
 
@@ -530,6 +530,7 @@ export default function AgentChat() {
   const queryQueueRef = useRef<QueuedQuery[]>([])
   const activeQueriesRef = useRef(0)
   const pumpingQueueRef = useRef(false)
+  const runQueuedQueryRef = useRef<((job: QueuedQuery) => Promise<void>) | null>(null)
   const voiceDraftBaseRef = useRef('')
 
   const applyActivityEvent = useCallback((event: AgentActivityEvent) => {
@@ -571,8 +572,10 @@ export default function AgentChat() {
 
   const { allFiles, newChat, currentSessionId, setActivePanel,
     planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules, setWorkspaceRules } = useStore()
-  const { personas: availablePersonas, activePersonaId } = normalizePersonaSettings(appSettings)
-  const activePersona = availablePersonas.find((persona) => persona.id === activePersonaId) || null
+  const { personas: availablePersonas } = normalizePersonaSettings(appSettings)
+  const defaultPersona = resolveChatPersona(appSettings, workspacePath, '')
+  const activePersona = resolveChatPersona(appSettings, workspacePath, chatPersonaId)
+  const chatPersonaValue = chatPersonaId === PERSONA_OFF_ID || availablePersonas.some((persona) => persona.id === chatPersonaId) ? chatPersonaId : ''
   const activeProvider = settings.providers.find((p) => p.id === settings.activeProvider)
   const selectedModel = modelOverride || activeProvider?.model
   const contextTokens = estimateTokens([...messages, ...(input ? [{ content: input }] : [])])
@@ -1487,7 +1490,8 @@ export default function AgentChat() {
       if (!outcome) return
       addTokens(0, Math.ceil(outcome.content.length / 4))
     }
-  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.personas, appSettings.activePersonaId, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
+  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.personas, appSettings.activePersonaId, appSettings.workspacePersonas, chatPersonaId, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
+  runQueuedQueryRef.current = runQueuedQuery
 
   const pumpQueryQueue = useCallback(() => {
     if (pumpingQueueRef.current) return
@@ -1495,11 +1499,12 @@ export default function AgentChat() {
     try {
       while (queryQueueRef.current.filter((job) => job.status === 'running').length < MAX_ACTIVE_QUERIES) {
         const next = queryQueueRef.current.find((job) => job.status === 'queued')
-        if (!next) break
+        const runner = runQueuedQueryRef.current
+        if (!next || !runner) break
         activeQueriesRef.current = queryQueueRef.current.filter((job) => job.status === 'running').length + 1
         setChatLoading(true)
         updateQueuedQuery(next.id, { status: 'running' })
-        void runQueuedQuery({ ...next, status: 'running' })
+        void runner({ ...next, status: 'running' })
           .catch((error) => {
             updateQueuedQuery(next.id, { status: 'error' })
             addMessage({
@@ -1518,7 +1523,7 @@ export default function AgentChat() {
     } finally {
       pumpingQueueRef.current = false
     }
-  }, [addMessage, runQueuedQuery, setChatLoading, updateQueuedQuery])
+  }, [addMessage, setChatLoading, updateQueuedQuery])
 
   const approvePendingPlan = useCallback(() => {
     const pending = pendingPlan
@@ -2190,12 +2195,13 @@ export default function AgentChat() {
           />
           <WorkingModeSelector settings={appSettings} onChange={(next) => { setPlanMode(next.planMode === true); setAppSettings(next); void window.api.saveSettings(next) }} />
           {availablePersonas.length > 0 && <div className="vd-composer-optional">
-            <select className="vd-composer-select" value={activePersonaId} onChange={(event) => { const next = { ...appSettings, activePersonaId: event.target.value }; setAppSettings(next); void window.api.saveSettings(next) }} aria-label="Active chat persona" title="Persona added on top of the base prompt and rules">
-              <option value="">Persona: Off</option>
+            <select className="vd-composer-select" value={chatPersonaValue} onChange={(event) => setChatPersona(event.target.value)} aria-label="Active chat persona" title="Persona for this chat; added on top of the base prompt and rules">
+              <option value="">Default ({defaultPersona?.name || 'Off'})</option>
               {availablePersonas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
+              {defaultPersona && <option value={PERSONA_OFF_ID}>No persona</option>}
             </select>
           </div>}
-          {activePersona && <button className="btn btn-sm" aria-label="Clear active persona" title={`Clear persona ${activePersona.name}`} onClick={() => { const next = { ...appSettings, activePersonaId: '' }; setAppSettings(next); void window.api.saveSettings(next) }}>× Persona</button>}
+          {chatPersonaValue && <button className="btn btn-sm" aria-label="Clear chat persona" title="Use the default persona for this chat" onClick={() => setChatPersona('')}>× Persona</button>}
           <div className="vd-composer-optional">
             <select className="vd-composer-select" value={appSettings.teamMode || 'auto'} onChange={(event) => { const next = { ...appSettings, teamMode: event.target.value as 'off' | 'auto' | 'always' }; setAppSettings(next); void window.api.saveSettings(next) }} aria-label="Agent environment" title="Choose normal, smart, or agentic execution">
               <option value="off">Normal</option><option value="auto">Smart</option><option value="always">Agentic</option>

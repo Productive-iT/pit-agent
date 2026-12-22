@@ -14,6 +14,9 @@ import type { Persona } from '../types'
 export const MAX_PERSONAS = 30
 export const MAX_PERSONA_NAME_CHARS = 60
 export const MAX_PERSONA_INSTRUCTIONS_CHARS = 4_000
+export const MAX_PERSONA_WORKSPACES = 100
+/** Stored value that turns personas off for one chat or workspace when a default exists. */
+export const PERSONA_OFF_ID = '__off__'
 
 /** Trimmed persona, or null when the id, name, or instructions are blank. */
 function sanitizePersona(value: unknown): Persona | null {
@@ -22,7 +25,7 @@ function sanitizePersona(value: unknown): Persona | null {
   const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : ''
   const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, MAX_PERSONA_NAME_CHARS) : ''
   const instructions = typeof raw.instructions === 'string' ? raw.instructions.trim().slice(0, MAX_PERSONA_INSTRUCTIONS_CHARS) : ''
-  if (!id || !name || !instructions) return null
+  if (!id || !name || !instructions || id === PERSONA_OFF_ID) return null
   return { id, name, instructions }
 }
 
@@ -40,14 +43,57 @@ function normalizePersonas(value: unknown): Persona[] {
   return personas
 }
 
-/** Valid personas plus the active id only when it points at one of them. */
-export function normalizePersonaSettings(settings: { personas?: unknown; activePersonaId?: unknown } = {}) {
+/** Stable lookup key for a workspace path: slashes unified, Windows paths lowercased. */
+export function workspacePersonaKey(workspacePath: string): string {
+  const unified = workspacePath.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^[A-Za-z]:\//.test(unified) ? unified.toLowerCase() : unified
+}
+
+function normalizeWorkspacePersonas(value: unknown, personas: Persona[]): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const validIds = new Set(personas.map((persona) => persona.id))
+  const entries = Object.entries(value as Record<string, unknown>).flatMap(([workspace, name]) => {
+    const key = workspacePersonaKey(workspace)
+    const id = typeof name === 'string' ? name.trim() : ''
+    if (!key || (!validIds.has(id) && id !== PERSONA_OFF_ID)) return []
+    return [[key, id] as const]
+  })
+  return Object.fromEntries(entries.slice(0, MAX_PERSONA_WORKSPACES))
+}
+
+/** Valid personas plus the active and workspace ids only when they point at one of them. */
+export function normalizePersonaSettings(settings: { personas?: unknown; activePersonaId?: unknown; workspacePersonas?: unknown } = {}) {
   const personas = normalizePersonas(settings.personas)
   const id = typeof settings.activePersonaId === 'string' ? settings.activePersonaId.trim() : ''
   return {
     personas,
     activePersonaId: id && personas.some((persona) => persona.id === id) ? id : '',
+    workspacePersonas: normalizeWorkspacePersonas(settings.workspacePersonas, personas),
   }
+}
+
+function findPersona(personas: Persona[], id: unknown): Persona | undefined {
+  const clean = typeof id === 'string' ? id.trim() : ''
+  return clean ? personas.find((persona) => persona.id === clean) : undefined
+}
+
+/**
+ * Persona for one chat. The chat choice wins, then the workspace default, then
+ * the global default. A chat or workspace can also turn personas off explicitly.
+ */
+export function resolveChatPersona(
+  settings: { personas?: unknown; activePersonaId?: unknown; workspacePersonas?: unknown } = {},
+  workspacePath?: string | null,
+  chatPersonaId?: string | null,
+): Persona | null {
+  const { personas, activePersonaId, workspacePersonas } = normalizePersonaSettings(settings)
+  const chat = typeof chatPersonaId === 'string' ? chatPersonaId.trim() : ''
+  if (chat === PERSONA_OFF_ID) return null
+  const chatPersona = findPersona(personas, chat)
+  if (chatPersona) return chatPersona
+  const workspace = workspacePath ? workspacePersonas[workspacePersonaKey(workspacePath)] : undefined
+  if (workspace === PERSONA_OFF_ID) return null
+  return findPersona(personas, workspace) || findPersona(personas, activePersonaId) || null
 }
 
 export type PersonaPrompt = { name?: string; instructions?: string }

@@ -19,7 +19,7 @@ const assistant = (id: string, content: string): ChatMessage => ({ id, role: 'as
 beforeEach(() => {
   vi.useFakeTimers()
   useStore.setState({
-    messages: [], sessions: [], currentSessionId: null, chatLoading: false,
+    messages: [], sessions: [], currentSessionId: null, chatPersonaId: '', chatLoading: false,
     workspacePath: '', selectedFile: null, openFiles: [], tasks: [], toolExecutions: [],
     projectMemory: '', latestCheckpoint: undefined, lastVerification: undefined,
     projectNotes: '', earlierMessages: [], pinnedSummary: '', parentSessionId: undefined, forkedFromMessageId: undefined,
@@ -189,6 +189,47 @@ describe('new chat, load, delete', () => {
     expect(useStore.getState().currentSessionId).toBeNull()
     await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 10)
     expect(api.saveConversation).not.toHaveBeenCalled()
+  })
+})
+
+describe('per-chat persona binding', () => {
+  it('saves the chat persona on one session without changing the default or other chats', async () => {
+    const personas = [
+      { id: 'p-default', name: 'Risk reviewer', instructions: 'Lead with risk.' },
+      { id: 'p-chat', name: 'Writer', instructions: 'Use short sentences.' },
+    ]
+    useStore.getState().setSettings({ ...useStore.getState().settings, personas, activePersonaId: 'p-default', workspacePersonas: {} })
+    useStore.getState().addMessage(user('1', 'First chat'))
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 10)
+    useStore.getState().setChatPersona('p-chat')
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 10)
+
+    const firstId = useStore.getState().currentSessionId!
+    const lastCall = api.saveConversation.mock.calls[api.saveConversation.mock.calls.length - 1][0]
+    expect(lastCall.personaId).toBe('p-chat')
+    expect(useStore.getState().sessions.find((session) => session.id === firstId)?.personaId).toBe('p-chat')
+    expect(useStore.getState().settings.activePersonaId).toBe('p-default')
+
+    await useStore.getState().newChat()
+    expect(useStore.getState().chatPersonaId).toBe('')
+    useStore.getState().addMessage(user('2', 'Second chat'))
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 10)
+    const secondCall = api.saveConversation.mock.calls[api.saveConversation.mock.calls.length - 1][0]
+    expect(secondCall.personaId).toBeUndefined()
+    expect(useStore.getState().settings.activePersonaId).toBe('p-default')
+
+    await useStore.getState().loadSession(firstId)
+    expect(useStore.getState().currentSessionId).toBe(firstId)
+    expect(useStore.getState().chatPersonaId).toBe('p-chat')
+  })
+
+  it('restores the chat persona from hydrated sessions', () => {
+    useStore.getState().hydrateSessions([
+      { id: 'with-persona', title: 'With persona', createdAt: 1, updatedAt: 2, messages: [user('1', 'q')], personaId: 'p-chat' },
+      { id: 'plain', title: 'Plain', createdAt: 1, updatedAt: 1, messages: [user('1', 'q')] },
+    ], { restoreLatest: true })
+    expect(useStore.getState().chatPersonaId).toBe('p-chat')
+    expect(useStore.getState().sessions.find((session) => session.id === 'plain')?.personaId).toBeUndefined()
   })
 })
 

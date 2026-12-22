@@ -21,7 +21,7 @@ vi.mock('../browserTool', () => ({ closeBrowserSessions: vi.fn() }))
 
 import { registerSettingsHandlers } from '../handlers/settings'
 import { setActiveWorkspaceRegistry } from '../lib/workspaceRegistry'
-import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS } from '../../src/lib/personas'
+import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, PERSONA_OFF_ID } from '../../src/lib/personas'
 
 function rawPersonas() {
   return [
@@ -102,5 +102,30 @@ describe('settings IPC persona normalization', () => {
     const loaded = await load(null)
     expect(loaded.personas).toEqual([{ id: 'p1', name: 'Reviewer', instructions: 'Lead with risk.' }])
     expect(loaded.activePersonaId).toBe('p1')
+  })
+
+  it('normalizes per-workspace persona bindings on save and load', async () => {
+    const personas = [{ id: 'p1', name: 'Reviewer', instructions: 'Lead with risk.' }]
+    const save = mocks.handlers.get('settings:save')!
+    const raw = {
+      ' C:/repo ': 'p1',
+      'C:/off': PERSONA_OFF_ID,
+      'C:/missing': 'missing',
+      'C:/blank': '',
+      '  ': 'p1',
+    }
+    expect(await save(null, { providers: [], workspacePath: '', personas, activePersonaId: '', workspacePersonas: raw })).toEqual({ success: true })
+    const saved = JSON.parse(mocks.write.mock.calls[0][1])
+    expect(saved.workspacePersonas).toEqual({ 'c:/repo': 'p1', 'c:/off': PERSONA_OFF_ID })
+
+    mocks.read.mockResolvedValueOnce(JSON.stringify({
+      providers: [],
+      personas,
+      activePersonaId: '',
+      workspacePersonas: { 'C:/repo': 'p1', 'C:\\named': PERSONA_OFF_ID, 'C:/bad': 'missing' },
+    }))
+    const load = mocks.handlers.get('settings:load')!
+    const loaded = await load(null)
+    expect(loaded.workspacePersonas).toEqual({ 'c:/repo': 'p1', 'c:/named': PERSONA_OFF_ID })
   })
 })

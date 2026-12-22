@@ -10,7 +10,7 @@ import type { McpServerConfig, Persona, RepoMcpConfigStatus, Settings, TeamPrese
 import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL, supportDonateHref } from '../lib/brand'
 import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
-import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, normalizePersonaSettings } from '../lib/personas'
+import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, PERSONA_OFF_ID, normalizePersonaSettings, workspacePersonaKey } from '../lib/personas'
 import { SETTINGS_PAGES, searchSettings, type SettingsPage, type SettingsSearchItem } from '../lib/settingsNavigation'
 import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
 import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
@@ -104,7 +104,17 @@ export default function SettingsPanel() {
       return true
     } catch { setMessage('Could not save settings.'); return false }
   }
-  const { personas, activePersonaId } = normalizePersonaSettings(settings)
+  const { personas, activePersonaId, workspacePersonas } = normalizePersonaSettings(settings)
+  const workspaceKey = workspacePersonaKey(workspacePath)
+  const workspacePersonaId = workspaceKey ? workspacePersonas[workspaceKey] || '' : ''
+  const saveWorkspacePersona = async (personaId: string) => {
+    const key = workspaceKey
+    if (!key) return
+    const next = { ...workspacePersonas }
+    if (personaId) next[key] = personaId
+    else delete next[key]
+    await save({ workspacePersonas: next })
+  }
   const savePersonaDraft = async () => {
     const name = personaDraft.name.trim().slice(0, MAX_PERSONA_NAME_CHARS)
     const instructions = personaDraft.instructions.trim().slice(0, MAX_PERSONA_INSTRUCTIONS_CHARS)
@@ -118,7 +128,8 @@ export default function SettingsPanel() {
     if (await save({ personas: nextPersonas })) setPersonaDraft({ id: '', name: '', instructions: '' })
   }
   const deletePersona = async (id: string) => {
-    await save({ personas: personas.filter((persona) => persona.id !== id), activePersonaId: activePersonaId === id ? '' : activePersonaId })
+    const nextWorkspacePersonas = Object.fromEntries(Object.entries(workspacePersonas).filter(([, personaId]) => personaId !== id))
+    await save({ personas: personas.filter((persona) => persona.id !== id), activePersonaId: activePersonaId === id ? '' : activePersonaId, workspacePersonas: nextWorkspacePersonas })
     if (personaDraft.id === id) setPersonaDraft({ id: '', name: '', instructions: '' })
   }
   const connectorPage = !query && page === 'Connectors' ? <>
@@ -211,7 +222,8 @@ export default function SettingsPanel() {
   addRow(rows, 'Tools & Approvals', 'Protection', 'Outside-workspace protection', 'Mutations outside the open workspace are blocked by the desktop process.', <span>Always on</span>)
   for (const { key, label, detail } of DATA_TOOL_SETTINGS) addRow(rows, 'Tools & Approvals', 'Data tools', label, detail, toggle(key, label))
 
-  addRow(rows, 'Context & Rules', 'Rules', 'Active persona', 'Compose a named persona on top of the base prompt, safety rules, workspace grounding, AGENTS.md, and custom rules. Off by default.', <div className="pit-settings-inline-actions"><select aria-label="Active persona" value={activePersonaId} onChange={(event) => { void save({ activePersonaId: event.target.value }) }}><option value="">Off</option>{personas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}</select><button disabled={!activePersonaId} onClick={() => { void save({ activePersonaId: '' }) }}>Clear persona</button></div>)
+  addRow(rows, 'Context & Rules', 'Rules', 'Default persona', 'Global default for chats in every workspace. A chat or workspace can pick its own persona. Off by default.', <div className="pit-settings-inline-actions"><select aria-label="Default persona" value={activePersonaId} onChange={(event) => { void save({ activePersonaId: event.target.value }) }}><option value="">Off</option>{personas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}</select><button disabled={!activePersonaId} onClick={() => { void save({ activePersonaId: '' }) }}>Clear default persona</button></div>)
+  addRow(rows, 'Context & Rules', 'Rules', 'Workspace persona', workspacePath ? `Default persona for chats in this workspace (${workspacePath}). Overrides the global default.` : 'Open a workspace to set a workspace default persona. Chats without their own choice use it instead of the global default.', <div className="pit-settings-inline-actions"><select aria-label="Workspace persona" value={workspacePersonaId} disabled={!workspacePath} onChange={(event) => { void saveWorkspacePersona(event.target.value) }}><option value="">Use default</option><option value={PERSONA_OFF_ID}>No persona</option>{personas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}</select><button disabled={!workspacePath || !workspacePersonaId} onClick={() => { void saveWorkspacePersona('') }}>Clear workspace persona</button></div>)
   addRow(rows, 'Context & Rules', 'Rules', 'Custom rules', 'Instructions appended to every system prompt.', <textarea aria-label="Custom rules" value={settings.customRules || ''} rows={4} onChange={(event) => { void save({ customRules: event.target.value }) }} />)
   addRow(rows, 'Context & Rules', 'Rules', 'Load AGENTS.md rules into chat context', 'Opt in to bounded, redacted workspace rules.', toggle('workspaceRulesEnabled', 'Load AGENTS.md rules into chat context'))
   addRow(rows, 'Context & Rules', 'Rules', 'Workspace rules', 'Review AGENTS.md context currently loaded.', <details><summary>View</summary><pre>{workspaceRules || 'No rules loaded.'}</pre></details>)
@@ -323,7 +335,7 @@ export default function SettingsPanel() {
     {personas.length === 0
       ? <p className="pit-settings-empty">No personas yet. Create one below.</p>
       : personas.map((persona) => <div className="pit-settings-row" key={persona.id}>
-        <div className="pit-settings-row-copy"><strong>{persona.name}{persona.id === activePersonaId ? ' · Active' : ''}</strong><span>{persona.instructions}</span></div>
+        <div className="pit-settings-row-copy"><strong>{persona.name}{[persona.id === activePersonaId ? 'Default' : '', persona.id === workspacePersonaId ? 'Workspace' : ''].filter(Boolean).map((tag) => ` · ${tag}`).join('')}</strong><span>{persona.instructions}</span></div>
         <div className="pit-settings-control">
           <button onClick={() => setPersonaDraft({ id: persona.id, name: persona.name, instructions: persona.instructions })}>Edit persona</button>
           <button onClick={() => { void deletePersona(persona.id) }}>Delete persona</button>

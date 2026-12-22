@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS,
-  normalizePersonaSettings, personaPromptSection,
+  MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, PERSONA_OFF_ID,
+  normalizePersonaSettings, personaPromptSection, resolveChatPersona,
 } from './personas'
 
 const personasOf = (value: unknown) => normalizePersonaSettings({ personas: value }).personas
@@ -15,6 +15,7 @@ describe('personas', () => {
       { name: 'No id', instructions: 'x' },
       { id: 'p2', name: '   ', instructions: 'x' },
       { id: 'p3', name: 'Blank', instructions: '   ' },
+      { id: PERSONA_OFF_ID, name: 'Reserved', instructions: 'x' },
       'not an object',
     ])).toEqual([])
     expect(personasOf('bad input')).toEqual([])
@@ -40,14 +41,52 @@ describe('personas', () => {
     expect(normalizePersonaSettings({ personas, activePersonaId: 'a' })).toEqual({
       personas: [{ id: 'a', name: 'Alpha', instructions: 'Be brief.' }],
       activePersonaId: 'a',
+      workspacePersonas: {},
     })
     expect(normalizePersonaSettings({ personas, activePersonaId: 'b' })).toEqual({
       personas: [{ id: 'a', name: 'Alpha', instructions: 'Be brief.' }],
       activePersonaId: '',
+      workspacePersonas: {},
     })
     expect(normalizePersonaSettings({ personas, activePersonaId: 'missing' }).activePersonaId).toBe('')
-    expect(normalizePersonaSettings({ activePersonaId: ' a ' })).toEqual({ personas: [], activePersonaId: '' })
-    expect(normalizePersonaSettings()).toEqual({ personas: [], activePersonaId: '' })
+    expect(normalizePersonaSettings({ activePersonaId: ' a ' })).toEqual({ personas: [], activePersonaId: '', workspacePersonas: {} })
+    expect(normalizePersonaSettings()).toEqual({ personas: [], activePersonaId: '', workspacePersonas: {} })
+  })
+
+  it('keeps workspace persona ids only when they point at a valid persona or turn personas off', () => {
+    const personas = [{ id: 'a', name: 'Alpha', instructions: 'Be brief.' }]
+    const { workspacePersonas } = normalizePersonaSettings({
+      personas,
+      workspacePersonas: {
+        ' C:/repo ': 'a',
+        'C:/named': PERSONA_OFF_ID,
+        'C:/missing': 'missing',
+        'C:/blank': '',
+        '   ': 'a',
+        'C:/number': 3,
+      },
+    })
+    expect(workspacePersonas).toEqual({ 'c:/repo': 'a', 'c:/named': PERSONA_OFF_ID })
+    expect(normalizePersonaSettings({ personas, workspacePersonas: 'bad input' }).workspacePersonas).toEqual({})
+  })
+
+  it('resolves the chat persona from the chat, then the workspace, then the global default', () => {
+    const personas = [
+      { id: 'global', name: 'Global', instructions: 'Be brief.' },
+      { id: 'workspace', name: 'Workspace', instructions: 'Focus on tests.' },
+      { id: 'chat', name: 'Chat', instructions: 'Lead with risk.' },
+    ]
+    const settings = { personas, activePersonaId: 'global', workspacePersonas: { 'C:/repo': 'workspace' } }
+    expect(resolveChatPersona(settings, 'C:/repo', 'chat')?.id).toBe('chat')
+    expect(resolveChatPersona(settings, 'C:/repo', '')?.id).toBe('workspace')
+    expect(resolveChatPersona(settings, 'c:\\REPO\\', '')?.id).toBe('workspace')
+    expect(resolveChatPersona(settings, 'C:/repo', 'unknown')?.id).toBe('workspace')
+    expect(resolveChatPersona(settings, 'C:/other', '')?.id).toBe('global')
+    expect(resolveChatPersona(settings, 'C:/repo', PERSONA_OFF_ID)).toBeNull()
+    expect(resolveChatPersona(settings, 'C:/repo', 'chat')?.id).toBe('chat')
+    expect(resolveChatPersona({ ...settings, workspacePersonas: { 'C:/repo': PERSONA_OFF_ID } }, 'C:/repo', '') ).toBeNull()
+    expect(resolveChatPersona({ ...settings, workspacePersonas: { 'C:/repo': PERSONA_OFF_ID } }, 'C:/repo', 'chat')?.id).toBe('chat')
+    expect(resolveChatPersona({ personas, activePersonaId: 'missing' }, '', '')).toBeNull()
   })
 
   it('builds a labeled persona section only when instructions are non-blank', () => {

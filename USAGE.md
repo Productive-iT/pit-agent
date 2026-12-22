@@ -131,10 +131,13 @@ Personas are local named instruction sets. They add to the system prompt. They d
 
 1. Open Settings → **Context & Rules**.
 2. In **Personas**, enter a name and instructions, then click **Create persona**.
-3. Choose the persona in **Active persona** (or use **Active chat persona** in the chat composer). Click **Clear persona** or choose **Off** to turn it off.
-4. Use **Edit persona** or **Delete persona** in the Personas card to change the list.
+3. Choose a **Default persona** for every chat, or a **Workspace persona** to override that default in the open workspace. Choose **Off** or **No persona** to turn personas off.
+4. In the chat composer, **Active chat persona** binds one persona to the current chat only. Other chats keep their own persona or the default. Choose **No persona** to turn personas off for this chat, or click **× Persona** to return to the default.
+5. Use **Edit persona** or **Delete persona** in the Personas card to change the list.
 
-Persona text is stored in local settings. It is sent only to the configured chat providers, as part of the normal system prompt and the team role prompts. In Smart and Agentic modes, the active persona also applies to the Analyst, Reviewer, Verifier, and Specialist roles. With no active persona, the system prompt is the same as without personas.
+Each chat uses its own persona first, then the workspace persona, then the global default persona. Changing the persona in one chat does not change other chats or the global default.
+
+Persona text is stored in local settings, and each chat stores its own persona choice with the conversation. Persona text is sent only to the configured chat providers, as part of the normal system prompt and the team role prompts. In Smart and Agentic modes, the active persona also applies to the Analyst, Reviewer, Verifier, and Specialist roles. With no persona selected, the system prompt is the same as without personas.
 
 ### Agent environments
 
