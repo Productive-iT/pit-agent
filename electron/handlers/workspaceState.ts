@@ -14,7 +14,7 @@ const memoriesDir = () => path.join(app.getPath('userData'), 'project-memory')
 const notesDir = () => path.join(app.getPath('userData'), 'project-notes')
 const memoryDir = () => path.join(app.getPath('userData'), 'memory')
 
-export function registerWorkspaceStateHandlers() {
+export function registerWorkspaceStateHandlers(getWorkspacePath: () => string | null | undefined = () => null) {
   ipcMain.handle('projectMemory:load', async (_event, workspace: string, force = false) => {
     try {
       if (!workspace) throw new Error('Open a workspace first')
@@ -82,10 +82,13 @@ export function registerWorkspaceStateHandlers() {
     }
   })
 
-  ipcMain.handle('checkpoints:restore', async (_event, sessionId: string, checkpointId: string, activeWorkspace?: string | null) => {
+  ipcMain.handle('checkpoints:restore', async (_event, sessionId: string, checkpointId: string) => {
     try {
-      // Restore is a file mutation: the checkpoint workspace must match the active workspace (#75 guard).
-      const restored = await restoreCheckpoint(checkpointsDir(), sessionId, checkpointId, { workspace: activeWorkspace })
+      // Restore is a file mutation. Use only the main-process active workspace from #75;
+      // renderer-supplied arguments are ignored, and no workspace means no restore.
+      const activeWorkspace = getWorkspacePath()
+      const workspace = typeof activeWorkspace === 'string' && activeWorkspace.trim() ? activeWorkspace : null
+      const restored = await restoreCheckpoint(checkpointsDir(), sessionId, checkpointId, { workspace })
       return {
         success: true,
         restored: restored.restored,

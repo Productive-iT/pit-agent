@@ -4,6 +4,12 @@ import { useStore } from '../store'
 import type { ChatSession, CheckpointSummary } from '../types'
 import { buildSessionHandoff, buildSessionStatusSummary } from '../lib/sessionSummary'
 
+function normalizeWorkspacePath(value: string): string {
+  const normalized = value.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+  const platform = typeof window !== 'undefined' ? window.api?.platform : undefined
+  return platform === 'linux' ? normalized : normalized.toLowerCase()
+}
+
 type TimelineState = {
   open: boolean
   status: 'loading' | 'ready' | 'error'
@@ -126,7 +132,7 @@ export default function SessionsPanel() {
   }, [latestCheckpoint?.id, latestCheckpoint?.status])
 
   const restore = async (session: ChatSession, checkpoint: CheckpointSummary) => {
-    if (checkpoint.workspace && workspacePath && checkpoint.workspace.toLowerCase() !== workspacePath.replace(/[\\/]+$/, '').toLowerCase()) {
+    if (checkpoint.workspace && workspacePath && normalizeWorkspacePath(checkpoint.workspace) !== normalizeWorkspacePath(workspacePath)) {
       setTimelines((prev) => ({
         ...prev,
         [session.id]: { ...(prev[session.id] || { open: true, status: 'ready', items: [] }), feedback: `Restore failed: open workspace ${checkpoint.workspace} before restoring this checkpoint.` },
@@ -140,7 +146,7 @@ export default function SessionsPanel() {
     }))
     setBusy(session.id)
     try {
-      const result = await window.api.restoreCheckpoint(session.id, checkpoint.id, workspacePath || null)
+      const result = await window.api.restoreCheckpoint(session.id, checkpoint.id)
       if ('error' in result) {
         setTimelines((prev) => ({
           ...prev,
@@ -290,7 +296,7 @@ export default function SessionsPanel() {
                   {timeline?.open && (
                     <div
                       role="region"
-                      aria-label={`Checkpoint timeline for ${session.title}`}
+                      aria-label={`Checkpoint list for ${session.title}`}
                       onClick={(event) => event.stopPropagation()}
                       style={{ marginTop: 10, borderTop: '1px solid var(--border)', paddingTop: 8 }}
                     >

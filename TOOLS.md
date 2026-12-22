@@ -111,6 +111,12 @@ Targeted replacements across several files.
 ] } }
 ```
 
+### `preview_edits`
+Preview a unified diff for targeted edits without writing files. Use it before risky or multi-file edits. `edits` is an array of `{path, old_string, new_string}`; `path` is an optional workspace root for relative diff paths.
+```json
+{ "name": "preview_edits", "args": { "edits": [{ "path": "file1.ts", "old_string": "a", "new_string": "b" }], "path": "." } }
+```
+
 ### `code_review`
 Runs simple static checks on a file (TODOs, `console.log`, `any`, empty catch blocks, long lines, `eval`, `innerHTML`, possible hardcoded secrets) and returns the findings with the file content for the model to review.
 ```json
@@ -132,6 +138,136 @@ All git tools accept an optional `path` (the repository, default `.`).
 | `git_generate_commit` | Returns the diff so the model can write a commit message |
 | `git_undo_last` | Undo the last commit and keep its changes staged |
 | `git_discard_changes` | Discard all uncommitted changes (**destructive**) |
+| `github_pr_review_comments` | Read-only review threads and inline comments for a GitHub pull request using the local GitHub CLI (`repo`: `owner/name`, `pr`: number). Cases where the CLI is missing or unauthenticated return an error. |
+
+### `github_pr_review_comments`
+```json
+{ "name": "github_pr_review_comments", "args": { "repo": "owner/name", "pr": 12 } }
+```
+
+## Repository index and navigation
+
+These tools use the local repository index. They stay inside the open workspace and return evidence paths with line numbers.
+
+### `repo_map`
+Build a repository map with files, languages, sizes, imports, test markers, and top symbols.
+```json
+{ "name": "repo_map", "args": { "path": "src", "limit": 160 } }
+```
+
+### `repo_index`
+Build, refresh, and watch the cached repository index used by `repo_search` and `repo_plan`. Set `once: true` to skip the background watcher, or `force: true` to rebuild when nothing changed.
+```json
+{ "name": "repo_index", "args": { "force": true, "once": true } }
+```
+
+### `repo_plan`
+Create an implementation plan for a request: likely files, tests, docs, config, workflow, and verification commands.
+```json
+{ "name": "repo_plan", "args": { "query": "add retry to the upload handler", "limit": 12 } }
+```
+
+### `repo_search`
+Rank repository files by relevance using path, symbol, and content snippets with line numbers.
+```json
+{ "name": "repo_search", "args": { "query": "checkpoint retention", "limit": 30 } }
+```
+
+### `go_to_definition`
+Resolve the indexed definition at a workspace file position and return an evidence path and line number. `symbol` is optional.
+```json
+{ "name": "go_to_definition", "args": { "path": "src/app.ts", "line": 40, "column": 12, "symbol": "loadSettings" } }
+```
+
+### `find_usages`
+List bounded indexed usages for the symbol at a workspace file position with evidence paths and line numbers.
+```json
+{ "name": "find_usages", "args": { "path": "src/app.ts", "line": 40, "column": 12, "limit": 250 } }
+```
+
+## VS Code bridge
+
+These tools require the PIT Agent Bridge extension for VS Code. Without a connected bridge they return an error message from the bridge status.
+
+### `vscode_context`
+Read the latest active editor, selection, visible files, and open files exported by the bridge. `path` is an optional workspace path.
+```json
+{ "name": "vscode_context", "args": { "path": "." } }
+```
+
+### `vscode_open`
+Ask VS Code to open a workspace file at an optional line and column.
+```json
+{ "name": "vscode_open", "args": { "path": "src/app.ts", "line": 12, "column": 1 } }
+```
+
+### `vscode_apply_edit`
+Apply an exact `old_string`/`new_string` replacement through VS Code, then save and reveal the file. Creates a recovery checkpoint.
+```json
+{ "name": "vscode_apply_edit", "args": { "path": "src/app.ts", "old_string": "old", "new_string": "new" } }
+```
+
+### `vscode_show_diff`
+Open a VS Code diff preview for an exact replacement or full preview `content` without changing the source file.
+```json
+{ "name": "vscode_show_diff", "args": { "path": "src/app.ts", "old_string": "old", "new_string": "new", "title": "Proposed change" } }
+```
+
+### `vscode_command`
+Run a VS Code command through the bridge extension. This is risky; use it only when a specific VS Code command is needed. `args` is an optional array and `path` is an optional workspace root.
+```json
+{ "name": "vscode_command", "args": { "command": "editor.action.formatDocument" } }
+```
+
+## MCP
+
+MCP is opt-in in Settings and uses only the server definitions saved there. Server calls have a bounded timeout.
+
+### `mcp_list_tools`
+List the tools exposed by one configured, enabled MCP server.
+```json
+{ "name": "mcp_list_tools", "args": { "serverId": "docs" } }
+```
+
+### `mcp_call_tool`
+Call one tool on a configured MCP server. Destructive-sounding tool names (send, create, update, delete, post, write) require explicit approval unless the server and tool pair is allow-listed in Settings. Connected OAuth connectors are called first when the server id matches one.
+```json
+{ "name": "mcp_call_tool", "args": { "serverId": "docs", "toolName": "search_pages", "arguments": { "query": "release notes" } } }
+```
+
+## Memory
+
+Local memory is opt-in in Settings. Notes stay on this machine and never leave it except as context for the current request. `scope` is `global` or `workspace` (optional).
+
+### `memory_search`
+Search local memory for relevant notes.
+```json
+{ "name": "memory_search", "args": { "query": "release checklist", "scope": "workspace" } }
+```
+
+### `memory_save`
+Save a local memory note after the normal approval flow. Secrets are rejected.
+```json
+{ "name": "memory_save", "args": { "content": "Tests run with npm.cmd test", "scope": "workspace" } }
+```
+
+### `memory_delete`
+Delete one local memory note by `id` after the normal approval flow.
+```json
+{ "name": "memory_delete", "args": { "id": "note-id" } }
+```
+
+## Desktop (computer use)
+
+Computer-use tools are **Windows only**. They are opt-in in Settings, use a rate cap of 30 actions per minute, and require approval; the screenshot-only exception can be enabled separately. Each tool accepts optional `windowTitle` and `url` arguments for the blocklist check. The emergency stop disables computer use and cancels active agent commands.
+
+| Tool | Parameters | What it does |
+|------|------------|--------------|
+| `computer_screenshot` | `windowTitle`, `url` (optional) | Capture the desktop and return the image |
+| `computer_click` | `x`, `y` | Click a desktop coordinate |
+| `computer_type` | `text`, `fieldName` (optional) | Type text on the desktop |
+| `computer_key` | `key` | Press a key on the desktop |
+| `computer_scroll` | `x`, `y`, `deltaY`, `deltaX` (optional) | Scroll on the desktop |
 
 ## Web
 
@@ -197,9 +333,9 @@ These tools are independently **off by default** under **Settings → Tool permi
 ## Execution flow
 
 1. The model replies with one or more `tool` blocks.
-2. VD parses them, runs each through `tool:execute`, and logs the call in the Tasks panel and terminal.
+2. PIT Agent parses them, runs each through `tool:execute`, and logs the call in the Tasks panel and terminal.
 3. The results go back to the model, which continues.
-4. This repeats for up to **10 rounds** per request. **Stop** cancels the in-flight request and skips any remaining tools.
+4. This repeats for up to **15 rounds** per request. **Stop** cancels the in-flight request and skips any remaining tools.
 
 ## Adding a tool
 

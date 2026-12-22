@@ -447,7 +447,7 @@ describe('checkpoint timeline', () => {
     expect(await screen.findByText('Edit src/b.ts')).toBeInTheDocument()
     expect(screen.getByText('Write src/a.ts')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Restore' })[0])
-    await waitFor(() => expect(api.restoreCheckpoint).toHaveBeenCalledWith('session-1', 'cp-2', 'C:\\work'))
+    await waitFor(() => expect(api.restoreCheckpoint).toHaveBeenCalledWith('session-1', 'cp-2'))
     expect(await screen.findByText(/Restored Edit src\/b\.ts/)).toBeInTheDocument()
     confirm.mockRestore()
     api.listCheckpoints.mockResolvedValue([])

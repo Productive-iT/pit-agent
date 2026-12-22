@@ -621,7 +621,7 @@ app.whenReady().then(async () => {
   })
   registerSettingsHandlers()
   registerConversationHandlers()
-  registerWorkspaceStateHandlers()
+  registerWorkspaceStateHandlers(() => sharedState.get()?.workspacePath)
   registerUpdateHandlers(getRendererWindows)
   registerDiagnosticsHandlers()
   registerLspHandlers(() => sharedState.get()?.workspacePath)

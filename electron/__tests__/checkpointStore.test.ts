@@ -43,7 +43,7 @@ describe('checkpointStore', () => {
     fs.writeFileSync(created, 'new')
     await finalizeCheckpoint(checkpoints, checkpoint!)
 
-    const result = await restoreCheckpoint(checkpoints, 'session-one', checkpoint!.id)
+    const result = await restoreCheckpoint(checkpoints, 'session-one', checkpoint!.id, { workspace: root })
     expect(fs.readFileSync(existing, 'utf-8')).toBe('before')
     expect(fs.existsSync(created)).toBe(false)
     expect(result.restored).toEqual(['existing.txt'])
@@ -135,7 +135,7 @@ describe('checkpointStore', () => {
     fs.writeFileSync(file, 'before')
     const checkpoint = await createCheckpoint(checkpoints, { sessionId: 'unfinished', workspace: root, label: 'edit', paths: [file] })
     fs.writeFileSync(file, 'after')
-    await expect(restoreCheckpoint(checkpoints, 'unfinished', checkpoint!.id)).rejects.toThrow(/not finalized/)
+    await expect(restoreCheckpoint(checkpoints, 'unfinished', checkpoint!.id, { workspace: root })).rejects.toThrow(/not finalized/)
     expect(fs.readFileSync(file, 'utf-8')).toBe('after')
     expect((await listCheckpointSummaries(checkpoints, 'unfinished'))[0].status).toBe('pending')
   })
@@ -153,7 +153,7 @@ describe('checkpointStore', () => {
     const checkpoint = await snapshotEdit('safe-undo', file, 'before', 'agent result', 'agent edit')
     fs.writeFileSync(file, 'user edit after agent')
 
-    await expect(restoreCheckpoint(checkpoints, 'safe-undo', checkpoint.id)).rejects.toThrow(/changed after checkpoint/)
+    await expect(restoreCheckpoint(checkpoints, 'safe-undo', checkpoint.id, { workspace: root })).rejects.toThrow(/changed after checkpoint/)
     expect(fs.readFileSync(file, 'utf-8')).toBe('user edit after agent')
   })
 
@@ -161,6 +161,9 @@ describe('checkpointStore', () => {
     const file = path.join(root, 'guarded.txt')
     const checkpoint = await snapshotEdit('guard', file, 'before', 'agent result', 'Edit guarded.txt')
 
+    await expect(restoreCheckpoint(checkpoints, 'guard', checkpoint.id)).rejects.toThrow(/open a workspace first/i)
+    await expect(restoreCheckpoint(checkpoints, 'guard', checkpoint.id, {})).rejects.toThrow(/open a workspace first/i)
+    await expect(restoreCheckpoint(checkpoints, 'guard', checkpoint.id, { workspace: undefined })).rejects.toThrow(/open a workspace first/i)
     await expect(restoreCheckpoint(checkpoints, 'guard', checkpoint.id, { workspace: otherRoot })).rejects.toThrow(/another workspace/)
     await expect(restoreCheckpoint(checkpoints, 'guard', checkpoint.id, { workspace: null })).rejects.toThrow(/open a workspace first/i)
     await expect(restoreCheckpoint(checkpoints, 'guard', checkpoint.id, { workspace: '' })).rejects.toThrow(/open a workspace first/i)

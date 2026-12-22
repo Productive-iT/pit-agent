@@ -232,17 +232,15 @@ export async function restoreCheckpoint(
 ) {
   const checkpoint = await readCheckpoint(baseDir, sessionId, id)
   const checkpointWorkspace = path.resolve(checkpoint.workspace)
-  let activeWorkspace: string | undefined
-  if (options.workspace !== undefined) {
-    if (typeof options.workspace !== 'string' || !options.workspace.trim()) {
-      throw new Error('Cannot restore: open a workspace first. Restores are limited to the active workspace.')
-    }
-    activeWorkspace = path.resolve(options.workspace)
-    if (!sameWorkspace(checkpointWorkspace, activeWorkspace)) {
-      throw new Error(`Cannot restore: this checkpoint belongs to another workspace (${checkpointWorkspace}). Open that workspace first.`)
-    }
+  // An active workspace is always required. Missing, null, or empty values never bypass the guard.
+  if (typeof options.workspace !== 'string' || !options.workspace.trim()) {
+    throw new Error('Cannot restore: open a workspace first. Restores are limited to the active workspace.')
   }
-  const roots = activeWorkspace ? [activeWorkspace] : [checkpointWorkspace]
+  const activeWorkspace = path.resolve(options.workspace)
+  if (!sameWorkspace(checkpointWorkspace, activeWorkspace)) {
+    throw new Error(`Cannot restore: this checkpoint belongs to another workspace (${checkpointWorkspace}). Open that workspace first.`)
+  }
+  const roots = [activeWorkspace]
   if (checkpointStatus(checkpoint) !== 'finalized') {
     throw new Error('Cannot restore: this checkpoint was not finalized because the agent change did not finish.')
   }

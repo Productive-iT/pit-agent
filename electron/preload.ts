@@ -268,7 +268,7 @@ contextBridge.exposeInMainWorld('api', {
   memoryClear: (scope?: 'global' | 'workspace', workspace?: string) => invokeWithTimeout('memory:clear', scope, workspace),
   workspaceRulesLoad: (workspace: string, mentions: string[] = []) => invokeWithTimeout('workspaceRules:load', workspace, mentions),
   listCheckpoints: (sessionId: string) => invokeWithTimeout('checkpoints:list', sessionId),
-  restoreCheckpoint: (sessionId: string, checkpointId: string, activeWorkspace?: string | null) => invokeWithTimeout('checkpoints:restore', sessionId, checkpointId, activeWorkspace),
+  restoreCheckpoint: (sessionId: string, checkpointId: string) => invokeWithTimeout('checkpoints:restore', sessionId, checkpointId),
 
   // Packaged-app updates with release metadata integrity checks
   updateStatus: () => invokeWithTimeout('updates:status'),
@@ -523,7 +523,7 @@ export type ElectronAPI = {
   memoryClear: (scope?: 'global' | 'workspace', workspace?: string) => Promise<{ cleared: number }>
   workspaceRulesLoad: (workspace: string, mentions?: string[]) => Promise<WorkspaceRules | { error: string }>
   listCheckpoints: (sessionId: string) => Promise<CheckpointSummary[] | { error: string }>
-  restoreCheckpoint: (sessionId: string, checkpointId: string, activeWorkspace?: string | null) => Promise<{ success: boolean; restored: string[]; removed: string[]; skipped: string[]; workspace: string } | { error: string }>
+  restoreCheckpoint: (sessionId: string, checkpointId: string) => Promise<{ success: boolean; restored: string[]; removed: string[]; skipped: string[]; workspace: string } | { error: string }>
   updateStatus: () => Promise<UpdateStatus>
   checkForUpdates: () => Promise<UpdateStatus>
   installUpdate: () => Promise<{ success: boolean } | { error: string }>
