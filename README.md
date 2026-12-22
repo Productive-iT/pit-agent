@@ -38,9 +38,13 @@ Your chats, settings, and keys stay on your machine. There is no account and no 
 - **Automatic model selection.** Discovers and ranks the models your key can call, and falls back between models and providers. See [How model selection works](#how-model-selection-works).
 - **Durable resume and recovery.** Chats, tasks, workspace state, recent tool outcomes, terminal context, and verification state survive restarts. Agent file edits get pre-change recovery checkpoints.
 - **Searchable chat history.** Reopen, rename, pin, search, export, import, restore, or delete local sessions.
-- **Technical safety controls.** Electron-native approval prompts protect commands and destructive Git/file actions; writes outside the open workspace are blocked.
+- **Technical safety controls.** Electron-native approval prompts protect commands and destructive Git/file actions; agent writes outside the open workspace are blocked, and editor/explorer writes, creates, renames, deletes, and workspace switches are confined to the active workspace root.
 - **Built-in tools for developers.** Monaco code editor, multi-tab terminal, git status, diff, commit, branches, and a command palette (`Ctrl+P`).
+- **Code workspace.** Lazy nested Explorer tree with keyboard navigation, per-tab dirty buffers with **Save all** and a close guard for unsaved files, and a workspace **Search** panel with a grouped replace preview (regex, case, whole word, include/exclude globs), stale-file skip, line-ending and BOM preservation, and undo for disk replacements.
+- **Opt-in terminal secret filter.** **Hide secrets from integrated terminal** removes credential-like environment variables from the integrated terminal. This is a filter, not a sandbox; the integrated terminal is not sandboxed.
 - **Custom Rules.** Your own conventions added to every request.
+
+**Release status.** 1.4.0 was released on 2026-11-21 (tag `v1.4.0`); 1.5.0 is in progress. Published Windows and macOS builds are unsigned unless signing credentials are configured, and Microsoft 365 sign-in stays off until an Azure app registration is provided (open items #64, #65, #66). See [docs/ROADMAP.md](./docs/ROADMAP.md).
 
 ### Settings navigation
 
@@ -153,6 +157,7 @@ Your prompts and code go **only** to the AI provider you choose, plus any servic
 | [docs/CONTRIBUTING.md](./docs/CONTRIBUTING.md) | Development setup and pull requests |
 | [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md) | Building, signing, and publishing releases |
 | [docs/release-1.4.0-checklist.md](./docs/release-1.4.0-checklist.md) | Remaining 1.4.0 blockers before tag/publish |
+| [docs/ROADMAP.md](./docs/ROADMAP.md) | 1.5.0 in-progress work and planned 1.6.0 desktop-agent updates |
 | [CHANGELOG.md](./CHANGELOG.md) | Release history |
 
 ---
