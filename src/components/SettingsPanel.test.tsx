@@ -16,6 +16,8 @@ beforeEach(() => {
     autoVerifyFix: false,
     hunkReviewEnabled: false,
     mcp: { enabled: false, servers: [] },
+    personas: [],
+    activePersonaId: '',
   })
   vi.mocked(window.api.saveSettings).mockReset().mockResolvedValue({ success: true })
 })
@@ -86,5 +88,33 @@ describe('Settings navigation and persistence', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Never-run commands' }), { target: { value: 'git push --force\nrm -rf' } })
     await waitFor(() => expect(useStore.getState().settings.neverRunCommands).toEqual(['git push --force', 'rm -rf']))
     expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ commandAllowlist: ['npm test', 'git status'], neverRunCommands: ['git push --force', 'rm -rf'] }))
+  })
+
+  it('creates, selects, edits, clears, and deletes a named persona', async () => {
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Context & Rules' }))
+    expect(screen.getByRole('heading', { name: 'Personas' })).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Persona name' }), { target: { value: 'Security reviewer' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Persona instructions' }), { target: { value: 'Lead with the riskiest finding.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create persona' }))
+    await waitFor(() => expect(useStore.getState().settings.personas).toHaveLength(1))
+    expect(useStore.getState().settings.personas?.[0]).toMatchObject({ name: 'Security reviewer', instructions: 'Lead with the riskiest finding.' })
+    expect(useStore.getState().settings.activePersonaId).toBe('')
+    const id = useStore.getState().settings.personas![0].id
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Active persona' }), { target: { value: id } })
+    await waitFor(() => expect(useStore.getState().settings.activePersonaId).toBe(id))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear persona' }))
+    await waitFor(() => expect(useStore.getState().settings.activePersonaId).toBe(''))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit persona' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Persona name' }), { target: { value: 'Risk reviewer' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save persona' }))
+    await waitFor(() => expect(useStore.getState().settings.personas?.[0].name).toBe('Risk reviewer'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete persona' }))
+    await waitFor(() => expect(useStore.getState().settings.personas).toEqual([]))
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ personas: [], activePersonaId: '' }))
   })
 })

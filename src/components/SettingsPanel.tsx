@@ -6,10 +6,11 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
-import type { McpServerConfig, RepoMcpConfigStatus, Settings, TeamPreset, TeamTokenBudget } from '../types'
+import type { McpServerConfig, Persona, RepoMcpConfigStatus, Settings, TeamPreset, TeamTokenBudget } from '../types'
 import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL, supportDonateHref } from '../lib/brand'
 import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
+import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, normalizeActivePersonaId, normalizePersonas } from '../lib/personas'
 import { SETTINGS_PAGES, searchSettings, type SettingsPage, type SettingsSearchItem } from '../lib/settingsNavigation'
 import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
 import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
@@ -42,6 +43,7 @@ export default function SettingsPanel() {
   const [message, setMessage] = useState('')
   const [mcpDraft, setMcpDraft] = useState({ name: '', transport: 'stdio' as 'stdio' | 'http' | 'sse', command: '', args: '', url: '' })
   const [mcpEditing, setMcpEditing] = useState<string | null>(null)
+  const [personaDraft, setPersonaDraft] = useState({ id: '', name: '', instructions: '' })
   const [mcpOutput, setMcpOutput] = useState<Record<string, string>>({})
   const [mcpErrors, setMcpErrors] = useState<Record<string, string>>({})
   const [repoMcp, setRepoMcp] = useState<RepoMcpConfigStatus | null>(null)
@@ -101,6 +103,24 @@ export default function SettingsPanel() {
       setMessage('Settings saved.')
       return true
     } catch { setMessage('Could not save settings.'); return false }
+  }
+  const personas = normalizePersonas(settings.personas)
+  const activePersonaId = normalizeActivePersonaId(settings.activePersonaId, personas)
+  const savePersonaDraft = async () => {
+    const name = personaDraft.name.trim().slice(0, MAX_PERSONA_NAME_CHARS)
+    const instructions = personaDraft.instructions.trim().slice(0, MAX_PERSONA_INSTRUCTIONS_CHARS)
+    if (!name) { setMessage('Enter a persona name.'); return }
+    if (!instructions) { setMessage('Enter persona instructions.'); return }
+    const editing = personas.find((persona) => persona.id === personaDraft.id)
+    if (!editing && personas.length >= MAX_PERSONAS) { setMessage(`You can keep up to ${MAX_PERSONAS} personas.`); return }
+    const id = editing ? editing.id : `persona-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    const nextPersona: Persona = { id, name, instructions }
+    const nextPersonas = editing ? personas.map((persona) => persona.id === id ? nextPersona : persona) : [...personas, nextPersona]
+    if (await save({ personas: nextPersonas })) setPersonaDraft({ id: '', name: '', instructions: '' })
+  }
+  const deletePersona = async (id: string) => {
+    await save({ personas: personas.filter((persona) => persona.id !== id), activePersonaId: activePersonaId === id ? '' : activePersonaId })
+    if (personaDraft.id === id) setPersonaDraft({ id: '', name: '', instructions: '' })
   }
   const connectorPage = !query && page === 'Connectors' ? <>
     <Card title="Curated connectors">
@@ -192,6 +212,7 @@ export default function SettingsPanel() {
   addRow(rows, 'Tools & Approvals', 'Protection', 'Outside-workspace protection', 'Mutations outside the open workspace are blocked by the desktop process.', <span>Always on</span>)
   for (const { key, label, detail } of DATA_TOOL_SETTINGS) addRow(rows, 'Tools & Approvals', 'Data tools', label, detail, toggle(key, label))
 
+  addRow(rows, 'Context & Rules', 'Rules', 'Active persona', 'Compose a named persona on top of the base prompt, safety rules, workspace grounding, AGENTS.md, and custom rules. Off by default.', <div className="pit-settings-inline-actions"><select aria-label="Active persona" value={activePersonaId} onChange={(event) => { void save({ activePersonaId: event.target.value }) }}><option value="">Off</option>{personas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}</select><button disabled={!activePersonaId} onClick={() => { void save({ activePersonaId: '' }) }}>Clear persona</button></div>)
   addRow(rows, 'Context & Rules', 'Rules', 'Custom rules', 'Instructions appended to every system prompt.', <textarea aria-label="Custom rules" value={settings.customRules || ''} rows={4} onChange={(event) => { void save({ customRules: event.target.value }) }} />)
   addRow(rows, 'Context & Rules', 'Rules', 'Load AGENTS.md rules into chat context', 'Opt in to bounded, redacted workspace rules.', toggle('workspaceRulesEnabled', 'Load AGENTS.md rules into chat context'))
   addRow(rows, 'Context & Rules', 'Rules', 'Workspace rules', 'Review AGENTS.md context currently loaded.', <details><summary>View</summary><pre>{workspaceRules || 'No rules loaded.'}</pre></details>)
@@ -299,6 +320,25 @@ export default function SettingsPanel() {
     <Card title="Saved entries"><div className="pit-settings-stack">{memoryEntries.length ? memoryEntries.map((entry) => <div className="pit-settings-row" key={entry.id}><div className="pit-settings-row-copy"><strong>{entry.scope === 'workspace' ? 'Workspace' : 'Global'} memory</strong><span>{entry.content}</span></div><div className="pit-settings-control"><button onClick={async () => { await window.api.memoryDelete(entry.id); setMemoryEntries(await window.api.memoryList(undefined, workspacePath)) }}>Delete</button></div></div>) : <p className="pit-settings-empty">No saved memory entries.</p>}<div className="pit-settings-control"><button disabled={!memoryEntries.length} onClick={async () => { await window.api.memoryClear(memoryScope, workspacePath); setMemoryEntries(await window.api.memoryList(undefined, workspacePath)) }}>Clear {memoryScope} memory</button><button disabled={!memoryEntries.length} onClick={async () => { const selected = await window.api.memoryExport(memoryScope, workspacePath); const blob = new Blob([JSON.stringify(selected, null, 2)], { type: 'application/json' }); const anchor = document.createElement('a'); anchor.href = URL.createObjectURL(blob); anchor.download = `pit-agent-memory-${memoryScope}.json`; anchor.click(); URL.revokeObjectURL(anchor.href) }}>Export {memoryScope}</button></div></div></Card>
   </> : null
 
+  const personaPage = !query && page === 'Context & Rules' ? <Card title="Personas">
+    {personas.length === 0
+      ? <p className="pit-settings-empty">No personas yet. Create one below.</p>
+      : personas.map((persona) => <div className="pit-settings-row" key={persona.id}>
+        <div className="pit-settings-row-copy"><strong>{persona.name}{persona.id === activePersonaId ? ' · Active' : ''}</strong><span>{persona.instructions || 'No instructions yet.'}</span></div>
+        <div className="pit-settings-control">
+          <button onClick={() => setPersonaDraft({ id: persona.id, name: persona.name, instructions: persona.instructions })}>Edit persona</button>
+          <button onClick={() => { void deletePersona(persona.id) }}>Delete persona</button>
+        </div>
+      </div>)}
+    <div className="pit-mcp-form">
+      <strong>{personaDraft.id ? 'Edit persona' : 'Create persona'}</strong>
+      <input aria-label="Persona name" placeholder="Persona name" value={personaDraft.name} onChange={(event) => setPersonaDraft({ ...personaDraft, name: event.target.value })} />
+      <textarea aria-label="Persona instructions" placeholder="Extra instructions that add to the system prompt" rows={4} value={personaDraft.instructions} onChange={(event) => setPersonaDraft({ ...personaDraft, instructions: event.target.value })} />
+      <button onClick={() => { void savePersonaDraft() }}>{personaDraft.id ? 'Save persona' : 'Create persona'}</button>
+      {personaDraft.id && <button onClick={() => setPersonaDraft({ id: '', name: '', instructions: '' })}>Cancel persona edit</button>}
+    </div>
+  </Card> : null
+
   return <div className="pit-settings-shell">
     <aside className="pit-settings-nav" aria-label="Settings navigation">
       <button className="pit-settings-back" onClick={() => setActivePanel('chat')}>← Back</button>
@@ -351,6 +391,7 @@ export default function SettingsPanel() {
           {mcpEditing && <button onClick={() => { setMcpEditing(null); setMcpDraft({ name: '', transport: 'stdio', command: '', args: '', url: '' }) }}>Cancel</button>}
         </div>
       </Card>}
+      {personaPage}
       {query && results.length === 0 && <p>No settings found.</p>}
       {message && <p className="pit-settings-message" role="status">{message}</p>}
     </main>

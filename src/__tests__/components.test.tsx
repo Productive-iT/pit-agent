@@ -499,6 +499,34 @@ describe('chat branching and composer polish', () => {
     expect(screen.getByRole('button', { name: /Search web/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Show fewer suggestions/ })).toBeInTheDocument()
   })
+
+  it('composes the active persona into the system prompt and lets the composer clear it', async () => {
+    const persona = { id: 'persona-risk', name: 'Risk reviewer', instructions: 'Lead with the riskiest finding.' }
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [persona], activePersonaId: 'persona-risk',
+    })
+    render(<AgentChat />)
+    const selector = screen.getByRole('combobox', { name: 'Active chat persona' })
+    expect(selector).toHaveValue('persona-risk')
+
+    const input = screen.getByLabelText('Chat message input')
+    fireEvent.change(input, { target: { value: 'Review this change' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(api.aiChat).toHaveBeenCalledTimes(1))
+    const messages = api.aiChat.mock.calls[0][0].messages as Array<{ role: string; content: string }>
+    const system = messages.find((message) => message.role === 'system')?.content || ''
+    expect(system).toContain('## How you work')
+    expect(system).toContain('## Persona: Risk reviewer\nLead with the riskiest finding.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear active persona' }))
+    expect(useStore.getState().settings.activePersonaId).toBe('')
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ activePersonaId: '' })))
+
+    fireEvent.change(selector, { target: { value: 'persona-risk' } })
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
+  })
 })
 
 describe('checkpoint timeline', () => {

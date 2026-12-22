@@ -62,6 +62,7 @@ import {
 } from '../lib/composerAddMenu'
 import { buildContextMentionItems } from '../lib/contextMentions'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
+import { normalizePersonas, resolveActivePersona } from '../lib/personas'
 import { commandsFromPackageJson, runBoundedVerificationLoop } from '../lib/verificationLoop'
 
 type ChatOutcome =
@@ -570,6 +571,8 @@ export default function AgentChat() {
 
   const { allFiles, newChat, currentSessionId, setActivePanel,
     planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules, setWorkspaceRules } = useStore()
+  const availablePersonas = normalizePersonas(appSettings.personas)
+  const activePersona = resolveActivePersona(appSettings)
   const activeProvider = settings.providers.find((p) => p.id === settings.activeProvider)
   const selectedModel = modelOverride || activeProvider?.model
   const contextTokens = estimateTokens([...messages, ...(input ? [{ content: input }] : [])])
@@ -1133,6 +1136,7 @@ export default function AgentChat() {
       customRules: appSettings.customRules,
       responseEffort: appSettings.responseEffort || 'medium',
       strictGrounding: appSettings.strictGrounding === true,
+      persona: activePersona ? { name: activePersona.name, instructions: activePersona.instructions } : undefined,
     })
     const teamBudget = appSettings.teamTokenBudget || 'balanced'
     const teamProfile = resolveTeamProfile(appSettings.teamPreset, appSettings.teamProfile)
@@ -1483,7 +1487,7 @@ export default function AgentChat() {
       if (!outcome) return
       addTokens(0, Math.ceil(outcome.content.length / 4))
     }
-  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
+  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.personas, appSettings.activePersonaId, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
 
   const pumpQueryQueue = useCallback(() => {
     if (pumpingQueueRef.current) return
@@ -2185,6 +2189,13 @@ export default function AgentChat() {
             onSettings={(next) => { setAppSettings(next); void window.api.saveSettings(next) }}
           />
           <WorkingModeSelector settings={appSettings} onChange={(next) => { setPlanMode(next.planMode === true); setAppSettings(next); void window.api.saveSettings(next) }} />
+          {availablePersonas.length > 0 && <div className="vd-composer-optional">
+            <select className="vd-composer-select" value={activePersona?.id || ''} onChange={(event) => { const next = { ...appSettings, activePersonaId: event.target.value }; setAppSettings(next); void window.api.saveSettings(next) }} aria-label="Active chat persona" title="Persona added on top of the base prompt and rules">
+              <option value="">Persona: Off</option>
+              {availablePersonas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
+            </select>
+          </div>}
+          {activePersona && <button className="btn btn-sm" aria-label="Clear active persona" title={`Clear persona ${activePersona.name}`} onClick={() => { const next = { ...appSettings, activePersonaId: '' }; setAppSettings(next); void window.api.saveSettings(next) }}>× Persona</button>}
           <div className="vd-composer-optional">
             <select className="vd-composer-select" value={appSettings.teamMode || 'auto'} onChange={(event) => { const next = { ...appSettings, teamMode: event.target.value as 'off' | 'auto' | 'always' }; setAppSettings(next); void window.api.saveSettings(next) }} aria-label="Agent environment" title="Choose normal, smart, or agentic execution">
               <option value="off">Normal</option><option value="auto">Smart</option><option value="always">Agentic</option>

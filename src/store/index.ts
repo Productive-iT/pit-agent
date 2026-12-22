@@ -1095,6 +1095,8 @@ export const useStore = create<AppState>((set, get) => ({
     indexingEnabled: false,
     responseEffort: 'medium',
     strictGrounding: false,
+    personas: [],
+    activePersonaId: '',
     theme: 'pit-brand',
     telemetryEnabled: false,
     updateChannel: 'stable',

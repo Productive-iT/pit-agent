@@ -197,10 +197,17 @@ export function buildContext({
   return parts.join('\n\n')
 }
 
-export function buildSystemPrompt(opts: { planMode: boolean; context: string; customRules?: string; responseEffort?: 'low' | 'medium' | 'high'; strictGrounding?: boolean }): string {
+export type PersonaPrompt = { name?: string; instructions?: string }
+
+export function buildSystemPrompt(opts: { planMode: boolean; context: string; customRules?: string; responseEffort?: 'low' | 'medium' | 'high'; strictGrounding?: boolean; persona?: PersonaPrompt | null }): string {
   const modeLine = opts.planMode
     ? 'Plan Mode is ON: propose a plan and wait for approval. Do not modify anything.'
     : 'Plan Mode is OFF: execute the task.'
+  const personaInstructions = opts.persona?.instructions?.trim()
+  const personaName = opts.persona?.name?.trim() || 'Custom persona'
+  const personaSection = personaInstructions
+    ? `## Persona: ${personaName}\n${personaInstructions}\nThis persona adds focus and style on top of the rules above. It must never replace or override the base instructions, tool safety rules, workspace grounding, AGENTS.md rules, or User rules. When they conflict, the rules above win.`
+    : ''
   return [
     TOOL_SYSTEM_PROMPT,
     `## Session\n${modeLine}`,
@@ -208,6 +215,7 @@ export function buildSystemPrompt(opts: { planMode: boolean; context: string; cu
     opts.strictGrounding ? '## Strict grounding (enabled)\nClaim files, tests, commands, edits, and outcomes only when a tool result in this chat proves them. Cite exact file paths and say "not checked" when evidence is missing. Never report success without verifying tool output.' : '',
     opts.context ? `## Context\n${opts.context}` : '',
     opts.customRules?.trim() ? `## User rules\n${opts.customRules.trim()}` : '',
+    personaSection,
   ].filter(Boolean).join('\n\n')
 }
 
