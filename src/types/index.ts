@@ -103,6 +103,13 @@ export interface ProviderPerformance extends ModelPerformance {
   cooldownUntil?: number
 }
 
+/** A local named persona that composes on top of the base system prompt. */
+export interface Persona {
+  id: string
+  name: string
+  instructions: string
+}
+
 export interface Settings extends DataToolSettings {
   providers: ProviderConfig[]
   activeProvider: string
@@ -110,6 +117,12 @@ export interface Settings extends DataToolSettings {
   /** Benchmark-informed fallback provider order; the active provider remains first. */
   taskRouting?: TaskRoutingDefaults
   customRules?: string
+  /** Opt-in local named personas; each adds instructions on top of the base prompt. */
+  personas?: Persona[]
+  /** Global default persona id; empty means personas are off by default. */
+  activePersonaId?: string
+  /** Per-workspace default persona ids keyed by workspace path. */
+  workspacePersonas?: Record<string, string>
   planMode?: boolean
   composerGoal?: string
   teamMode?: TeamMode
@@ -211,6 +224,8 @@ export interface ChatSession {
   branches?: ChatBranch[]
   activeBranchId?: string
   pinned?: boolean
+  /** Persona chosen for this chat; empty follows the workspace or global default. */
+  personaId?: string
   recovered?: boolean
   summary?: string
   earlierMessages?: ChatMessage[]

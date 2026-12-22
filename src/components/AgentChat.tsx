@@ -62,6 +62,7 @@ import {
 } from '../lib/composerAddMenu'
 import { buildContextMentionItems } from '../lib/contextMentions'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
+import { PERSONA_OFF_ID, normalizePersonaSettings, resolveChatPersona } from '../lib/personas'
 import { commandsFromPackageJson, runBoundedVerificationLoop } from '../lib/verificationLoop'
 
 type ChatOutcome =
@@ -493,7 +494,7 @@ export default function AgentChat() {
     toolExecutions, tasks,
     openFiles, fileEditHistory,
     earlierMessages, pinnedSummary, parentSessionId, projectNotes, sessions,
-    summarizeAndContinue, forkChat, forkFromMessage, setProjectNotes, loadSession,
+    summarizeAndContinue, forkChat, forkFromMessage, setProjectNotes, loadSession, chatPersonaId, setChatPersona,
     branches, activeBranchId, editCommittedMessage, regenerateReply, switchBranch,
   } = useStore()
 
@@ -529,6 +530,7 @@ export default function AgentChat() {
   const queryQueueRef = useRef<QueuedQuery[]>([])
   const activeQueriesRef = useRef(0)
   const pumpingQueueRef = useRef(false)
+  const runQueuedQueryRef = useRef<((job: QueuedQuery) => Promise<void>) | null>(null)
   const voiceDraftBaseRef = useRef('')
 
   const applyActivityEvent = useCallback((event: AgentActivityEvent) => {
@@ -570,6 +572,10 @@ export default function AgentChat() {
 
   const { allFiles, newChat, currentSessionId, setActivePanel,
     planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules, setWorkspaceRules } = useStore()
+  const { personas: availablePersonas } = normalizePersonaSettings(appSettings)
+  const defaultPersona = resolveChatPersona(appSettings, workspacePath, '')
+  const activePersona = resolveChatPersona(appSettings, workspacePath, chatPersonaId)
+  const chatPersonaValue = chatPersonaId === PERSONA_OFF_ID || availablePersonas.some((persona) => persona.id === chatPersonaId) ? chatPersonaId : ''
   const activeProvider = settings.providers.find((p) => p.id === settings.activeProvider)
   const selectedModel = modelOverride || activeProvider?.model
   const contextTokens = estimateTokens([...messages, ...(input ? [{ content: input }] : [])])
@@ -1133,6 +1139,7 @@ export default function AgentChat() {
       customRules: appSettings.customRules,
       responseEffort: appSettings.responseEffort || 'medium',
       strictGrounding: appSettings.strictGrounding === true,
+      persona: activePersona,
     })
     const teamBudget = appSettings.teamTokenBudget || 'balanced'
     const teamProfile = resolveTeamProfile(appSettings.teamPreset, appSettings.teamProfile)
@@ -1253,7 +1260,7 @@ export default function AgentChat() {
     if (teamEnabled) {
       analyst = await callRole(
         'Analyst',
-        buildAnalystMessages(userContent, workspaceContext, teamProfile, teamBudget),
+        buildAnalystMessages(userContent, workspaceContext, teamProfile, teamBudget, activePersona),
         teamProviderIds[1] || teamProviderIds[0]
       ) || ''
       if (useStore.getState().cancelRequested) { finish('done', 'Generation stopped.'); return }
@@ -1276,7 +1283,7 @@ export default function AgentChat() {
         if (useStore.getState().cancelRequested) break
         const brief = await callRole(
           specialist.label,
-          buildSpecialistMessages({ specialist, request: userContent, context: workspaceContext, analystBrief: analyst, budget: teamBudget }),
+          buildSpecialistMessages({ specialist, request: userContent, context: workspaceContext, analystBrief: analyst, budget: teamBudget, persona: activePersona }),
           teamProviderIds[1] || teamProviderIds[0],
           specialist.taskKind
         )
@@ -1412,7 +1419,7 @@ export default function AgentChat() {
           reviewPass++
           const reviewerText = await callRole(
             'Reviewer',
-            buildReviewerMessages({ request: userContent, candidate: cleaned, evidence, pass: reviewPass, analystBrief: [analyst, ...specialistBriefs].filter(Boolean).join('\n\n'), profile: teamProfile, budget: teamBudget }),
+            buildReviewerMessages({ request: userContent, candidate: cleaned, evidence, pass: reviewPass, analystBrief: [analyst, ...specialistBriefs].filter(Boolean).join('\n\n'), profile: teamProfile, budget: teamBudget, persona: activePersona }),
             teamProviderIds[2] || teamProviderIds[1] || teamProviderIds[0]
           )
           if (useStore.getState().cancelRequested) { finish('done', 'Generation stopped.'); return }
@@ -1437,7 +1444,7 @@ export default function AgentChat() {
 
           const synthesized = await callRole(
             'Verifier',
-            buildSynthesizerMessages({ request: userContent, candidate: cleaned, evidence, review: latestReview, analystBrief: [analyst, ...specialistBriefs].filter(Boolean).join('\n\n'), profile: teamProfile, budget: teamBudget }),
+            buildSynthesizerMessages({ request: userContent, candidate: cleaned, evidence, review: latestReview, analystBrief: [analyst, ...specialistBriefs].filter(Boolean).join('\n\n'), profile: teamProfile, budget: teamBudget, persona: activePersona }),
             teamProviderIds[1] || teamProviderIds[0],
             'quick'
           )
@@ -1483,7 +1490,8 @@ export default function AgentChat() {
       if (!outcome) return
       addTokens(0, Math.ceil(outcome.content.length / 4))
     }
-  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
+  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.personas, appSettings.activePersonaId, appSettings.workspacePersonas, chatPersonaId, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
+  runQueuedQueryRef.current = runQueuedQuery
 
   const pumpQueryQueue = useCallback(() => {
     if (pumpingQueueRef.current) return
@@ -1491,11 +1499,12 @@ export default function AgentChat() {
     try {
       while (queryQueueRef.current.filter((job) => job.status === 'running').length < MAX_ACTIVE_QUERIES) {
         const next = queryQueueRef.current.find((job) => job.status === 'queued')
-        if (!next) break
+        const runner = runQueuedQueryRef.current
+        if (!next || !runner) break
         activeQueriesRef.current = queryQueueRef.current.filter((job) => job.status === 'running').length + 1
         setChatLoading(true)
         updateQueuedQuery(next.id, { status: 'running' })
-        void runQueuedQuery({ ...next, status: 'running' })
+        void runner({ ...next, status: 'running' })
           .catch((error) => {
             updateQueuedQuery(next.id, { status: 'error' })
             addMessage({
@@ -1514,7 +1523,7 @@ export default function AgentChat() {
     } finally {
       pumpingQueueRef.current = false
     }
-  }, [addMessage, runQueuedQuery, setChatLoading, updateQueuedQuery])
+  }, [addMessage, setChatLoading, updateQueuedQuery])
 
   const approvePendingPlan = useCallback(() => {
     const pending = pendingPlan
@@ -2185,6 +2194,14 @@ export default function AgentChat() {
             onSettings={(next) => { setAppSettings(next); void window.api.saveSettings(next) }}
           />
           <WorkingModeSelector settings={appSettings} onChange={(next) => { setPlanMode(next.planMode === true); setAppSettings(next); void window.api.saveSettings(next) }} />
+          {availablePersonas.length > 0 && <div className="vd-composer-optional">
+            <select className="vd-composer-select" value={chatPersonaValue} onChange={(event) => setChatPersona(event.target.value)} aria-label="Active chat persona" title="Persona for this chat; added on top of the base prompt and rules">
+              <option value="">Default ({defaultPersona?.name || 'Off'})</option>
+              {availablePersonas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
+              {defaultPersona && <option value={PERSONA_OFF_ID}>No persona</option>}
+            </select>
+            {chatPersonaValue && <button className="btn btn-sm" aria-label="Clear chat persona" title="Use the default persona for this chat" onClick={() => setChatPersona('')}>× Persona</button>}
+          </div>}
           <div className="vd-composer-optional">
             <select className="vd-composer-select" value={appSettings.teamMode || 'auto'} onChange={(event) => { const next = { ...appSettings, teamMode: event.target.value as 'off' | 'auto' | 'always' }; setAppSettings(next); void window.api.saveSettings(next) }} aria-label="Agent environment" title="Choose normal, smart, or agentic execution">
               <option value="off">Normal</option><option value="auto">Smart</option><option value="always">Agentic</option>
@@ -2194,6 +2211,14 @@ export default function AgentChat() {
           <div className="vd-composer-more">
             <button aria-haspopup="menu" aria-expanded={showComposerMore} onClick={() => setShowComposerMore((open) => !open)}>More⌄</button>
             {showComposerMore && <div className="vd-composer-more-popover" role="menu" aria-label="More composer options">
+              {availablePersonas.length > 0 && <label>Chat persona
+                <select className="vd-composer-select" value={chatPersonaValue} onChange={(event) => setChatPersona(event.target.value)} aria-label="Chat persona">
+                  <option value="">Default ({defaultPersona?.name || 'Off'})</option>
+                  {availablePersonas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
+                  {defaultPersona && <option value={PERSONA_OFF_ID}>No persona</option>}
+                </select>
+              </label>}
+              {availablePersonas.length > 0 && chatPersonaValue && <button className="btn btn-sm" onClick={() => setChatPersona('')}>Use default persona</button>}
               <label>Execution environment
                 <select className="vd-composer-select" value={appSettings.teamMode || 'auto'} onChange={(event) => { const next = { ...appSettings, teamMode: event.target.value as 'off' | 'auto' | 'always' }; setAppSettings(next); void window.api.saveSettings(next) }}>
                   <option value="off">Normal</option><option value="auto">Smart</option><option value="always">Agentic</option>

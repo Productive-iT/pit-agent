@@ -16,9 +16,10 @@ This is the locked order for current work. Finish each step before starting the 
 1. **`#93` — Agent checkpoint and undo timeline.** Per-edit snapshots plus a timeline UI in Sessions and Tasks. Merged in PR #105 (merge commit `0cc245c`). Done.
 2. **`#80` + composer and empty-state UX polish.** Regenerate and edit sent messages, remove leftover `@query` text after a file pick, show `@web` in the `@` menu, wire the empty-state **This PC** button, and expose quick actions cleanly. Merged in PR #108 (merge commit `216a52c`). Done.
 3. **`#82` — Per-repo `.agents/mcp.json` loader.** Off by default, with one-time per-repo approval. Merged in PR #109 (merge commit `76e6954`). Done.
-4. **`#97` — Queued shared-state replay must skip destroyed sender windows.** Implemented on `fix/shared-state-replay-97`; pending review and merge.
-5. **Remaining `1.5.0` issues (`#81`, `#83`–`#92`, `#96`).** Then run full combined QA and ship a single `1.5.0` release.
-6. **`1.6.0 / Next`.** The 10 planned desktop-agent items below.
+4. **`#97` — Queued shared-state replay must skip destroyed sender windows.** Merged in PR #110 (merge commit `8a32722`). Done.
+5. **`#81` — Local named personas on top of the system prompt and rules.** Implemented on `feat/named-personas-81`; pending review and merge.
+6. **Remaining `1.5.0` issues (`#83`–`#92`, `#96`).** Then run full combined QA and ship a single `1.5.0` release.
+7. **`1.6.0 / Next`.** The 10 planned desktop-agent items below.
 
 ## 1.5.0 (in progress)
 
@@ -36,12 +37,12 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #80 | #108 | In-chat branching for sent messages (edit and regenerate) plus composer and empty-state polish: `@query` cleanup, `@web` in the `@` menu, **This PC**, and quick actions |
 | #82 | #109 | Per-repo `.agents/mcp.json` loader with real-path containment, 64 KB limit, strict schema, one-time hash-pinned approval, and revoke |
 | #93 | #105 | Agent checkpoint and undo timeline: per-edit pre-edit checkpoints, Sessions/Tasks timeline, workspace-guarded restore with stale-file refusal |
+| #97 | #110 | Queued shared-state replay skips destroyed sender windows and guards trust-rejected sends |
 
 ### Open
 
 | Issue | Area | Item |
 |-------|------|------|
-| #81 | Chat | Named personas on top of the system prompt and rules |
 | #83 | Chores | Drop the unused markdown renderer dependency; Monaco bundle budget |
 | #84 | Editor | Command palette (`Ctrl+Shift+P`) and quick-open (`Ctrl+P`) |
 | #85 | Editor | Split editor panes |
@@ -53,9 +54,8 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #91 | Chat | Side-by-side model compare |
 | #92 | Workspace | Multi-root workspaces |
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
-| #97 | Reliability | Queued shared-state replay must skip destroyed sender windows |
 
-**Pending merge:** #97 (queued shared-state replay skips destroyed sender windows and guards trust-rejected sends) is implemented in the open PR for branch `fix/shared-state-replay-97` and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
+**Pending merge:** #81 (local named personas composed on top of the system prompt and rules) is implemented in the open PR for branch `feat/named-personas-81` and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
 
 **Overlap note:** PIT Agent already has a command palette on `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` (opens in commands mode; press Tab to switch to the file list), and `@`-mentions for workspace files, folders, and connected connectors. Issues #84 and #89 cover only the remaining work (a dedicated quick-open mode and the full editor command set for #84; symbol mentions, git-diff context, and a token budget for #89). Do not duplicate what already exists.
 

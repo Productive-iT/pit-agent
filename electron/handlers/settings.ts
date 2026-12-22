@@ -24,6 +24,7 @@ import { normalizeMcpSettings } from '../../src/lib/mcpSettings'
 import { normalizePricingTable } from '../../src/lib/costTable'
 import { clearEmergencyStop } from '../computerUse'
 import { normalizeMemorySettings } from '../../src/lib/memorySettings'
+import { normalizePersonaSettings } from '../../src/lib/personas'
 import { getActiveWorkspaceRegistry } from '../lib/workspaceRegistry'
 import { untrustedSettingsWorkspaceError } from '../lib/workspaceTrust'
 
@@ -214,6 +215,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.semanticMemoryModelId = typeof parsed.semanticMemoryModelId === 'string' && parsed.semanticMemoryModelId.trim() ? parsed.semanticMemoryModelId.trim() : undefined
     parsed.scheduledTasksEnabled = parsed.scheduledTasksEnabled === true
     parsed.mcp = normalizeMcpSettings(parsed.mcp)
+    Object.assign(parsed, normalizePersonaSettings(parsed))
     parsed.pricingTable = normalizePricingTable(parsed.pricingTable)
     parsed.teamMode ??= 'auto'
     parsed.teamPreset ??= 'default'
@@ -250,6 +252,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       semanticMemoryModelId: undefined,
       scheduledTasksEnabled: false,
       mcp: normalizeMcpSettings({}),
+      ...normalizePersonaSettings({}),
       pricingTable: normalizePricingTable({}),
       teamMode: 'auto',
       teamPreset: 'default',
@@ -335,6 +338,7 @@ export function registerSettingsHandlers() {
         ...settings,
         ...normalizeDataToolSettings(settings),
         ...normalizeAdvancedSettings(settings),
+        ...normalizePersonaSettings(settings),
         permissionMode: settings.permissionMode === 'ask-all-writes' ? 'always' : settings.permissionMode === 'trusted' ? 'auto' : settings.permissionMode,
         commandAllowlist: Array.isArray(settings.commandAllowlist) ? settings.commandAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
         neverRunCommands: Array.isArray(settings.neverRunCommands) ? settings.neverRunCommands.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],

@@ -43,6 +43,7 @@ import type {
   Settings, ProviderConfig, Panel, AgentTask, CheckpointSummary, ToolExecutionSummary, VerificationSummary, RepoIndexStatus,
 } from '../types'
 import { compactConversation, summarizeMessages } from '../lib/chatControl'
+import { PERSONA_OFF_ID } from '../lib/personas'
 import { MAX_AGENT_ACTIVITY_DETAIL_CHARS, MAX_AGENT_ACTIVITY_STEPS } from '../lib/agentActivity'
 
 export const AUTOSAVE_DELAY_MS = 800
@@ -296,6 +297,9 @@ interface AppState {
   // Sessions (persisted to userData/conversations by the main process)
   sessions: ChatSession[]
   currentSessionId: string | null
+  /** Persona chosen for the current chat; '' follows the workspace or global default. */
+  chatPersonaId: string
+  setChatPersona: (personaId: string) => void
   saveSession: () => Promise<void>
   scheduleSessionSave: () => void
   flushSessionSave: () => Promise<void>
@@ -790,6 +794,12 @@ export const useStore = create<AppState>((set, get) => ({
   // Sessions
   sessions: [],
   currentSessionId: null,
+  chatPersonaId: '',
+  setChatPersona: (personaId) => {
+    const clean = typeof personaId === 'string' ? personaId.trim().slice(0, 80) : ''
+    set({ chatPersonaId: clean === PERSONA_OFF_ID ? PERSONA_OFF_ID : clean })
+    if (get().messages.length > 0) get().scheduleSessionSave()
+  },
   saveSession: async () => {
     if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
     const state = get()
@@ -814,6 +824,7 @@ export const useStore = create<AppState>((set, get) => ({
       pinnedSummary: state.pinnedSummary || undefined,
       parentSessionId: state.parentSessionId,
       forkedFromMessageId: state.forkedFromMessageId,
+      personaId: state.chatPersonaId || undefined,
       pinned: existing?.pinned,
       summary,
       resume: {
@@ -868,6 +879,7 @@ export const useStore = create<AppState>((set, get) => ({
         pinnedSummary: session.pinnedSummary,
         parentSessionId: session.parentSessionId,
         forkedFromMessageId: session.forkedFromMessageId,
+        personaId: session.personaId,
         pinned: session.pinned,
         summary: session.summary,
         resume: session.resume as unknown as Record<string, unknown>,
@@ -909,6 +921,7 @@ export const useStore = create<AppState>((set, get) => ({
         forkedFromMessageId: session.forkedFromMessageId || resume?.forkedFromMessageId,
         currentSessionId: id,
         streamingContent: '',
+        chatPersonaId: session.personaId || '',
         ...(resume?.workspacePath ? { workspacePath: resume.workspacePath, currentDirectory: resume.workspacePath } : {}),
         selectedFile: resume?.selectedFile ?? null,
         openFiles: resume?.openFiles || [],
@@ -955,7 +968,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (wasCurrent && autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
     set((s) => ({
       sessions: s.sessions.filter((x) => x.id !== id),
-      ...(wasCurrent ? { messages: [], currentSessionId: null, streamingContent: '', branches: [], activeBranchId: null } : {}),
+      ...(wasCurrent ? { messages: [], currentSessionId: null, streamingContent: '', branches: [], activeBranchId: null, chatPersonaId: '' } : {}),
     }))
     try {
       const result = await window.api.deleteConversation(id)
@@ -968,7 +981,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (get().chatLoading) get().stopGeneration()
     await get().flushSessionSave()
     set({
-      messages: [], currentSessionId: null, streamingContent: '', tasks: [], toolExecutions: [],
+      messages: [], currentSessionId: null, chatPersonaId: '', streamingContent: '', tasks: [], toolExecutions: [],
       branches: [], activeBranchId: null,
       latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined,
       sessionStats: { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
@@ -995,6 +1008,7 @@ export const useStore = create<AppState>((set, get) => ({
         pinnedSummary: typeof rec.pinnedSummary === 'string' ? rec.pinnedSummary : '',
         parentSessionId: typeof rec.parentSessionId === 'string' ? rec.parentSessionId : undefined,
         forkedFromMessageId: typeof rec.forkedFromMessageId === 'string' ? rec.forkedFromMessageId : undefined,
+        personaId: typeof rec.personaId === 'string' && rec.personaId ? rec.personaId : undefined,
         pinned: rec.pinned === true,
         recovered: false,
         summary: typeof rec.summary === 'string' ? rec.summary : undefined,
@@ -1025,6 +1039,7 @@ export const useStore = create<AppState>((set, get) => ({
         branches: restored.branches,
         activeBranchId: restored.activeBranchId,
         currentSessionId: restore.id,
+        chatPersonaId: restore.personaId || '',
         ...(resume?.workspacePath ? { workspacePath: resume.workspacePath, currentDirectory: resume.workspacePath } : {}),
         tasks: resume?.tasks || [],
         terminalTabs: resume?.terminalTabs?.length ? resume.terminalTabs : [{ id: 'term-1', name: 'Terminal 1', cwd: resume?.workspacePath || '' }],
@@ -1095,6 +1110,9 @@ export const useStore = create<AppState>((set, get) => ({
     indexingEnabled: false,
     responseEffort: 'medium',
     strictGrounding: false,
+    personas: [],
+    activePersonaId: '',
+    workspacePersonas: {},
     theme: 'pit-brand',
     telemetryEnabled: false,
     updateChannel: 'stable',

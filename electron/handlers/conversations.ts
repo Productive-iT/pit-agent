@@ -26,6 +26,7 @@ export function registerConversationHandlers() {
     branches?: unknown[]
     activeBranchId?: string
     pinned?: boolean
+    personaId?: string
     summary?: string
     resume?: Record<string, unknown>
   }) => {

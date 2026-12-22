@@ -319,7 +319,7 @@ export type PrerequisiteDownloadResult =
   | { success: true; path: string; sha256: string; bytes: number }
   | { success: false; cancelled?: boolean; error: string }
 export type ConversationBranch = { id: string; label?: string; parentBranchId?: string; forkedFromMessageId?: string; createdAt?: number; messages: ConversationMessage[] }
-export type ConversationInput = { id: string; title?: string; createdAt?: number; messages: ConversationMessage[]; branches?: ConversationBranch[]; activeBranchId?: string; earlierMessages?: ConversationMessage[]; pinnedSummary?: string; parentSessionId?: string; forkedFromMessageId?: string; pinned?: boolean; summary?: string; resume?: Record<string, unknown> }
+export type ConversationInput = { id: string; title?: string; createdAt?: number; messages: ConversationMessage[]; branches?: ConversationBranch[]; activeBranchId?: string; earlierMessages?: ConversationMessage[]; pinnedSummary?: string; parentSessionId?: string; forkedFromMessageId?: string; pinned?: boolean; personaId?: string; summary?: string; resume?: Record<string, unknown> }
 export type ConversationRecord = ConversationInput & { version: number; title: string; createdAt: number; updatedAt: number }
 export type LspLocation = { path: string; line: number; column: number; preview: string }
 export type LspDiagnostic = LspLocation & { message: string; severity: 'error' | 'warning' | 'info' }

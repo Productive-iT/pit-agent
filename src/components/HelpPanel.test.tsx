@@ -33,4 +33,11 @@ describe('HelpPanel diagnostics', () => {
     render(<HelpPanel />)
     expect(await screen.findByText('No diagnostic events recorded.')).toBeInTheDocument()
   })
+
+  it('lists personas in the settings guide', async () => {
+    vi.mocked(window.api.readDiagnostics).mockResolvedValue({ lines: [], report: {} as any, reportText: '' })
+    render(<HelpPanel />)
+    expect(await screen.findByText('Personas')).toBeInTheDocument()
+    expect(screen.getByText(/global default, workspace persona and per-chat choice/)).toBeInTheDocument()
+  })
 })

@@ -11,6 +11,7 @@
  */
 import { AGENT_TOOLS } from '../types'
 import { APP_NAME, AUTHOR_NAME, AUTHOR_URL, REPO_URL } from './brand'
+import { personaPromptSection, type PersonaPrompt } from './personas'
 
 export const MAX_TOOL_ROUNDS = 15
 export const MAX_TOOL_RESULT_CHARS = 12_000
@@ -197,10 +198,11 @@ export function buildContext({
   return parts.join('\n\n')
 }
 
-export function buildSystemPrompt(opts: { planMode: boolean; context: string; customRules?: string; responseEffort?: 'low' | 'medium' | 'high'; strictGrounding?: boolean }): string {
+export function buildSystemPrompt(opts: { planMode: boolean; context: string; customRules?: string; responseEffort?: 'low' | 'medium' | 'high'; strictGrounding?: boolean; persona?: PersonaPrompt | null }): string {
   const modeLine = opts.planMode
     ? 'Plan Mode is ON: propose a plan and wait for approval. Do not modify anything.'
     : 'Plan Mode is OFF: execute the task.'
+  const personaSection = personaPromptSection(opts.persona)
   return [
     TOOL_SYSTEM_PROMPT,
     `## Session\n${modeLine}`,
@@ -208,6 +210,7 @@ export function buildSystemPrompt(opts: { planMode: boolean; context: string; cu
     opts.strictGrounding ? '## Strict grounding (enabled)\nClaim files, tests, commands, edits, and outcomes only when a tool result in this chat proves them. Cite exact file paths and say "not checked" when evidence is missing. Never report success without verifying tool output.' : '',
     opts.context ? `## Context\n${opts.context}` : '',
     opts.customRules?.trim() ? `## User rules\n${opts.customRules.trim()}` : '',
+    personaSection,
   ].filter(Boolean).join('\n\n')
 }
 

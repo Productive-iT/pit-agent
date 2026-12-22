@@ -43,6 +43,16 @@ describe('conversationStore', () => {
     expect(list[0]).toMatchObject({ version: 2, title: 'Second chat' })
   })
 
+  it('keeps the per-chat persona binding on disk and drops a cleared binding', async () => {
+    await saveConversation(dir, { id: 'session-persona', messages: [msg('1', 'user', 'Hi')], personaId: '  persona-risk  ' })
+    const [listed] = await listConversations(dir)
+    expect(listed.personaId).toBe('persona-risk')
+    expect((await readConversation(dir, 'session-persona'))?.personaId).toBe('persona-risk')
+
+    await saveConversation(dir, { id: 'session-persona', messages: [msg('1', 'user', 'Hi')], personaId: '' })
+    expect((await readConversation(dir, 'session-persona'))?.personaId).toBeUndefined()
+  })
+
   it('repeated saves update the same session file instead of creating duplicates', async () => {
     const created = await saveConversation(dir, { id: 'session-x', createdAt: 1000, messages: [msg('1', 'user', 'Hi')] })
     await saveConversation(dir, {

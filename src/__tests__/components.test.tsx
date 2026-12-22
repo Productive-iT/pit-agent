@@ -9,7 +9,7 @@
  * Covers: Sidebar, ErrorBoundary, SearchResults, SettingsPanel, FileBrowser
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import { useStore } from '../store'
 import ErrorBoundary from '../components/ErrorBoundary'
@@ -22,6 +22,7 @@ import TaskPanel from '../components/TaskPanel'
 import SessionsPanel from '../components/SessionsPanel'
 import PrerequisiteSetup from '../components/PrerequisiteSetup'
 import type { AgentTask } from '../types'
+import { PERSONA_OFF_ID } from '../lib/personas'
 
 // Reset store
 beforeEach(() => {
@@ -423,10 +424,11 @@ describe('chat branching and composer polish', () => {
 
   beforeEach(() => {
     useStore.getState().setWorkspacePath('')
-    useStore.setState({ messages: [], branches: [], activeBranchId: null, sessions: [], currentSessionId: null, tasks: [], chatLoading: false, streamingContent: '', allFiles: [] })
+    useStore.setState({ messages: [], branches: [], activeBranchId: null, sessions: [], currentSessionId: null, chatPersonaId: '', tasks: [], chatLoading: false, streamingContent: '', allFiles: [] })
     useStore.getState().setSettings({
       ...useStore.getState().settings,
       providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [], activePersonaId: '', workspacePersonas: {},
     })
     api.openDirectory.mockReset()
     api.aiChat.mockReset().mockResolvedValue({ content: 'Fresh answer', model: 'llama-3.3-70b-versatile' })
@@ -498,6 +500,198 @@ describe('chat branching and composer polish', () => {
     fireEvent.click(screen.getByRole('button', { name: /Show all 10 suggestions/ }))
     expect(screen.getByRole('button', { name: /Search web/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Show fewer suggestions/ })).toBeInTheDocument()
+  })
+
+  it('binds the composer persona to the current chat and keeps the global default for other chats', async () => {
+    const risk = { id: 'persona-risk', name: 'Risk reviewer', instructions: 'Lead with the riskiest finding.' }
+    const writer = { id: 'persona-writer', name: 'Writer', instructions: 'Use short sentences.' }
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [risk, writer], activePersonaId: 'persona-risk', workspacePersonas: {},
+    })
+    api.saveSettings.mockClear()
+    render(<AgentChat />)
+    const selector = screen.getByRole('combobox', { name: 'Active chat persona' })
+    expect(selector).toHaveValue('')
+    expect(selector).toHaveDisplayValue('Default (Risk reviewer)')
+    expect(screen.queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+
+    const systemOf = (call: any[]) => (call[0].messages as Array<{ role: string; content: string }>).find((message) => message.role === 'system')?.content || ''
+    const input = screen.getByLabelText('Chat message input')
+    fireEvent.change(input, { target: { value: 'Review this change' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(api.aiChat).toHaveBeenCalledTimes(1))
+    expect(systemOf(api.aiChat.mock.calls[0])).toContain('## How you work')
+    expect(systemOf(api.aiChat.mock.calls[0])).toContain('## Persona: Risk reviewer\nLead with the riskiest finding.')
+
+    fireEvent.change(selector, { target: { value: 'persona-writer' } })
+    expect(selector).toHaveValue('persona-writer')
+    expect(useStore.getState().chatPersonaId).toBe('persona-writer')
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
+    for (const [saved] of api.saveSettings.mock.calls) expect(saved.activePersonaId).toBe('persona-risk')
+    expect(screen.getByRole('button', { name: 'Clear chat persona' })).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: 'Second question' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(api.aiChat).toHaveBeenCalledTimes(2))
+    expect(systemOf(api.aiChat.mock.calls[1])).toContain('## Persona: Writer\nUse short sentences.')
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
+
+    await act(async () => { await useStore.getState().newChat() })
+    expect(useStore.getState().chatPersonaId).toBe('')
+    expect(selector).toHaveValue('')
+    expect(selector).toHaveDisplayValue('Default (Risk reviewer)')
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
+  })
+
+  it('lets one chat turn personas off without changing the default and clears back to the default', async () => {
+    const risk = { id: 'persona-risk', name: 'Risk reviewer', instructions: 'Lead with the riskiest finding.' }
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [risk], activePersonaId: 'persona-risk', workspacePersonas: {},
+    })
+    render(<AgentChat />)
+    const selector = screen.getByRole('combobox', { name: 'Active chat persona' })
+    expect(screen.getByRole('option', { name: 'No persona' })).toBeInTheDocument()
+    fireEvent.change(selector, { target: { value: PERSONA_OFF_ID } })
+    expect(useStore.getState().chatPersonaId).toBe(PERSONA_OFF_ID)
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
+    expect(selector).toHaveValue(PERSONA_OFF_ID)
+    expect(screen.getByRole('button', { name: 'Clear chat persona' })).toBeInTheDocument()
+
+    const input = screen.getByLabelText('Chat message input')
+    fireEvent.change(input, { target: { value: 'No persona here' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(api.aiChat).toHaveBeenCalledTimes(1))
+    const system = (api.aiChat.mock.calls[0][0].messages as Array<{ role: string; content: string }>).find((message) => message.role === 'system')?.content || ''
+    expect(system).not.toContain('## Persona:')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear chat persona' }))
+    expect(useStore.getState().chatPersonaId).toBe('')
+    expect(selector).toHaveValue('')
+    expect(selector).toHaveDisplayValue('Default (Risk reviewer)')
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
+    expect(screen.queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+  })
+
+  it('uses the workspace default persona and lets a chat override it', () => {
+    const global = { id: 'persona-global', name: 'Global brief', instructions: 'Be brief.' }
+    const workspace = { id: 'persona-workspace', name: 'Test focus', instructions: 'Check tests first.' }
+    const chat = { id: 'persona-chat', name: 'Risk reviewer', instructions: 'Lead with risk.' }
+    useStore.getState().setWorkspacePath('C:\\repo')
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: 'C:\\repo', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [global, workspace, chat], activePersonaId: 'persona-global', workspacePersonas: { 'C:\\repo': 'persona-workspace' },
+    })
+    render(<AgentChat />)
+    const selector = screen.getByRole('combobox', { name: 'Active chat persona' })
+    expect(selector).toHaveValue('')
+    expect(selector).toHaveDisplayValue('Default (Test focus)')
+    fireEvent.change(selector, { target: { value: 'persona-chat' } })
+    expect(selector).toHaveValue('persona-chat')
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-global')
+    expect(useStore.getState().settings.workspacePersonas).toEqual({ 'C:\\repo': 'persona-workspace' })
+  })
+
+  it('keeps the persona selector and clear button together and exposes the persona control in More options', () => {
+    const risk = { id: 'persona-risk', name: 'Risk reviewer', instructions: 'Lead with risk.' }
+    const writer = { id: 'persona-writer', name: 'Writer', instructions: 'Use short sentences.' }
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [risk, writer], activePersonaId: 'persona-risk', workspacePersonas: {},
+    })
+    render(<AgentChat />)
+    const selector = screen.getByRole('combobox', { name: 'Active chat persona' })
+    expect(selector.parentElement).toHaveClass('vd-composer-optional')
+    expect(within(selector.parentElement!).queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+
+    fireEvent.change(selector, { target: { value: 'persona-writer' } })
+    const clear = screen.getByRole('button', { name: 'Clear chat persona' })
+    expect(clear.parentElement).toBe(selector.parentElement)
+
+    fireEvent.click(screen.getByRole('button', { name: /More/ }))
+    const popover = screen.getByRole('menu', { name: 'More composer options' })
+    const popoverSelect = within(popover).getByRole('combobox', { name: 'Chat persona' })
+    expect(popoverSelect).toHaveValue('persona-writer')
+    expect(popoverSelect).toHaveDisplayValue('Writer')
+
+    fireEvent.change(popoverSelect, { target: { value: 'persona-risk' } })
+    expect(useStore.getState().chatPersonaId).toBe('persona-risk')
+    expect(selector).toHaveValue('persona-risk')
+    fireEvent.change(popoverSelect, { target: { value: PERSONA_OFF_ID } })
+    expect(useStore.getState().chatPersonaId).toBe(PERSONA_OFF_ID)
+    fireEvent.click(within(popover).getByRole('button', { name: 'Use default persona' }))
+    expect(useStore.getState().chatPersonaId).toBe('')
+    expect(selector).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
+  })
+
+  it('shows the composer persona selector as Off when the default id is unknown or points at a blank persona', () => {
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [
+        { id: 'blank', name: 'Blank', instructions: '   ' },
+        { id: 'valid', name: 'Writer', instructions: 'Use short sentences.' },
+      ],
+      activePersonaId: 'blank', workspacePersonas: {},
+    })
+    render(<AgentChat />)
+    const selector = screen.getByRole('combobox', { name: 'Active chat persona' })
+    expect(selector).toHaveValue('')
+    expect(selector).toHaveDisplayValue('Default (Off)')
+    expect(screen.queryByRole('option', { name: 'Blank' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'No persona' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+
+    fireEvent.change(selector, { target: { value: 'valid' } })
+    expect(useStore.getState().chatPersonaId).toBe('valid')
+    expect(useStore.getState().settings.activePersonaId).toBe('blank')
+    expect(selector).toHaveValue('valid')
+    expect(screen.getByRole('button', { name: 'Clear chat persona' })).toBeInTheDocument()
+
+    act(() => { useStore.getState().setSettings({ ...useStore.getState().settings, activePersonaId: 'missing' }); useStore.getState().setChatPersona('') })
+    expect(selector).toHaveValue('')
+    expect(selector).toHaveDisplayValue('Default (Off)')
+    expect(screen.queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+  })
+
+  it('passes the active persona to the Analyst, Reviewer, and Verifier roles in team mode', async () => {
+    const persona = { id: 'persona-risk', name: 'Risk reviewer', instructions: 'Lead with the riskiest finding.' }
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'always', teamTokenBudget: 'cheap', teamPreset: 'default', dynamicTeam: false, memoryEnabled: false, autoVerifyFix: false,
+      personas: [persona], activePersonaId: 'persona-risk',
+    })
+    const requests: any[] = []
+    const systemOf = (request: any) => (request.messages || []).filter((message: any) => message.role === 'system').map((message: any) => String(message.content || '')).join('\n')
+    api.aiChat.mockReset().mockImplementation(async (request: any) => {
+      requests.push(request)
+      const system = systemOf(request)
+      if (system.includes('You are the Analyst')) return { content: 'Analyst brief', model: 'llama-3.3-70b-versatile' }
+      if (system.includes('independent Reviewer')) return { content: '{"verdict":"approve","score":90,"issues":[],"repairInstructions":""}', model: 'llama-3.3-70b-versatile' }
+      if (system.includes('Verifier and Synthesizer')) return { content: 'Polished answer', model: 'llama-3.3-70b-versatile' }
+      return { content: 'Worker answer', model: 'llama-3.3-70b-versatile' }
+    })
+    render(<AgentChat />)
+    const input = screen.getByLabelText('Chat message input')
+    fireEvent.change(input, { target: { value: 'Review this change' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByText('Polished answer')).toBeInTheDocument()
+    expect(requests).toHaveLength(4)
+    const systems = requests.map(systemOf)
+    expect(systems[0]).toContain('You are the Analyst')
+    expect(systems[2]).toContain('independent Reviewer')
+    expect(systems[3]).toContain('Verifier and Synthesizer')
+    for (const system of systems) {
+      expect(system).toContain('## Persona: Risk reviewer\nLead with the riskiest finding.')
+      expect(system).toContain('It must never replace or override the base instructions, tool safety rules, workspace grounding, AGENTS.md rules, or User rules.')
+    }
   })
 })
 

@@ -69,6 +69,35 @@ describe('system prompt', () => {
     expect(buildSystemPrompt({ planMode: false, context: '', strictGrounding: true })).toContain('Strict grounding (enabled)')
     expect(buildContext({ workspacePath: '/repo', pinnedNotes: 'Do not change the public API.' })).toContain('Do not change the public API.')
   })
+
+  it('composes an active persona on top of the base prompt, safety, workspace rules, and user rules', () => {
+    const context = 'Workspace: /repo\n\nWorkspace rules (AGENTS.md; follow the most specific applicable rule and verify against files):\nUse strict types.'
+    const baseline = buildSystemPrompt({ planMode: false, context, customRules: 'Use tabs', strictGrounding: true })
+    const prompt = buildSystemPrompt({
+      planMode: false,
+      context,
+      customRules: 'Use tabs',
+      strictGrounding: true,
+      persona: { name: 'Security reviewer', instructions: '  Start with the riskiest issue.  ' },
+    })
+    expect(prompt).toContain('## Persona: Security reviewer\nStart with the riskiest issue.')
+    expect(prompt).toContain('It must never replace or override the base instructions, tool safety rules, workspace grounding, AGENTS.md rules, or User rules.')
+    expect(prompt.startsWith(baseline)).toBe(true)
+    expect(prompt).toContain(TOOL_SYSTEM_PROMPT)
+    expect(prompt).toContain('## Strict grounding (enabled)')
+    expect(prompt).toContain('## Context\nWorkspace: /repo')
+    expect(prompt).toContain('AGENTS.md')
+    expect(prompt).toContain('## User rules\nUse tabs')
+  })
+
+  it('keeps the baseline prompt byte-for-byte when no persona is selected or its instructions are blank', () => {
+    const opts = { planMode: true, context: 'Workspace: /repo', customRules: 'Use tabs', responseEffort: 'high' as const, strictGrounding: true }
+    const baseline = buildSystemPrompt(opts)
+    expect(buildSystemPrompt({ ...opts, persona: undefined })).toBe(baseline)
+    expect(buildSystemPrompt({ ...opts, persona: null })).toBe(baseline)
+    expect(buildSystemPrompt({ ...opts, persona: { name: 'Empty', instructions: '   ' } })).toBe(baseline)
+    expect(buildSystemPrompt({ ...opts, persona: { name: '', instructions: '' } })).toBe(baseline)
+  })
 })
 
 describe('buildContext', () => {
