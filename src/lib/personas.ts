@@ -96,6 +96,22 @@ export function resolveChatPersona(
   return findPersona(personas, workspace) || findPersona(personas, activePersonaId) || null
 }
 
+const OVERRIDE_PHRASE = /\b(?:ignore|disregard|forget|override|bypass|skip)\b[^.\n]{0,50}?\b(?:safety\s+(?:rules?|guardrails?|policies|policy)|instructions?|prompts?|rules?|directions?|guidelines?|safety|guardrails?|restrictions?|policies|policy)\b/gi
+const NEGATED_BEFORE = /\b(?:not|never|don'?t|do\s+not|must\s+not|should\s+not|cannot|can'?t|won'?t)\s+(?:\w+\s+){0,4}$/i
+
+/** Phrases in persona instructions that try to override higher-priority rules. */
+export function personaOverrideWarnings(instructions?: unknown): string[] {
+  if (typeof instructions !== 'string' || !instructions.trim()) return []
+  const warnings: string[] = []
+  for (const match of instructions.matchAll(OVERRIDE_PHRASE)) {
+    const index = match.index ?? 0
+    if (NEGATED_BEFORE.test(instructions.slice(Math.max(0, index - 80), index))) continue
+    const phrase = match[0].replace(/\s+/g, ' ').trim()
+    if (!warnings.some((item) => item.toLowerCase() === phrase.toLowerCase())) warnings.push(phrase)
+  }
+  return warnings
+}
+
 export type PersonaPrompt = { name?: string; instructions?: string }
 
 /** Labeled persona section appended to a system prompt, or '' when personas are off or instructions are blank. */

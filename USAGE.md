@@ -137,6 +137,8 @@ Personas are local named instruction sets. They add to the system prompt. They d
 
 Each chat uses its own persona first, then the workspace persona, then the global default persona. Changing the persona in one chat does not change other chats or the global default.
 
+Settings → **Context & Rules** also shows a read-only **System prompt preview** for the current chat. It shows the base prompt, session details, context rules, user rules, and persona. If persona instructions contain override wording such as "ignore previous instructions", Settings shows a warning next to the persona and in the preview. The persona section still says that the base instructions, safety rules, workspace grounding, AGENTS.md rules, and User rules win.
+
 Persona text is stored in local settings, and each chat stores its own persona choice with the conversation. Persona text is sent only to the configured chat providers, as part of the normal system prompt and the team role prompts. In Smart and Agentic modes, the active persona also applies to the Analyst, Reviewer, Verifier, and Specialist roles. With no persona selected, the system prompt is the same as without personas.
 
 ### Agent environments

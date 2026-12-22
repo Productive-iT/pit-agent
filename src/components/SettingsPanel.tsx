@@ -10,7 +10,8 @@ import type { McpServerConfig, Persona, RepoMcpConfigStatus, Settings, TeamPrese
 import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL, supportDonateHref } from '../lib/brand'
 import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
-import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, PERSONA_OFF_ID, normalizePersonaSettings, workspacePersonaKey } from '../lib/personas'
+import { buildContext, buildSystemPrompt } from '../lib/agent'
+import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, PERSONA_OFF_ID, normalizePersonaSettings, personaOverrideWarnings, resolveChatPersona, workspacePersonaKey } from '../lib/personas'
 import { SETTINGS_PAGES, searchSettings, type SettingsPage, type SettingsSearchItem } from '../lib/settingsNavigation'
 import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
 import { TEAM_PRESET_LABELS } from '../lib/multiAgent'
@@ -37,7 +38,7 @@ function SettingRow({ row }: { row: Row }) {
 }
 
 export default function SettingsPanel() {
-  const { settings, setSettings, workspacePath, projectMemory, workspaceRules, setProjectMemory, setWorkspacePath, setCurrentDirectory, setActivePanel } = useStore()
+  const { settings, setSettings, workspacePath, projectMemory, workspaceRules, setProjectMemory, setWorkspacePath, setCurrentDirectory, setActivePanel, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, chatPersonaId, planMode } = useStore()
   const [page, setPage] = useState<SettingsPage>('General')
   const [query, setQuery] = useState('')
   const [message, setMessage] = useState('')
@@ -115,6 +116,33 @@ export default function SettingsPanel() {
     else delete next[key]
     await save({ workspacePersonas: next })
   }
+  const previewPersona = resolveChatPersona(settings, workspacePath, chatPersonaId)
+  const draftWarnings = personaOverrideWarnings(personaDraft.instructions)
+  const previewPrompt = buildSystemPrompt({
+    planMode,
+    context: buildContext({
+      workspacePath,
+      selectedFile,
+      fileContent,
+      openFiles,
+      workspaceFiles: allFiles,
+      recentEdits: fileEditHistory,
+      projectMemory,
+      projectRules: workspaceRules,
+      pinnedNotes: projectNotes,
+      conversationSummary: pinnedSummary,
+      resumeNote: [
+        latestCheckpoint ? `Latest recovery checkpoint: ${latestCheckpoint.label} (${latestCheckpoint.files.join(', ')})` : '',
+        lastVerification ? `Last verification: ${lastVerification.ok ? 'passed' : 'failed'} ${lastVerification.command}\n${lastVerification.summary}` : '',
+        tasks.length ? `Task state:\n${tasks.slice(-5).map((task) => `- ${task.status}: ${task.title}`).join('\n')}` : '',
+        toolExecutions.length ? `Recent tool outcomes:\n${toolExecutions.slice(-8).map((run) => `- ${run.ok ? 'OK' : 'FAILED'} ${run.name}: ${run.resultSummary}`).join('\n')}` : '',
+      ].filter(Boolean).join('\n'),
+    }),
+    customRules: settings.customRules,
+    responseEffort: settings.responseEffort || 'medium',
+    strictGrounding: settings.strictGrounding === true,
+    persona: previewPersona,
+  })
   const savePersonaDraft = async () => {
     const name = personaDraft.name.trim().slice(0, MAX_PERSONA_NAME_CHARS)
     const instructions = personaDraft.instructions.trim().slice(0, MAX_PERSONA_INSTRUCTIONS_CHARS)
@@ -335,7 +363,7 @@ export default function SettingsPanel() {
     {personas.length === 0
       ? <p className="pit-settings-empty">No personas yet. Create one below.</p>
       : personas.map((persona) => <div className="pit-settings-row" key={persona.id}>
-        <div className="pit-settings-row-copy"><strong>{persona.name}{[persona.id === activePersonaId ? 'Default' : '', persona.id === workspacePersonaId ? 'Workspace' : ''].filter(Boolean).map((tag) => ` · ${tag}`).join('')}</strong><span>{persona.instructions}</span></div>
+        <div className="pit-settings-row-copy"><strong>{persona.name}{[persona.id === activePersonaId ? 'Default' : '', persona.id === workspacePersonaId ? 'Workspace' : ''].filter(Boolean).map((tag) => ` · ${tag}`).join('')}</strong><span>{persona.instructions}</span>{personaOverrideWarnings(persona.instructions).map((phrase) => <span key={phrase} role="alert" className="pit-settings-warning">Possible override wording: "{phrase}". A persona never replaces safety rules or workspace grounding.</span>)}</div>
         <div className="pit-settings-control">
           <button onClick={() => setPersonaDraft({ id: persona.id, name: persona.name, instructions: persona.instructions })}>Edit persona</button>
           <button onClick={() => { void deletePersona(persona.id) }}>Delete persona</button>
@@ -345,9 +373,16 @@ export default function SettingsPanel() {
       <strong>{personaDraft.id ? 'Edit persona' : 'Create persona'}</strong>
       <input aria-label="Persona name" placeholder="Persona name" value={personaDraft.name} onChange={(event) => setPersonaDraft({ ...personaDraft, name: event.target.value })} />
       <textarea aria-label="Persona instructions" placeholder="Extra instructions that add to the system prompt" rows={4} value={personaDraft.instructions} onChange={(event) => setPersonaDraft({ ...personaDraft, instructions: event.target.value })} />
+      {draftWarnings.length > 0 && <p role="alert" className="pit-settings-warning">Possible override wording: "{draftWarnings[0]}". A persona never replaces safety rules or workspace grounding.</p>}
       <button onClick={() => { void savePersonaDraft() }}>{personaDraft.id ? 'Save persona' : 'Create persona'}</button>
       {personaDraft.id && <button onClick={() => setPersonaDraft({ id: '', name: '', instructions: '' })}>Cancel persona edit</button>}
     </div>
+  </Card> : null
+
+  const previewPage = !query && page === 'Context & Rules' ? <Card title="System prompt preview">
+    <p className="pit-settings-empty" style={{ margin: '12px 0 0' }}>Read-only preview for the current chat and settings. It shows the base prompt, session, context rules, user rules, and persona, and updates when these change. The model receives this prompt when you send a message.</p>
+    {previewPersona && personaOverrideWarnings(previewPersona.instructions).map((phrase) => <p key={phrase} role="alert" className="pit-settings-warning">The active persona contains override wording: "{phrase}". A persona never replaces safety rules or workspace grounding.</p>)}
+    <pre className="pit-settings-preview" aria-label="System prompt preview text">{previewPrompt}</pre>
   </Card> : null
 
   return <div className="pit-settings-shell">
@@ -403,6 +438,7 @@ export default function SettingsPanel() {
         </div>
       </Card>}
       {personaPage}
+      {previewPage}
       {query && results.length === 0 && <p>No settings found.</p>}
       {message && <p className="pit-settings-message" role="status">{message}</p>}
     </main>
