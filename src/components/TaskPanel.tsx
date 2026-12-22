@@ -31,6 +31,7 @@ export function buildTaskReviewSummary(
   executions: ToolExecutionSummary[],
   verification: VerificationSummary | undefined,
   checkpoint: CheckpointSummary | undefined,
+  checkpoints: CheckpointSummary[] = [],
 ): TaskReviewSummary {
   const writeTools = new Set(['write_file', 'edit_file', 'create_file', 'delete_file', 'multi_file_edit', 'archive_extract', 'vscode_apply_edit'])
   const stepChangedFiles = task.steps.flatMap((step) => {
@@ -65,10 +66,13 @@ export function buildTaskReviewSummary(
   const taskVerification = verification && verification.timestamp >= task.createdAt && taskCommands.includes(verification.command)
     ? verification
     : undefined
-  const taskCheckpoint = checkpoint && checkpoint.createdAt >= task.createdAt
+  const linkedCheckpoint = checkpoints
+    .filter((item) => item.taskId === task.id)
+    .sort((a, b) => b.createdAt - a.createdAt)[0]
+  const taskCheckpoint = linkedCheckpoint || (checkpoint && checkpoint.taskId === undefined && checkpoint.createdAt >= task.createdAt
     && (changedFiles.length === 0 || checkpoint.files.some((file) => changedFiles.includes(file)))
     ? checkpoint
-    : undefined
+    : undefined)
   return {
     changedFiles,
     commands: taskCommands,
@@ -78,7 +82,7 @@ export function buildTaskReviewSummary(
 }
 
 export default function TaskPanel() {
-  const { tasks, fileEditHistory, toolExecutions, lastVerification, latestCheckpoint } = useStore()
+  const { tasks, fileEditHistory, toolExecutions, lastVerification, latestCheckpoint, checkpoints, setActivePanel } = useStore()
   const [expandedTask, setExpandedTask] = useState<string | null>(
     tasks.length > 0 ? tasks[tasks.length - 1].id : null
   )
@@ -180,7 +184,7 @@ export default function TaskPanel() {
                         <div aria-labelledby={`review-title-${task.id}`} style={{ marginBottom: 10, padding: 9, borderRadius: 6, background: 'var(--accent-soft)', border: '1px solid var(--border)' }}>
                           <div id={`review-title-${task.id}`} style={{ fontSize: 12, fontWeight: 700, marginBottom: 7 }}>Post-run review</div>
                          {(() => {
-                           const review = buildTaskReviewSummary(task, fileEditHistory, toolExecutions, lastVerification, latestCheckpoint)
+                           const review = buildTaskReviewSummary(task, fileEditHistory, toolExecutions, lastVerification, latestCheckpoint, checkpoints)
                            return (
                               <div style={{ display: 'grid', gap: 7, fontSize: 11 }}>
                                 <div>
@@ -199,7 +203,12 @@ export default function TaskPanel() {
                                 </div>
                                 <div>
                                   <div role="heading" aria-level={3} style={{ color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 2 }}>Restore</div>
-                                  <div>{review.checkpoint ? `Available · ${review.checkpoint.files.length} file${review.checkpoint.files.length === 1 ? '' : 's'} · restore from Sessions` : 'No checkpoint available'}</div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                    <span>{review.checkpoint ? `${review.checkpoint.label} · ${review.checkpoint.files.length} file${review.checkpoint.files.length === 1 ? '' : 's'} · ${review.checkpoint.status === 'pending' ? 'in progress' : 'ready to restore'}` : 'No checkpoint available'}</span>
+                                    {review.checkpoint && (
+                                      <button type="button" className="btn btn-sm" onClick={() => setActivePanel('sessions')} title="Open the checkpoint timeline in Sessions">Open Sessions</button>
+                                    )}
+                                  </div>
                                </div>
                              </div>
                            )

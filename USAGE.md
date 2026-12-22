@@ -247,7 +247,7 @@ Commands include panel navigation, toggling the terminal, **New Chat**, and **Go
   - Linux: `~/.config/VD Agent/conversations`
 - On startup the most recent chat is restored, including its workspace, open files, tasks, recent tool outcomes, provider/model, terminal summary, verification result, and recovery checkpoint.
 - The **Sessions** panel can search, rename, pin, import, export, open, and delete chats. **＋ New chat** starts a fresh conversation, and the previous one stays in history.
-- Before agent file edits or deletes, PIT Agent stores a bounded pre-change checkpoint. Use **Restore** on the session to return the recorded files to that state. Command and Git side effects are not included.
+- Before each agent file edit, multi-file edit, write, or delete, PIT Agent stores a bounded pre-change checkpoint with a short label, time, file list, and finalized status. Up to 20 checkpoints are kept per chat, with a 2 MB limit per file and a 12 MB limit per checkpoint. Open **Checkpoint timeline** on a session to see checkpoints newest first, expand the file list, and use **Restore** on one checkpoint. Restore asks for confirmation, refuses files that changed after the agent edit, and refuses checkpoints from a workspace other than the open workspace. Command and Git side effects are not included.
 - Deleting a chat asks for confirmation, then removes its file from disk.
 - Configured API keys and common key formats are redacted before saving. If the current file is corrupt, PIT Agent attempts its `.bak` copy. Files from older versions still load.
 - Chats that contain only system notices (for example "No API key is configured") are not saved.

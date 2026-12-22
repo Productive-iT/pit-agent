@@ -528,10 +528,10 @@ try {
 
   const changed = await a.evaluate(`window.api.toolExecute({ name: 'write_file', args: { path: 'checkpoint-smoke.txt', content: 'after checkpoint\\n' }, workspace: ${JSON.stringify(workspace)}, sessionId: 'smoke-session', taskId: 'smoke-task' })`)
   const checkpoints = await a.evaluate(`window.api.listCheckpoints('smoke-session')`)
-  check('agent file writes create a pre-edit checkpoint', !!changed?.result && Array.isArray(checkpoints) && checkpoints.length === 1 && checkpoints[0].files.some((file) => file.relativePath === 'checkpoint-smoke.txt'))
+  check('agent file writes create a pre-edit checkpoint', !!changed?.result && Array.isArray(checkpoints) && checkpoints.length === 1 && checkpoints[0].files.includes('checkpoint-smoke.txt') && checkpoints[0].status === 'finalized')
   const checkpointSummary = checkpoints?.[0] ? {
     id: checkpoints[0].id, sessionId: checkpoints[0].sessionId, createdAt: checkpoints[0].createdAt,
-    label: checkpoints[0].label, files: checkpoints[0].files.map((file) => file.relativePath),
+    label: checkpoints[0].label, files: checkpoints[0].files,
   } : null
   const restoredCheckpoint = checkpoints?.[0]
     ? await a.evaluate(`window.api.restoreCheckpoint('smoke-session', ${JSON.stringify(checkpoints[0].id)})`)

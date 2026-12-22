@@ -201,6 +201,9 @@ interface AppState {
   recordToolExecution: (run: ToolExecutionSummary) => void
   latestCheckpoint: CheckpointSummary | undefined
   setLatestCheckpoint: (checkpoint: CheckpointSummary | undefined) => void
+  checkpoints: CheckpointSummary[]
+  recordCheckpoint: (checkpoint: CheckpointSummary) => void
+  clearRestoredCheckpoint: (sessionId: string, checkpointId: string) => void
   lastVerification: VerificationSummary | undefined
   setLastVerification: (verification: VerificationSummary | undefined) => void
   projectMemory: string
@@ -532,7 +535,38 @@ export const useStore = create<AppState>((set, get) => ({
     get().scheduleSessionSave()
   },
   latestCheckpoint: undefined,
-  setLatestCheckpoint: (checkpoint) => { set({ latestCheckpoint: checkpoint }); get().scheduleSessionSave() },
+  checkpoints: [],
+  setLatestCheckpoint: (checkpoint) => {
+    set((s) => ({
+      latestCheckpoint: checkpoint,
+      checkpoints: checkpoint
+        ? [checkpoint, ...s.checkpoints.filter((item) => item.id !== checkpoint.id)].sort((a, b) => b.createdAt - a.createdAt).slice(0, 20)
+        : [],
+    }))
+    get().scheduleSessionSave()
+  },
+  recordCheckpoint: (checkpoint) => {
+    const latest = get().latestCheckpoint
+    if (!latest || latest.id === checkpoint.id || checkpoint.createdAt >= latest.createdAt) {
+      get().setLatestCheckpoint(checkpoint)
+      return
+    }
+    set((s) => ({
+      checkpoints: [checkpoint, ...s.checkpoints.filter((item) => item.id !== checkpoint.id)].sort((a, b) => b.createdAt - a.createdAt).slice(0, 20),
+    }))
+    get().scheduleSessionSave()
+  },
+  clearRestoredCheckpoint: (sessionId, checkpointId) => {
+    set((s) => ({
+      sessions: s.sessions.map((session) => session.id === sessionId && session.resume?.checkpoint?.id === checkpointId
+        ? { ...session, resume: { ...session.resume, checkpoint: undefined } }
+        : session),
+      ...(s.currentSessionId === sessionId && s.latestCheckpoint?.id === checkpointId
+        ? { latestCheckpoint: undefined, checkpoints: s.checkpoints.filter((item) => item.id !== checkpointId) }
+        : {}),
+    }))
+    get().scheduleSessionSave()
+  },
   lastVerification: undefined,
   setLastVerification: (verification) => { set({ lastVerification: verification }); get().scheduleSessionSave() },
   projectMemory: '',
@@ -560,7 +594,7 @@ export const useStore = create<AppState>((set, get) => ({
     const recent = source.messages.slice(-6)
     const parent = source.currentSessionId || undefined
     const id = newSessionId()
-    set({ currentSessionId: id, messages: [summaryMessage(summary), ...recent], earlierMessages: source.messages.slice(0, -6), pinnedSummary: summary, parentSessionId: parent, forkedFromMessageId: undefined, tasks: [], toolExecutions: [], latestCheckpoint: undefined, lastVerification: undefined })
+    set({ currentSessionId: id, messages: [summaryMessage(summary), ...recent], earlierMessages: source.messages.slice(0, -6), pinnedSummary: summary, parentSessionId: parent, forkedFromMessageId: undefined, tasks: [], toolExecutions: [], latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined })
     await get().saveSession()
   },
   forkFromMessage: async (messageId) => {
@@ -572,7 +606,7 @@ export const useStore = create<AppState>((set, get) => ({
     const selected = source.messages.slice(0, index + 1)
     const summary = summarizeMessages(selected, source.settings.goal, source.projectNotes)
     const recent = selected.slice(-6)
-    set({ currentSessionId: newSessionId(), messages: [summaryMessage(summary), ...recent], earlierMessages: selected.slice(0, -6), pinnedSummary: summary, parentSessionId: source.currentSessionId || undefined, forkedFromMessageId: messageId, tasks: [], toolExecutions: [], latestCheckpoint: undefined, lastVerification: undefined })
+    set({ currentSessionId: newSessionId(), messages: [summaryMessage(summary), ...recent], earlierMessages: selected.slice(0, -6), pinnedSummary: summary, parentSessionId: source.currentSessionId || undefined, forkedFromMessageId: messageId, tasks: [], toolExecutions: [], latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined })
     await get().saveSession()
   },
 
@@ -749,6 +783,7 @@ export const useStore = create<AppState>((set, get) => ({
         toolExecutions: resume?.toolExecutions || [],
         projectMemory: resume?.projectMemory || '',
         latestCheckpoint: resume?.checkpoint,
+        checkpoints: resume?.checkpoint ? [resume.checkpoint] : [],
         lastVerification: resume?.lastVerification,
         sessionStats: resume?.usage || { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
         settings: {
@@ -798,7 +833,7 @@ export const useStore = create<AppState>((set, get) => ({
     await get().flushSessionSave()
     set({
       messages: [], currentSessionId: null, streamingContent: '', tasks: [], toolExecutions: [],
-      latestCheckpoint: undefined, lastVerification: undefined,
+      latestCheckpoint: undefined, checkpoints: [], lastVerification: undefined,
       sessionStats: { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
       earlierMessages: [], pinnedSummary: '', parentSessionId: undefined, forkedFromMessageId: undefined,
     })
@@ -860,6 +895,7 @@ export const useStore = create<AppState>((set, get) => ({
         parentSessionId: restore.parentSessionId || resume?.parentSessionId,
         forkedFromMessageId: restore.forkedFromMessageId || resume?.forkedFromMessageId,
         latestCheckpoint: resume?.checkpoint,
+        checkpoints: resume?.checkpoint ? [resume.checkpoint] : [],
         lastVerification: resume?.lastVerification,
         sessionStats: resume?.usage || { inputTokens: 0, outputTokens: 0, estimatedCost: 0, providerUsed: '', toolsExecuted: 0 },
        settings: restoredSettings,

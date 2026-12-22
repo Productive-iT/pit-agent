@@ -3,11 +3,14 @@ import fs from 'fs'
 import path from 'path'
 import { createHash, randomUUID } from 'crypto'
 import { isPathInsideWorkspace, resolvesInsideWorkspace } from './toolPolicy'
+import { assertInWorkspace } from './lib/workspaceGuard'
 
 export const CHECKPOINT_VERSION = 1
 export const MAX_CHECKPOINT_FILE_BYTES = 2 * 1024 * 1024
 export const MAX_CHECKPOINT_BYTES = 12 * 1024 * 1024
 export const MAX_CHECKPOINTS_PER_SESSION = 20
+
+export type CheckpointStatus = 'pending' | 'finalized'
 
 export type CheckpointFile = {
   relativePath: string
@@ -25,10 +28,33 @@ export type WorkspaceCheckpoint = {
   workspace: string
   label: string
   createdAt: number
+  status?: CheckpointStatus
+  taskId?: string
   files: CheckpointFile[]
 }
 
+export type CheckpointSummary = {
+  id: string
+  sessionId: string
+  workspace: string
+  label: string
+  createdAt: number
+  status: CheckpointStatus
+  taskId?: string
+  files: string[]
+  skipped: string[]
+  bytes: number
+}
+
 const SAFE_ID = /^[A-Za-z0-9_-]{1,120}$/
+
+/** Monotonic timestamps keep newest-first ordering stable when edits happen in the same millisecond. */
+let lastCreatedAt = 0
+function nextCreatedAt(): number {
+  const now = Date.now()
+  lastCreatedAt = now > lastCreatedAt ? now : lastCreatedAt + 1
+  return lastCreatedAt
+}
 
 function checkpointFile(baseDir: string, sessionId: string, id: string) {
   if (!SAFE_ID.test(sessionId) || !SAFE_ID.test(id)) throw new Error('Invalid checkpoint id')
@@ -54,9 +80,72 @@ async function fileHash(target: string): Promise<{ existed: boolean; hash?: stri
   }
 }
 
+function sameWorkspace(left: string, right: string): boolean {
+  const a = path.resolve(left)
+  const b = path.resolve(right)
+  if (a === b) return true
+  return process.platform === 'win32' || process.platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : false
+}
+
+/** Short user-facing label for a checkpoint: verb plus the relative path or file count. */
+export function checkpointLabel(toolName: string, targets: string[], workspace: string): string {
+  const relative = targets
+    .map((target) => path.relative(workspace, target).replace(/\\/g, '/'))
+    .filter((target) => target && !target.startsWith('..'))
+  const verbs: Record<string, string> = {
+    write_file: 'Write',
+    create_file: 'Create',
+    edit_file: 'Edit',
+    delete_file: 'Delete',
+    multi_file_edit: 'Edit',
+    vscode_apply_edit: 'Apply editor edit to',
+    spreadsheet_write: 'Write spreadsheet',
+    archive_extract: 'Extract archive to',
+  }
+  const verb = verbs[toolName] || toolName
+  if (toolName === 'multi_file_edit') return `${verb} ${relative.length} file${relative.length === 1 ? '' : 's'}`
+  if (relative.length === 0) return verb
+  const shown = relative.length === 1 ? relative[0] : `${relative[0]} and ${relative.length - 1} more`
+  const label = `${verb} ${shown}`
+  return label.length > 120 ? `${verb} ${path.basename(shown)}` : label
+}
+
+export function checkpointStatus(checkpoint: WorkspaceCheckpoint): CheckpointStatus {
+  if (checkpoint.status === 'finalized' || checkpoint.status === 'pending') return checkpoint.status
+  return checkpoint.files.every((file) => file.skipped || file.afterExisted !== undefined) ? 'finalized' : 'pending'
+}
+
+export function summarizeCheckpoint(checkpoint: WorkspaceCheckpoint): CheckpointSummary {
+  return {
+    id: checkpoint.id,
+    sessionId: checkpoint.sessionId,
+    workspace: checkpoint.workspace,
+    label: checkpoint.label,
+    createdAt: checkpoint.createdAt,
+    status: checkpointStatus(checkpoint),
+    taskId: checkpoint.taskId,
+    files: checkpoint.files.map((file) => file.relativePath),
+    skipped: checkpoint.files.filter((file) => file.skipped).map((file) => file.relativePath),
+    bytes: checkpoint.files.reduce((sum, file) => (
+      sum + (typeof file.contentBase64 === 'string' ? Buffer.byteLength(file.contentBase64, 'base64') : 0)
+    ), 0),
+  }
+}
+
+/** Evict the oldest checkpoints beyond the per-session cap. The newest checkpoint is never evicted. */
+async function pruneCheckpoints(baseDir: string, sessionId: string, keepId: string) {
+  const all = await listCheckpoints(baseDir, sessionId)
+  const others = all.filter((checkpoint) => checkpoint.id !== keepId)
+  const keepOthers = Math.max(0, MAX_CHECKPOINTS_PER_SESSION - (all.some((checkpoint) => checkpoint.id === keepId) ? 1 : 0))
+  const stale = others.slice(keepOthers)
+  await Promise.allSettled(stale.map((checkpoint) => (
+    fs.promises.rm(checkpointFile(baseDir, sessionId, checkpoint.id), { force: true })
+  )))
+}
+
 export async function createCheckpoint(
   baseDir: string,
-  input: { sessionId: string; workspace: string; label: string; paths: string[] }
+  input: { sessionId: string; workspace: string; label: string; paths: string[]; taskId?: string }
 ): Promise<WorkspaceCheckpoint | null> {
   if (!SAFE_ID.test(input.sessionId)) throw new Error('Invalid session id')
   const workspace = path.resolve(input.workspace)
@@ -75,8 +164,12 @@ export async function createCheckpoint(
         files.push({ relativePath, existed: true, skipped: 'not a regular file' })
         continue
       }
-      if (stat.size > MAX_CHECKPOINT_FILE_BYTES || total + stat.size > MAX_CHECKPOINT_BYTES) {
+      if (stat.size > MAX_CHECKPOINT_FILE_BYTES) {
         files.push({ relativePath, existed: true, skipped: 'file exceeds checkpoint size limit' })
+        continue
+      }
+      if (total + stat.size > MAX_CHECKPOINT_BYTES) {
+        files.push({ relativePath, existed: true, skipped: 'checkpoint size limit reached' })
         continue
       }
       const content = await fs.promises.readFile(target)
@@ -88,7 +181,7 @@ export async function createCheckpoint(
     }
   }
 
-  const createdAt = Date.now()
+  const createdAt = nextCreatedAt()
   const checkpoint: WorkspaceCheckpoint = {
     version: CHECKPOINT_VERSION,
     id: `cp-${createdAt}-${Math.random().toString(36).slice(2, 8)}`,
@@ -96,17 +189,16 @@ export async function createCheckpoint(
     workspace,
     label: input.label.slice(0, 160),
     createdAt,
+    status: 'pending',
+    taskId: typeof input.taskId === 'string' && input.taskId ? input.taskId.slice(0, 120) : undefined,
     files,
   }
   await atomicWrite(checkpointFile(baseDir, checkpoint.sessionId, checkpoint.id), JSON.stringify(checkpoint, null, 2))
-  const retained = await listCheckpoints(baseDir, checkpoint.sessionId)
-  await Promise.all(retained.slice(MAX_CHECKPOINTS_PER_SESSION).map((old) => (
-    fs.promises.rm(checkpointFile(baseDir, old.sessionId, old.id), { force: true })
-  )))
+  await pruneCheckpoints(baseDir, checkpoint.sessionId, checkpoint.id)
   return checkpoint
 }
 
-/** Record the exact post-agent state so undo never overwrites a later user edit. */
+/** Record the exact post-agent state and mark the checkpoint finalized so undo never overwrites a later user edit. */
 export async function finalizeCheckpoint(baseDir: string, checkpoint: WorkspaceCheckpoint): Promise<WorkspaceCheckpoint> {
   for (const file of checkpoint.files) {
     if (file.skipped) continue
@@ -114,8 +206,14 @@ export async function finalizeCheckpoint(baseDir: string, checkpoint: WorkspaceC
     file.afterExisted = state.existed
     file.afterHash = state.hash
   }
+  checkpoint.status = 'finalized'
   await atomicWrite(checkpointFile(baseDir, checkpoint.sessionId, checkpoint.id), JSON.stringify(checkpoint, null, 2))
   return checkpoint
+}
+
+/** Remove a pending checkpoint when the agent tool failed before it changed any file. */
+export async function discardCheckpoint(baseDir: string, checkpoint: WorkspaceCheckpoint): Promise<void> {
+  await fs.promises.rm(checkpointFile(baseDir, checkpoint.sessionId, checkpoint.id), { force: true })
 }
 
 export async function readCheckpoint(baseDir: string, sessionId: string, id: string): Promise<WorkspaceCheckpoint> {
@@ -126,27 +224,50 @@ export async function readCheckpoint(baseDir: string, sessionId: string, id: str
   return raw
 }
 
-export async function restoreCheckpoint(baseDir: string, sessionId: string, id: string) {
+export async function restoreCheckpoint(
+  baseDir: string,
+  sessionId: string,
+  id: string,
+  options: { workspace?: string | null } = {}
+) {
   const checkpoint = await readCheckpoint(baseDir, sessionId, id)
+  const checkpointWorkspace = path.resolve(checkpoint.workspace)
+  // An active workspace is always required. Missing, null, or empty values never bypass the guard.
+  if (typeof options.workspace !== 'string' || !options.workspace.trim()) {
+    throw new Error('Cannot restore: open a workspace first. Restores are limited to the active workspace.')
+  }
+  const activeWorkspace = path.resolve(options.workspace)
+  if (!sameWorkspace(checkpointWorkspace, activeWorkspace)) {
+    throw new Error(`Cannot restore: this checkpoint belongs to another workspace (${checkpointWorkspace}). Open that workspace first.`)
+  }
+  const roots = [activeWorkspace]
+  if (checkpointStatus(checkpoint) !== 'finalized') {
+    throw new Error('Cannot restore: this checkpoint was not finalized because the agent change did not finish.')
+  }
   const restored: string[] = []
   const removed: string[] = []
   const skipped: string[] = []
-  // Validate every tracked post-agent snapshot before changing anything. A user edit
+  // Validate every tracked snapshot and path before changing anything. A user edit
   // after the agent run makes the checkpoint ambiguous, so undo is refused atomically.
   for (const file of checkpoint.files) {
-    if (file.skipped || file.afterExisted === undefined) continue
-    if (file.afterExisted && !file.afterHash) throw new Error(`Cannot undo: ${file.relativePath} has no post-agent snapshot`)
-    const target = path.resolve(checkpoint.workspace, file.relativePath)
+    const target = path.resolve(checkpointWorkspace, file.relativePath)
+    try {
+      if (!isPathInsideWorkspace(checkpointWorkspace, target)) throw new Error('outside workspace')
+      await assertInWorkspace(target, roots)
+    } catch {
+      throw new Error('Cannot restore: checkpoint path escaped the workspace.')
+    }
+    if (file.skipped) continue
+    if (file.afterExisted === undefined || (file.afterExisted && !file.afterHash)) {
+      throw new Error(`Cannot restore: ${file.relativePath} has no post-agent snapshot`)
+    }
     const current = await fileHash(target)
     if (current.existed !== file.afterExisted || current.hash !== file.afterHash) {
-      throw new Error(`Cannot undo: ${file.relativePath} changed after checkpoint`)
+      throw new Error(`Cannot restore: ${file.relativePath} changed after checkpoint. Save or revert your changes first.`)
     }
   }
   for (const file of checkpoint.files) {
-    const target = path.resolve(checkpoint.workspace, file.relativePath)
-    if (!isPathInsideWorkspace(checkpoint.workspace, target) || !await resolvesInsideWorkspace(checkpoint.workspace, target)) {
-      throw new Error('Checkpoint path escaped the workspace')
-    }
+    const target = path.resolve(checkpointWorkspace, file.relativePath)
     if (file.skipped) {
       skipped.push(file.relativePath)
       continue
@@ -182,5 +303,9 @@ export async function listCheckpoints(baseDir: string, sessionId: string): Promi
       checkpoints.push(await readCheckpoint(baseDir, sessionId, name.slice(0, -5)))
     } catch {}
   }
-  return checkpoints.sort((a, b) => b.createdAt - a.createdAt)
+  return checkpoints.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+}
+
+export async function listCheckpointSummaries(baseDir: string, sessionId: string): Promise<CheckpointSummary[]> {
+  return (await listCheckpoints(baseDir, sessionId)).map(summarizeCheckpoint)
 }

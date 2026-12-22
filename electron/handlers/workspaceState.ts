@@ -1,7 +1,7 @@
 /** IPC for local project memory and resumable file checkpoints. */
 import { app, ipcMain } from 'electron'
 import path from 'path'
-import { listCheckpoints, restoreCheckpoint } from '../checkpointStore'
+import { listCheckpointSummaries, restoreCheckpoint } from '../checkpointStore'
 import { loadGlobalNotes, loadProjectMemory, loadProjectNotes, saveGlobalNotes, saveProjectNotes } from '../projectMemoryStore'
 import { loadWorkspaceRules } from '../workspaceRules'
 import { clearMemories, deleteMemory, exportMemories, listMemories, memoryToolDisabledReason, saveMemory, searchMemories, semanticMemoryStatus } from '../memoryStore'
@@ -14,7 +14,7 @@ const memoriesDir = () => path.join(app.getPath('userData'), 'project-memory')
 const notesDir = () => path.join(app.getPath('userData'), 'project-notes')
 const memoryDir = () => path.join(app.getPath('userData'), 'memory')
 
-export function registerWorkspaceStateHandlers() {
+export function registerWorkspaceStateHandlers(getWorkspacePath: () => string | null | undefined = () => null) {
   ipcMain.handle('projectMemory:load', async (_event, workspace: string, force = false) => {
     try {
       if (!workspace) throw new Error('Open a workspace first')
@@ -76,7 +76,7 @@ export function registerWorkspaceStateHandlers() {
 
   ipcMain.handle('checkpoints:list', async (_event, sessionId: string) => {
     try {
-      return await listCheckpoints(checkpointsDir(), sessionId)
+      return await listCheckpointSummaries(checkpointsDir(), sessionId)
     } catch (err: any) {
       return { error: err?.message || String(err) }
     }
@@ -84,7 +84,11 @@ export function registerWorkspaceStateHandlers() {
 
   ipcMain.handle('checkpoints:restore', async (_event, sessionId: string, checkpointId: string) => {
     try {
-      const restored = await restoreCheckpoint(checkpointsDir(), sessionId, checkpointId)
+      // Restore is a file mutation. Use only the main-process active workspace from #75;
+      // renderer-supplied arguments are ignored, and no workspace means no restore.
+      const activeWorkspace = getWorkspacePath()
+      const workspace = typeof activeWorkspace === 'string' && activeWorkspace.trim() ? activeWorkspace : null
+      const restored = await restoreCheckpoint(checkpointsDir(), sessionId, checkpointId, { workspace })
       return {
         success: true,
         restored: restored.restored,

@@ -19,6 +19,7 @@ import ModelsNativePage from '../components/ModelsNativePage'
 import AgentChat from '../components/AgentChat'
 import { buildTaskReviewSummary } from '../components/TaskPanel'
 import TaskPanel from '../components/TaskPanel'
+import SessionsPanel from '../components/SessionsPanel'
 import PrerequisiteSetup from '../components/PrerequisiteSetup'
 import type { AgentTask } from '../types'
 
@@ -413,5 +414,43 @@ describe('TaskPanel — post-run review', () => {
       { id: 'old', sessionId: 'session', createdAt: 50, label: 'Old', files: ['old.ts'] },
     )
     expect(summary).toEqual({ changedFiles: [], commands: [], verification: undefined, checkpoint: undefined })
+  })
+})
+
+describe('checkpoint timeline', () => {
+  it('links a task review to the newest checkpoint recorded for that task', () => {
+    const task: AgentTask = { id: 'task-9', title: 'Edit app', status: 'done', createdAt: 10, steps: [] }
+    const summary = buildTaskReviewSummary(task, [], [], undefined, undefined, [
+      { id: 'cp-new', sessionId: 's', createdAt: 30, label: 'Edit src/app.ts', files: ['src/app.ts'], taskId: 'task-9', status: 'finalized' },
+      { id: 'cp-old', sessionId: 's', createdAt: 20, label: 'Edit src/old.ts', files: ['src/old.ts'], taskId: 'task-9', status: 'finalized' },
+      { id: 'cp-other', sessionId: 's', createdAt: 40, label: 'Edit other.ts', files: ['other.ts'], taskId: 'task-other', status: 'finalized' },
+    ])
+    expect(summary.checkpoint?.id).toBe('cp-new')
+  })
+
+  it('shows a checkpoint timeline and restores a checkpoint with confirmation', async () => {
+    const api = window.api as any
+    api.listCheckpoints.mockReset().mockResolvedValue([
+      { id: 'cp-2', sessionId: 'session-1', createdAt: 20, label: 'Edit src/b.ts', files: ['src/b.ts'], workspace: 'C:\\work', status: 'finalized' },
+      { id: 'cp-1', sessionId: 'session-1', createdAt: 10, label: 'Write src/a.ts', files: ['src/a.ts'], workspace: 'C:\\work', status: 'finalized' },
+    ])
+    api.restoreCheckpoint.mockReset().mockResolvedValue({ success: true, restored: ['src/b.ts'], removed: [], skipped: [], workspace: 'C:\\work' })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    useStore.setState({
+      workspacePath: 'C:\\work',
+      currentSessionId: 'session-1',
+      messages: [{ id: 'm1', role: 'user', content: 'edit files', timestamp: 1 }],
+      sessions: [{ id: 'session-1', title: 'Timeline chat', createdAt: 1, updatedAt: 2, messages: [{ id: 'm1', role: 'user', content: 'edit files', timestamp: 1 }] }],
+    })
+    render(<SessionsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Checkpoint timeline for Timeline chat' }))
+    expect(await screen.findByText('Edit src/b.ts')).toBeInTheDocument()
+    expect(screen.getByText('Write src/a.ts')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Restore' })[0])
+    await waitFor(() => expect(api.restoreCheckpoint).toHaveBeenCalledWith('session-1', 'cp-2'))
+    expect(await screen.findByText(/Restored Edit src\/b\.ts/)).toBeInTheDocument()
+    confirm.mockRestore()
+    api.listCheckpoints.mockResolvedValue([])
+    api.restoreCheckpoint.mockReset()
   })
 })
