@@ -370,6 +370,34 @@ export interface McpSettings {
   servers?: McpServerConfig[]
 }
 
+/** One repo-discovered MCP server from the active workspace `.agents/mcp.json` file. */
+export type RepoMcpServerDetail = {
+  /** Collision-safe server id used by the app, such as `repo.docs`. */
+  id: string
+  /** Server id written in the file. */
+  configId: string
+  name: string
+  transport: McpServerTransport
+  command?: string
+  args?: string[]
+  url?: string
+  enabled: boolean
+  timeoutMs: number
+}
+
+export type RepoMcpConfigStatus = {
+  workspace: string | null
+  relativePath: string
+  exists: boolean
+  valid: boolean
+  error?: string
+  hash?: string
+  approved: boolean
+  stale: boolean
+  approvedAt?: number
+  servers: RepoMcpServerDetail[]
+}
+
 // Tool definitions the agent can use
 export const AGENT_TOOLS = [
   {

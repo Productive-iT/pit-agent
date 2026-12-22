@@ -14,8 +14,8 @@ This page tracks current release work. Each version ships once, only after all s
 This is the locked order for current work. Finish each step before starting the next.
 
 1. **`#93` — Agent checkpoint and undo timeline.** Per-edit snapshots plus a timeline UI in Sessions and Tasks. Merged in PR #105 (merge commit `0cc245c`). Done.
-2. **`#80` + composer and empty-state UX polish.** Regenerate and edit sent messages, remove leftover `@query` text after a file pick, show `@web` in the `@` menu, wire the empty-state **This PC** button, and expose quick actions cleanly. Implemented in the open PR for `feat/chat-branching-composer-polish-80`; pending review and merge.
-3. **`#82` — Per-repo `.agents/mcp.json` loader.** Off by default, with one-time per-repo approval.
+2. **`#80` + composer and empty-state UX polish.** Regenerate and edit sent messages, remove leftover `@query` text after a file pick, show `@web` in the `@` menu, wire the empty-state **This PC** button, and expose quick actions cleanly. Merged in PR #108 (merge commit `216a52c`). Done.
+3. **`#82` — Per-repo `.agents/mcp.json` loader.** Off by default, with one-time per-repo approval. Implemented on `feat/repo-mcp-config-82`; pending review and merge.
 4. **Remaining `1.5.0` issues (`#81`, `#83`–`#92`, `#96`, `#97`).** Then run full combined QA and ship a single `1.5.0` release.
 5. **`1.6.0 / Next`.** The 10 planned desktop-agent items below.
 
@@ -32,15 +32,15 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #77 | #98 | Lazy nested explorer tree with expand-on-demand folders, paging, and ARIA tree keyboard navigation |
 | #78 | #99 | Per-tab dirty buffers with separate undo history, real Save all, and a close guard for tabs and the window |
 | #79 | #100 | Workspace search and replace with grouped preview, per-match selection, stale-file skip, line-ending/BOM preservation, and disk undo |
+| #80 | #108 | In-chat branching for sent messages (edit and regenerate) plus composer and empty-state polish: `@query` cleanup, `@web` in the `@` menu, **This PC**, and quick actions |
 | #93 | #105 | Agent checkpoint and undo timeline: per-edit pre-edit checkpoints, Sessions/Tasks timeline, workspace-guarded restore with stale-file refusal |
 
 ### Open
 
 | Issue | Area | Item |
 |-------|------|------|
-| #80 | Chat | Regenerate and edit committed messages (branching); open PR pending review and merge |
 | #81 | Chat | Named personas on top of the system prompt and rules |
-| #82 | MCP | Load `.agents/mcp.json` with one-time per-repo approval, off by default |
+| #82 | MCP | Load `.agents/mcp.json` with one-time per-repo approval, off by default; open PR pending review and merge |
 | #83 | Chores | Drop the unused markdown renderer dependency; Monaco bundle budget |
 | #84 | Editor | Command palette (`Ctrl+Shift+P`) and quick-open (`Ctrl+P`) |
 | #85 | Editor | Split editor panes |
@@ -54,7 +54,7 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
 | #97 | Reliability | Queued shared-state replay must skip destroyed sender windows |
 
-**Pending merge:** #80 (Chat branch edit/regenerate and composer polish) is implemented in the open PR for branch `feat/chat-branching-composer-polish-80` and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
+**Pending merge:** #82 (per-repo `.agents/mcp.json` loader with hash-pinned approval) is implemented in the open PR for branch `feat/repo-mcp-config-82` and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
 
 **Overlap note:** PIT Agent already has a command palette on `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` (opens in commands mode; press Tab to switch to the file list), and `@`-mentions for workspace files, folders, and connected connectors. Issues #84 and #89 cover only the remaining work (a dedicated quick-open mode and the full editor command set for #84; symbol mentions, git-diff context, and a token budget for #89). Do not duplicate what already exists.
 

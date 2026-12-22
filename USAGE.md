@@ -200,6 +200,32 @@ Type `@` to open the mention menu. The menu lists `@web` and safe workspace file
 
 ---
 
+### Repository MCP config (`.agents/mcp.json`)
+
+PIT Agent can read one local MCP server file per workspace: `<workspace>/.agents/mcp.json`. It never fetches MCP configuration from the network.
+
+- **Off by default.** Opening a workspace with `.agents/mcp.json` never connects repo servers automatically. MCP must also be enabled in **Settings → MCP**.
+- **One-time per-repo approval.** Open **Settings → MCP → Repository config (.agents/mcp.json)** and click **Approve .agents/mcp.json**. Approval is stored in `<userData>/repo-mcp-approvals.json` for the normalized workspace path and the SHA-256 hash of the file.
+- **Re-approval after change.** If `.agents/mcp.json` changes later (for example, after `git pull`), the stored hash no longer matches. The approval is stale, repo servers are blocked, and you must approve the new file before they can connect.
+- **Revoke.** Click **Revoke .agents/mcp.json** to clear the stored approval for the active workspace. Active repo-discovered servers are disconnected and stay blocked until you approve the current file again.
+- **Coexistence.** Repo servers use `repo.` IDs (for example `repo.docs`) and never replace manual servers from Settings. If a manual server already uses the same ID, the repo server gets a different ID. Repo-discovered servers are labeled `.agents/mcp.json` in Settings.
+- **Limits and errors.** `.agents/mcp.json` must be a regular file of 64 KB or less and must resolve inside the active workspace (symlinks or junctions that escape the workspace are rejected). Malformed, oversized, or unsupported configs fail closed with an error shown in Settings.
+
+The schema is a JSON object with a `servers` array of 1–20 objects. Unknown fields, duplicate IDs, and credentials in URLs are rejected:
+
+```json
+{
+  "servers": [
+    { "id": "docs", "name": "Docs", "transport": "stdio", "command": "node", "args": ["tools/mcp-docs.mjs"] },
+    { "id": "api", "name": "API", "transport": "http", "url": "http://127.0.0.1:4312/mcp" }
+  ]
+}
+```
+
+Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name` (optional), `transport` (`stdio`, `http`, or `sse`), `command` and `args` for `stdio`, a credential-free `http` or `https` `url` for `http`/`sse`, optional `timeoutMs` (1000–60000), and optional `enabled` (boolean).
+
+---
+
 ## 5. Code Editor
 
 - The editor opens to the right of the 🤖 **Agent** panel, so you can chat and edit side by side.

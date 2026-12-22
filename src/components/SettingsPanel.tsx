@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
-import type { McpServerConfig, Settings, TeamPreset, TeamTokenBudget } from '../types'
+import type { McpServerConfig, RepoMcpConfigStatus, Settings, TeamPreset, TeamTokenBudget } from '../types'
 import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL, supportDonateHref } from '../lib/brand'
 import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
@@ -44,6 +44,8 @@ export default function SettingsPanel() {
   const [mcpEditing, setMcpEditing] = useState<string | null>(null)
   const [mcpOutput, setMcpOutput] = useState<Record<string, string>>({})
   const [mcpErrors, setMcpErrors] = useState<Record<string, string>>({})
+  const [repoMcp, setRepoMcp] = useState<RepoMcpConfigStatus | null>(null)
+  const [repoMcpMessage, setRepoMcpMessage] = useState('')
   const [auditEvents, setAuditEvents] = useState<Array<{ action: string; outcome: string; tool?: string; timestamp: string }>>([])
   const [updateStatus, setUpdateStatus] = useState<Awaited<ReturnType<typeof window.api.updateStatus>> | null>(null)
   const [connectorMessage, setConnectorMessage] = useState('')
@@ -80,6 +82,15 @@ export default function SettingsPanel() {
   useEffect(() => { if (page === 'Scheduled Tasks') void window.api.scheduledTasksList().then(setScheduledState).catch(() => {}) }, [page])
   useEffect(() => { if (settings.memoryEnabled === true) void window.api.globalNotesLoad().then((notes) => setGlobalNotes(notes.content)).catch(() => {}) }, [settings.memoryEnabled])
   useEffect(() => { if (page === 'Memory') { void window.api.memoryList(undefined, workspacePath).then(setMemoryEntries).catch(() => {}); void window.api.memorySemanticStatus().then(setSemanticStatus).catch(() => setSemanticStatus({ available: false })); void window.api.localModelsStatus().then(setLocalModelState).catch(() => setLocalModelState({})) } }, [page, workspacePath])
+  useEffect(() => {
+    if (page !== 'MCP') return
+    setRepoMcpMessage('')
+    void window.api.repoMcpStatus().then((status) => {
+      if ('error' in status && status.error) { setRepoMcp(null); setRepoMcpMessage(status.error); return }
+      if ('error' in status) { setRepoMcp(null); setRepoMcpMessage('Could not load .agents/mcp.json.'); return }
+      setRepoMcp(status)
+    }).catch((error) => { setRepoMcp(null); setRepoMcpMessage(error instanceof Error ? error.message : 'Could not load .agents/mcp.json.') })
+  }, [page, workspacePath])
 
   const save = async (change: Partial<Settings>) => {
     const next = { ...useStore.getState().settings, ...change }
@@ -241,6 +252,28 @@ export default function SettingsPanel() {
       setMcpDraft({ name: '', transport: 'stdio', command: '', args: '', url: '' }); setMcpEditing(null)
     }
   }
+  const approveRepoMcp = async () => {
+    setRepoMcpMessage('')
+    try {
+      const result = await window.api.repoMcpApprove()
+      if ('error' in result) { setRepoMcpMessage(result.error); return }
+      setRepoMcp(result.status)
+      setRepoMcpMessage('Approved .agents/mcp.json for this exact config hash. Repo servers can connect while MCP is enabled.')
+    } catch (error) {
+      setRepoMcpMessage(error instanceof Error ? error.message : 'Could not approve .agents/mcp.json.')
+    }
+  }
+  const revokeRepoMcp = async () => {
+    setRepoMcpMessage('')
+    try {
+      const result = await window.api.repoMcpRevoke()
+      if ('error' in result) { setRepoMcpMessage(result.error); return }
+      setRepoMcp(result.status)
+      setRepoMcpMessage(`Revoked .agents/mcp.json approval. ${result.disconnected.length ? `Disconnected: ${result.disconnected.join(', ')}.` : 'No active repo servers were connected.'}`)
+    } catch (error) {
+      setRepoMcpMessage(error instanceof Error ? error.message : 'Could not revoke .agents/mcp.json approval.')
+    }
+  }
   const testMcp = async (server: McpServerConfig) => {
     setMcpOutput((current) => ({ ...current, [server.id]: 'Testing server…' }))
     try {
@@ -275,6 +308,31 @@ export default function SettingsPanel() {
     <main className="pit-settings-main">
       <header><h2>{query ? 'Search results' : page}</h2>{query && <p>{results.length} matching settings across all pages</p>}</header>
       {page === 'Models' && !query ? <ModelsNativePage /> : memoryPage || connectorPage || scheduledPage || computerPage || grouped.map((group) => <Card key={group} title={group}>{visibleRows.filter((row) => (query.trim() ? `${row.page} / ${row.group}` : row.group) === group).map((row) => <SettingRow key={`${row.page}-${row.title}`} row={row} />)}</Card>)}
+      {page === 'MCP' && !query && <Card title="Repository config (.agents/mcp.json)">
+        {!workspacePath ? <p className="pit-settings-empty">Open a workspace to check for .agents/mcp.json.</p> : !repoMcp ? <p className="pit-settings-empty">{repoMcpMessage || 'Checking .agents/mcp.json…'}</p> : (
+          <div className="pit-mcp-repo">
+            <div className="pit-settings-row">
+              <div className="pit-settings-row-copy">
+                <strong>.agents/mcp.json <small>Repo-discovered servers · off by default</small></strong>
+                <span>{!repoMcp.exists ? 'No .agents/mcp.json in the active workspace. Nothing is loaded from the repository.' : repoMcp.approved ? `Approved for config hash ${repoMcp.hash?.slice(0, 12)}…. Repo servers connect only while MCP is enabled.` : repoMcp.stale ? 'The file changed after approval. Approve the new hash before these servers can connect again.' : 'Not approved. Review this file and approve to allow these servers to connect.'}</span>
+              </div>
+              <div className="pit-settings-control">
+                {repoMcp.exists && repoMcp.valid && !repoMcp.approved && <button onClick={() => { void approveRepoMcp() }}>Approve .agents/mcp.json</button>}
+                {(repoMcp.approved || repoMcp.stale) && <button onClick={() => { void revokeRepoMcp() }}>Revoke .agents/mcp.json</button>}
+              </div>
+            </div>
+            {repoMcp.error && <p role="alert" className="pit-settings-error">{repoMcp.error}</p>}
+            {repoMcp.stale && <p role="status">Approval is stale for the current file hash. Repo servers are blocked until you approve again.</p>}
+            {repoMcp.exists && repoMcp.valid && (repoMcp.servers.length === 0 ? <p className="pit-settings-empty">The file defines no servers.</p> : repoMcp.servers.map((server) => (
+              <div className="pit-mcp-server" key={server.id}>
+                <div className="pit-settings-row-copy"><strong>{server.name} <small>.agents/mcp.json</small></strong><span>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url} · server id {server.id}</span></div>
+                <div className="pit-settings-control"><span className="badge">{repoMcp.approved ? (server.enabled ? 'Approved' : 'Disabled in file') : repoMcp.stale ? 'Needs re-approval' : 'Not approved'}</span></div>
+              </div>
+            )))}
+            {repoMcpMessage && <p className="pit-settings-message" role="status">{repoMcpMessage}</p>}
+          </div>
+        )}
+      </Card>}
       {page === 'MCP' && !query && <Card title="Configured servers">
         {(settings.mcp?.servers || []).map((server) => <div className="pit-mcp-server" key={server.id}>
           <div className="pit-settings-row-copy"><strong>{server.name} {mcpErrors[server.id] && <em role="alert">Error</em>}</strong><span>{server.transport === 'stdio' ? `${server.command} ${(server.args || []).join(' ')}` : server.url}</span></div>
