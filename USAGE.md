@@ -132,7 +132,7 @@ Personas are local named instruction sets. They add to the system prompt. They d
 1. Open Settings → **Context & Rules**.
 2. In **Personas**, enter a name and instructions, then click **Create persona**.
 3. Choose a **Default persona** for every chat, or a **Workspace persona** to override that default in the open workspace. Choose **Off** or **No persona** to turn personas off.
-4. In the chat composer, **Active chat persona** binds one persona to the current chat only. Other chats keep their own persona or the default. Choose **No persona** to turn personas off for this chat, or click **× Persona** to return to the default.
+4. In the chat composer, **Active chat persona** binds one persona to the current chat only. Other chats keep their own persona or the default. Choose **No persona** to turn personas off for this chat, or click **× Persona** to return to the default. On narrow windows, use **More** in the composer to change the chat persona. You can also search for **Personas** in the command palette.
 5. Use **Edit persona** or **Delete persona** in the Personas card to change the list.
 
 Each chat uses its own persona first, then the workspace persona, then the global default persona. Changing the persona in one chat does not change other chats or the global default.

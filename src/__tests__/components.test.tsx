@@ -9,7 +9,7 @@
  * Covers: Sidebar, ErrorBoundary, SearchResults, SettingsPanel, FileBrowser
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import { useStore } from '../store'
 import ErrorBoundary from '../components/ErrorBoundary'
@@ -594,6 +594,41 @@ describe('chat branching and composer polish', () => {
     expect(selector).toHaveValue('persona-chat')
     expect(useStore.getState().settings.activePersonaId).toBe('persona-global')
     expect(useStore.getState().settings.workspacePersonas).toEqual({ 'C:\\repo': 'persona-workspace' })
+  })
+
+  it('keeps the persona selector and clear button together and exposes the persona control in More options', () => {
+    const risk = { id: 'persona-risk', name: 'Risk reviewer', instructions: 'Lead with risk.' }
+    const writer = { id: 'persona-writer', name: 'Writer', instructions: 'Use short sentences.' }
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'off', memoryEnabled: false, autoVerifyFix: false,
+      personas: [risk, writer], activePersonaId: 'persona-risk', workspacePersonas: {},
+    })
+    render(<AgentChat />)
+    const selector = screen.getByRole('combobox', { name: 'Active chat persona' })
+    expect(selector.parentElement).toHaveClass('vd-composer-optional')
+    expect(within(selector.parentElement!).queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+
+    fireEvent.change(selector, { target: { value: 'persona-writer' } })
+    const clear = screen.getByRole('button', { name: 'Clear chat persona' })
+    expect(clear.parentElement).toBe(selector.parentElement)
+
+    fireEvent.click(screen.getByRole('button', { name: /More/ }))
+    const popover = screen.getByRole('menu', { name: 'More composer options' })
+    const popoverSelect = within(popover).getByRole('combobox', { name: 'Chat persona' })
+    expect(popoverSelect).toHaveValue('persona-writer')
+    expect(popoverSelect).toHaveDisplayValue('Writer')
+
+    fireEvent.change(popoverSelect, { target: { value: 'persona-risk' } })
+    expect(useStore.getState().chatPersonaId).toBe('persona-risk')
+    expect(selector).toHaveValue('persona-risk')
+    fireEvent.change(popoverSelect, { target: { value: PERSONA_OFF_ID } })
+    expect(useStore.getState().chatPersonaId).toBe(PERSONA_OFF_ID)
+    fireEvent.click(within(popover).getByRole('button', { name: 'Use default persona' }))
+    expect(useStore.getState().chatPersonaId).toBe('')
+    expect(selector).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+    expect(useStore.getState().settings.activePersonaId).toBe('persona-risk')
   })
 
   it('shows the composer persona selector as Off when the default id is unknown or points at a blank persona', () => {

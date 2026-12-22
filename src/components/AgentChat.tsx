@@ -2200,8 +2200,8 @@ export default function AgentChat() {
               {availablePersonas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
               {defaultPersona && <option value={PERSONA_OFF_ID}>No persona</option>}
             </select>
+            {chatPersonaValue && <button className="btn btn-sm" aria-label="Clear chat persona" title="Use the default persona for this chat" onClick={() => setChatPersona('')}>× Persona</button>}
           </div>}
-          {chatPersonaValue && <button className="btn btn-sm" aria-label="Clear chat persona" title="Use the default persona for this chat" onClick={() => setChatPersona('')}>× Persona</button>}
           <div className="vd-composer-optional">
             <select className="vd-composer-select" value={appSettings.teamMode || 'auto'} onChange={(event) => { const next = { ...appSettings, teamMode: event.target.value as 'off' | 'auto' | 'always' }; setAppSettings(next); void window.api.saveSettings(next) }} aria-label="Agent environment" title="Choose normal, smart, or agentic execution">
               <option value="off">Normal</option><option value="auto">Smart</option><option value="always">Agentic</option>
@@ -2211,6 +2211,14 @@ export default function AgentChat() {
           <div className="vd-composer-more">
             <button aria-haspopup="menu" aria-expanded={showComposerMore} onClick={() => setShowComposerMore((open) => !open)}>More⌄</button>
             {showComposerMore && <div className="vd-composer-more-popover" role="menu" aria-label="More composer options">
+              {availablePersonas.length > 0 && <label>Chat persona
+                <select className="vd-composer-select" value={chatPersonaValue} onChange={(event) => setChatPersona(event.target.value)} aria-label="Chat persona">
+                  <option value="">Default ({defaultPersona?.name || 'Off'})</option>
+                  {availablePersonas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
+                  {defaultPersona && <option value={PERSONA_OFF_ID}>No persona</option>}
+                </select>
+              </label>}
+              {availablePersonas.length > 0 && chatPersonaValue && <button className="btn btn-sm" onClick={() => setChatPersona('')}>Use default persona</button>}
               <label>Execution environment
                 <select className="vd-composer-select" value={appSettings.teamMode || 'auto'} onChange={(event) => { const next = { ...appSettings, teamMode: event.target.value as 'off' | 'auto' | 'always' }; setAppSettings(next); void window.api.saveSettings(next) }}>
                   <option value="off">Normal</option><option value="auto">Smart</option><option value="always">Agentic</option>

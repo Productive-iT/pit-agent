@@ -12,6 +12,7 @@ export const SETTINGS_COMMANDS = [
   ['hunkReviewEnabled', 'Review hunks before applying edits', 'Source Control'],
   ['autoVerifyFix', 'Automatically verify fixes', 'Agents'],
   ['AGENTS.md', 'Workspace and repository rules', 'Context & Rules'],
+  ['Personas', 'Named personas: default, workspace and per-chat persona', 'Context & Rules'],
   ['MCP servers', 'Manage, enable, test and inspect MCP servers', 'MCP'],
   ['Connectors', 'Curated SaaS MCP connectors and secure OAuth accounts', 'Connectors'],
   ['Scheduled tasks', 'Opt-in local schedules, run history, kill switch and rate cap', 'Scheduled Tasks'],
@@ -32,7 +33,7 @@ export const SETTINGS_COMMANDS = [
 }))
 
 /** Offline Help > Settings guide, kept alongside the settings definition inventory. */
-export const SETTINGS_GUIDE: SettingsSearchItem[] = [
+export const SETTINGS_GUIDE: SettingsSearchItem[] = ([
   ['General', 'Account, layout, notifications, startup and data sharing'],
   ['Appearance', 'Theme, density, zoom and editor layout'],
   ['Agents', 'Submission, model defaults, approvals and verification'],
@@ -43,13 +44,14 @@ export const SETTINGS_GUIDE: SettingsSearchItem[] = [
   ['Computer use', 'Opt-in desktop actions with approvals, emergency stop and action log'],
   ['Tools & Approvals', 'Run mode, allowlist, never-run and file protections'],
   ['Context & Rules', 'AGENTS.md, indexing, ignore files and workspace rules'],
+  ['Personas', 'Named personas: global default, workspace persona and per-chat choice', 'Context & Rules'],
   ['Source Control', 'Git, branches, worktrees, pull requests and checkpoints'],
   ['Browser & Network', 'Browser automation, network compatibility and diagnostics'],
   ['Updates', 'Update channel, release feed and update checks'],
   ['Privacy & Logs', 'Redaction, audit log, diagnostics and exports'],
   ['Beta', 'Opt-in experimental features'],
   ['Help/Docs', 'Offline help, diagnostics and documentation links'],
-].map(([page, description]) => ({ page: page as SettingsPage, title: page, description }))
+] as Array<[string, string, SettingsPage?]>).map(([page, description, settingsPage]) => ({ page: settingsPage || (page as SettingsPage), title: page, description }))
 
 export function searchSettings<T extends SettingsSearchItem>(items: T[], query: string): T[] {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
