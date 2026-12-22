@@ -26,6 +26,9 @@ Version 1.5.0 is in progress on `main`. It ships only after all scoped work is c
 - Composer and empty-state polish: picking a file or folder from the `@` menu removes the typed `@query` text, `@web` is listed in the `@` menu and inserts `@web `, the empty-state **This PC** button opens the folder picker, and the remaining quick actions open from **Show all suggestions** (#80).
 - Per-repo MCP config: the active workspace `.agents/mcp.json` is discovered in the main process with real-path containment, a 64 KB limit, and strict schema validation; repo servers are off by default and require one-time approval pinned to the workspace path and file SHA-256 hash. Approval becomes stale when the file changes, **Revoke** disconnects active repo servers and clears approval, repo servers coexist with manual Settings MCP servers under `repo.` IDs, and Settings labels repo-discovered servers `.agents/mcp.json` (#82).
 
+### Fixed
+- Shared-state publish replay skips a queued publish when its sender window closed while the workspace trust dialog was open, and every `workspace:trust-rejected` send checks `isDestroyed()` first, so a closed sender causes no throw or unhandled rejection and a confirmed workspace switch is not reverted by a stale queued publish from the old workspace (#97).
+
 ## [1.4.0] - 2026-11-21
 
 Released 2026-11-21 (tag `v1.4.0`). Windows and macOS signed builds, notarization QA, and live Microsoft 365 sign-in remain open (#64, #65, #66); unsigned builds can show OS first-launch warnings.
