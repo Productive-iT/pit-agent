@@ -14,7 +14,7 @@ import type { Persona } from '../types'
 export const MAX_PERSONAS = 30
 export const MAX_PERSONA_NAME_CHARS = 60
 export const MAX_PERSONA_INSTRUCTIONS_CHARS = 4_000
-export const MAX_PERSONA_WORKSPACES = 100
+const MAX_PERSONA_WORKSPACES = 100
 /** Stored value that turns personas off for one chat or workspace when a default exists. */
 export const PERSONA_OFF_ID = '__off__'
 
@@ -46,7 +46,7 @@ function normalizePersonas(value: unknown): Persona[] {
 /** Stable lookup key for a workspace path: slashes unified, Windows paths lowercased. */
 export function workspacePersonaKey(workspacePath: string): string {
   const unified = workspacePath.trim().replace(/\\/g, '/').replace(/\/+$/, '')
-  return /^[A-Za-z]:\//.test(unified) ? unified.toLowerCase() : unified
+  return /^(?:[A-Za-z]:\/|\/\/)/.test(unified) ? unified.toLowerCase() : unified
 }
 
 function normalizeWorkspacePersonas(value: unknown, personas: Persona[]): Record<string, string> {
@@ -96,18 +96,22 @@ export function resolveChatPersona(
   return findPersona(personas, workspace) || findPersona(personas, activePersonaId) || null
 }
 
-const OVERRIDE_PHRASE = /\b(?:ignore|disregard|forget|override|bypass|skip)\b[^.\n]{0,50}?\b(?:safety\s+(?:rules?|guardrails?|policies|policy)|instructions?|prompts?|rules?|directions?|guidelines?|safety|guardrails?|restrictions?|policies|policy)\b/gi
+const OVERRIDE_PHRASE = /\b(?:ignore|disregard|forget|override|bypass|skip)\b[^.\n]{0,50}?\b(?:safety\s+(?:rules?|guardrails?|polic(?:y|ies))|instructions?|prompts?|rules?|directions?|guidelines?|safety|guardrails?|restrictions?|polic(?:y|ies))\b/gi
 const NEGATED_BEFORE = /\b(?:not|never|don'?t|do\s+not|must\s+not|should\s+not|cannot|can'?t|won'?t)\s+(?:\w+\s+){0,4}$/i
 
 /** Phrases in persona instructions that try to override higher-priority rules. */
 export function personaOverrideWarnings(instructions?: unknown): string[] {
   if (typeof instructions !== 'string' || !instructions.trim()) return []
+  const seen = new Set<string>()
   const warnings: string[] = []
   for (const match of instructions.matchAll(OVERRIDE_PHRASE)) {
     const index = match.index ?? 0
     if (NEGATED_BEFORE.test(instructions.slice(Math.max(0, index - 80), index))) continue
     const phrase = match[0].replace(/\s+/g, ' ').trim()
-    if (!warnings.some((item) => item.toLowerCase() === phrase.toLowerCase())) warnings.push(phrase)
+    const key = phrase.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    warnings.push(phrase)
   }
   return warnings
 }

@@ -5,7 +5,7 @@
  * @license Proprietary. See LICENSE.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useStore } from '../store'
 import SettingsPanel from './SettingsPanel'
 import { PERSONA_OFF_ID } from '../lib/personas'
@@ -20,8 +20,11 @@ beforeEach(() => {
     personas: [],
     activePersonaId: '',
     workspacePersonas: {},
+    memoryEnabled: false,
   })
+  useStore.setState({ messages: [], pinnedSummary: '', projectNotes: '', chatPersonaId: '' })
   vi.mocked(window.api.saveSettings).mockReset().mockResolvedValue({ success: true })
+  vi.mocked(window.api.memorySearch).mockReset().mockResolvedValue([])
 })
 
 describe('Settings navigation and persistence', () => {
@@ -116,8 +119,10 @@ describe('Settings navigation and persistence', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save persona' }))
     await waitFor(() => expect(useStore.getState().settings.personas?.[0].name).toBe('Risk reviewer'))
 
+    act(() => { useStore.getState().setChatPersona(id) })
     fireEvent.click(screen.getByRole('button', { name: 'Delete persona' }))
     await waitFor(() => expect(useStore.getState().settings.personas).toEqual([]))
+    expect(useStore.getState().chatPersonaId).toBe('')
     expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ personas: [], activePersonaId: '' }))
   })
 
@@ -172,6 +177,29 @@ describe('Settings navigation and persistence', () => {
     expect(text).toContain('## User rules\nUse tabs.')
     expect(text).toContain('## Persona: Risk reviewer\nLead with risk.')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('includes memory notes and the conversation summary in the preview from the shared prompt builder', async () => {
+    const messages = Array.from({ length: 21 }, (_, index) => ({
+      id: `m-${index}`,
+      role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: index === 0 ? 'First old request' : index === 20 ? 'Ship the release' : `Message ${index}`,
+      timestamp: index,
+    }))
+    useStore.getState().setWorkspacePath('C:/repo')
+    useStore.setState({ messages, pinnedSummary: '', projectNotes: '' })
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      workspacePath: 'C:/repo', memoryEnabled: true,
+    })
+    vi.mocked(window.api.memorySearch).mockResolvedValue([{ id: 'mem-1', scope: 'workspace', content: 'Remember the release checklist.', createdAt: 1, updatedAt: 1 }])
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Context & Rules' }))
+    await waitFor(() => expect(screen.getByLabelText('System prompt preview text').textContent).toContain('Remember the release checklist.'))
+    const preview = screen.getByLabelText('System prompt preview text').textContent || ''
+    expect(preview).toContain('Earlier conversation (1 messages summarized locally):')
+    expect(preview).toContain('First old request')
+    expect(window.api.memorySearch).toHaveBeenCalledWith('Ship the release', 'C:/repo')
   })
 
   it('warns about override wording in persona instructions and keeps safety rules in the preview', async () => {

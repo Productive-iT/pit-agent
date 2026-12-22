@@ -64,7 +64,7 @@
     "agent:evals:export": "node scripts/hosted-eval-export.mjs",
     "agent:evals:import": "node scripts/hosted-eval-import.mjs",
     "icons": "node scripts/make-icons.mjs",
-    "verify": "npm run lint && npm test && npm run build",
+    "verify": "npm run lint && npm test && npm run build && npm run bundle:budget",
     "bundle:budget": "node scripts/bundle-budget.mjs",
     "security:audit": "npm audit --omit=dev --audit-level=high",
     "checksums": "node scripts/checksums.mjs",

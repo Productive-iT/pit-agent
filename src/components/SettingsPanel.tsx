@@ -10,7 +10,7 @@ import type { McpServerConfig, Persona, RepoMcpConfigStatus, Settings, TeamPrese
 import { APP_NAME, APP_VERSION, AUTHOR_URL, COPYRIGHT, LICENSE_URL, REPO_URL, supportDonateHref } from '../lib/brand'
 import { DATA_TOOL_SETTINGS } from '../lib/dataToolSettings'
 import { normalizeMcpServer, normalizeMcpSettings } from '../lib/mcpSettings'
-import { buildContext, buildSystemPrompt } from '../lib/agent'
+import { buildAgentSystemPrompt, lastUserMessageContent, loadMemoryNotes } from '../lib/agentPrompt'
 import { MAX_PERSONAS, MAX_PERSONA_INSTRUCTIONS_CHARS, MAX_PERSONA_NAME_CHARS, PERSONA_OFF_ID, normalizePersonaSettings, personaOverrideWarnings, resolveChatPersona, workspacePersonaKey } from '../lib/personas'
 import { SETTINGS_PAGES, searchSettings, type SettingsPage, type SettingsSearchItem } from '../lib/settingsNavigation'
 import { THEME_DESCRIPTIONS, THEME_LABELS, THEME_PREFERENCES, normalizeThemePreference } from '../lib/theme'
@@ -38,7 +38,7 @@ function SettingRow({ row }: { row: Row }) {
 }
 
 export default function SettingsPanel() {
-  const { settings, setSettings, workspacePath, projectMemory, workspaceRules, setProjectMemory, setWorkspacePath, setCurrentDirectory, setActivePanel, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, chatPersonaId, planMode } = useStore()
+  const { settings, setSettings, workspacePath, projectMemory, workspaceRules, setProjectMemory, setWorkspacePath, setCurrentDirectory, setActivePanel, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, chatPersonaId, setChatPersona, planMode, messages } = useStore()
   const [page, setPage] = useState<SettingsPage>('General')
   const [query, setQuery] = useState('')
   const [message, setMessage] = useState('')
@@ -59,6 +59,7 @@ export default function SettingsPanel() {
   const [scheduledEditing, setScheduledEditing] = useState<string | null>(null)
   const [globalNotes, setGlobalNotes] = useState('')
   const [memoryEntries, setMemoryEntries] = useState<Array<{ id: string; scope: 'global' | 'workspace'; workspace?: string; content: string; updatedAt: number }>>([])
+  const [previewMemoryNotes, setPreviewMemoryNotes] = useState('')
   const [memoryDraft, setMemoryDraft] = useState('')
   const [memoryScope, setMemoryScope] = useState<'global' | 'workspace'>('workspace')
   const [semanticStatus, setSemanticStatus] = useState<{ available: boolean; modelId?: string; notice?: string }>({ available: false })
@@ -85,6 +86,15 @@ export default function SettingsPanel() {
   useEffect(() => { if (page === 'Scheduled Tasks') void window.api.scheduledTasksList().then(setScheduledState).catch(() => {}) }, [page])
   useEffect(() => { if (settings.memoryEnabled === true) void window.api.globalNotesLoad().then((notes) => setGlobalNotes(notes.content)).catch(() => {}) }, [settings.memoryEnabled])
   useEffect(() => { if (page === 'Memory') { void window.api.memoryList(undefined, workspacePath).then(setMemoryEntries).catch(() => {}); void window.api.memorySemanticStatus().then(setSemanticStatus).catch(() => setSemanticStatus({ available: false })); void window.api.localModelsStatus().then(setLocalModelState).catch(() => setLocalModelState({})) } }, [page, workspacePath])
+  const lastUserContent = lastUserMessageContent(messages)
+  useEffect(() => {
+    if (page !== 'Context & Rules' || settings.memoryEnabled !== true) { setPreviewMemoryNotes(''); return }
+    let cancelled = false
+    loadMemoryNotes(settings.memoryEnabled, lastUserContent, workspacePath)
+      .then((notes) => { if (!cancelled) setPreviewMemoryNotes(notes) })
+      .catch(() => { if (!cancelled) setPreviewMemoryNotes('') })
+    return () => { cancelled = true }
+  }, [page, settings.memoryEnabled, lastUserContent, workspacePath])
   useEffect(() => {
     if (page !== 'MCP') return
     setRepoMcpMessage('')
@@ -118,29 +128,25 @@ export default function SettingsPanel() {
   }
   const previewPersona = resolveChatPersona(settings, workspacePath, chatPersonaId)
   const draftWarnings = personaOverrideWarnings(personaDraft.instructions)
-  const previewPrompt = buildSystemPrompt({
+  const { systemPrompt: previewPrompt } = buildAgentSystemPrompt({
+    workspacePath,
+    selectedFile,
+    fileContent,
+    openFiles,
+    workspaceFiles: allFiles,
+    recentEdits: fileEditHistory,
+    projectMemory,
+    projectRules: workspaceRules,
+    projectNotes,
+    memoryNotes: previewMemoryNotes,
+    messages,
+    pinnedSummary,
+    latestCheckpoint,
+    lastVerification,
+    tasks,
+    toolExecutions,
     planMode,
-    context: buildContext({
-      workspacePath,
-      selectedFile,
-      fileContent,
-      openFiles,
-      workspaceFiles: allFiles,
-      recentEdits: fileEditHistory,
-      projectMemory,
-      projectRules: workspaceRules,
-      pinnedNotes: projectNotes,
-      conversationSummary: pinnedSummary,
-      resumeNote: [
-        latestCheckpoint ? `Latest recovery checkpoint: ${latestCheckpoint.label} (${latestCheckpoint.files.join(', ')})` : '',
-        lastVerification ? `Last verification: ${lastVerification.ok ? 'passed' : 'failed'} ${lastVerification.command}\n${lastVerification.summary}` : '',
-        tasks.length ? `Task state:\n${tasks.slice(-5).map((task) => `- ${task.status}: ${task.title}`).join('\n')}` : '',
-        toolExecutions.length ? `Recent tool outcomes:\n${toolExecutions.slice(-8).map((run) => `- ${run.ok ? 'OK' : 'FAILED'} ${run.name}: ${run.resultSummary}`).join('\n')}` : '',
-      ].filter(Boolean).join('\n'),
-    }),
-    customRules: settings.customRules,
-    responseEffort: settings.responseEffort || 'medium',
-    strictGrounding: settings.strictGrounding === true,
+    settings,
     persona: previewPersona,
   })
   const savePersonaDraft = async () => {
@@ -157,6 +163,7 @@ export default function SettingsPanel() {
   }
   const deletePersona = async (id: string) => {
     const nextWorkspacePersonas = Object.fromEntries(Object.entries(workspacePersonas).filter(([, personaId]) => personaId !== id))
+    if (chatPersonaId === id) setChatPersona('')
     await save({ personas: personas.filter((persona) => persona.id !== id), activePersonaId: activePersonaId === id ? '' : activePersonaId, workspacePersonas: nextWorkspacePersonas })
     if (personaDraft.id === id) setPersonaDraft({ id: '', name: '', instructions: '' })
   }
@@ -380,8 +387,8 @@ export default function SettingsPanel() {
   </Card> : null
 
   const previewPage = !query && page === 'Context & Rules' ? <Card title="System prompt preview">
-    <p className="pit-settings-empty" style={{ margin: '12px 0 0' }}>Read-only preview for the current chat and settings. It shows the base prompt, session, context rules, user rules, and persona, and updates when these change. The model receives this prompt when you send a message.</p>
-    {previewPersona && personaOverrideWarnings(previewPersona.instructions).map((phrase) => <p key={phrase} role="alert" className="pit-settings-warning">The active persona contains override wording: "{phrase}". A persona never replaces safety rules or workspace grounding.</p>)}
+    <p className="pit-settings-empty" style={{ margin: '12px 0 0' }}>Read-only preview for the current chat and settings. It uses the same context and prompt builder as chat requests, so it shows the base prompt, session, memory notes, conversation summary, context rules, user rules, and persona, and updates when these change. Memory notes follow the latest user message in this chat.</p>
+    {personaOverrideWarnings(previewPersona?.instructions).map((phrase) => <p key={phrase} role="alert" className="pit-settings-warning">The active persona contains override wording: "{phrase}". A persona never replaces safety rules or workspace grounding.</p>)}
     <pre className="pit-settings-preview" aria-label="System prompt preview text">{previewPrompt}</pre>
   </Card> : null
 

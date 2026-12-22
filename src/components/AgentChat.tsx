@@ -28,7 +28,7 @@ import ComposerAddMenu from './ComposerAddMenu'
 import ComposerControls from './ComposerControls'
 import BrandLogo from './BrandLogo'
 import AgentActivityPanel from './AgentActivityPanel'
-import { buildConversationSummary, useStore } from '../store'
+import { useStore } from '../store'
 import { contextLevel, contextWindowForModel, estimateTokens } from '../lib/chatControl'
 import { AGENT_TOOLS, type AgentTaskKind, type ChatMessage, type AgentStep, type ProviderConfig } from '../types'
 import {
@@ -44,7 +44,7 @@ import {
 } from '../lib/agentActivity'
 import { AUTHOR_NAME, AUTHOR_URL, REPO_URL } from '../lib/brand'
 import {
-  MAX_TOOL_ROUNDS, assessResponse, buildContext, buildHistory, buildSystemPrompt, cleanResponse,
+  MAX_TOOL_ROUNDS, assessResponse, buildHistory, cleanResponse,
   agentTurnTimeoutNotice, correctionMessage, describeAuthFailure, describeFallback, describeProviderFailure, followUpMessage,
   formatToolResult, hasToolBlock, maxRoundsNotice, missingKeyNotice, noProviderNotice, parseToolCalls,
   needsToolContinuation, resolveWorkspacePath, toolContinuationMessage, unusableResponseNotice, unverifiedClaims, unverifiedClaimsMessage, unverifiedClaimsNotice,
@@ -63,6 +63,7 @@ import {
 import { buildContextMentionItems } from '../lib/contextMentions'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
 import { PERSONA_OFF_ID, normalizePersonaSettings, resolveChatPersona } from '../lib/personas'
+import { buildAgentSystemPrompt, loadMemoryNotes } from '../lib/agentPrompt'
 import { commandsFromPackageJson, runBoundedVerificationLoop } from '../lib/verificationLoop'
 
 type ChatOutcome =
@@ -575,7 +576,9 @@ export default function AgentChat() {
   const { personas: availablePersonas } = normalizePersonaSettings(appSettings)
   const defaultPersona = resolveChatPersona(appSettings, workspacePath, '')
   const activePersona = resolveChatPersona(appSettings, workspacePath, chatPersonaId)
-  const chatPersonaValue = chatPersonaId === PERSONA_OFF_ID || availablePersonas.some((persona) => persona.id === chatPersonaId) ? chatPersonaId : ''
+  const chatPersonaValue = chatPersonaId === PERSONA_OFF_ID
+    ? (defaultPersona ? PERSONA_OFF_ID : '')
+    : (availablePersonas.some((persona) => persona.id === chatPersonaId) ? chatPersonaId : '')
   const activeProvider = settings.providers.find((p) => p.id === settings.activeProvider)
   const selectedModel = modelOverride || activeProvider?.model
   const contextTokens = estimateTokens([...messages, ...(input ? [{ content: input }] : [])])
@@ -1113,32 +1116,26 @@ export default function AgentChat() {
       return index >= 0 ? current.slice(0, index + 1) : current
     })()
 
-    const relevantMemories = appSettings.memoryEnabled === true ? await window.api.memorySearch(userContent, workspacePath) : []
-    const memoryNotes = relevantMemories.length ? relevantMemories.map((entry) => entry.content).join('\n\n') : ''
-    const workspaceContext = buildContext({
+    const memoryNotes = await loadMemoryNotes(appSettings.memoryEnabled, userContent, workspacePath)
+    const { context: workspaceContext, systemPrompt } = buildAgentSystemPrompt({
       workspacePath,
       selectedFile,
       fileContent,
       openFiles,
       workspaceFiles: allFiles,
       recentEdits: fileEditHistory,
-    projectMemory,
-    projectRules: workspaceRules,
-      pinnedNotes: [projectNotes, memoryNotes].filter(Boolean).join('\n\n'),
-      conversationSummary: [buildConversationSummary(historyMessages), pinnedSummary].filter(Boolean).join('\n\n'),
-      resumeNote: [
-        latestCheckpoint ? `Latest recovery checkpoint: ${latestCheckpoint.label} (${latestCheckpoint.files.join(', ')})` : '',
-        lastVerification ? `Last verification: ${lastVerification.ok ? 'passed' : 'failed'} ${lastVerification.command}\n${lastVerification.summary}` : '',
-        tasks.length ? `Task state:\n${tasks.slice(-5).map((task) => `- ${task.status}: ${task.title}`).join('\n')}` : '',
-        toolExecutions.length ? `Recent tool outcomes:\n${toolExecutions.slice(-8).map((run) => `- ${run.ok ? 'OK' : 'FAILED'} ${run.name}: ${run.resultSummary}`).join('\n')}` : '',
-      ].filter(Boolean).join('\n'),
-    })
-    const systemPrompt = buildSystemPrompt({
+      projectMemory,
+      projectRules: workspaceRules,
+      projectNotes,
+      memoryNotes,
+      messages: historyMessages,
+      pinnedSummary,
+      latestCheckpoint,
+      lastVerification,
+      tasks,
+      toolExecutions,
       planMode: effectivePlanMode,
-      context: workspaceContext,
-      customRules: appSettings.customRules,
-      responseEffort: appSettings.responseEffort || 'medium',
-      strictGrounding: appSettings.strictGrounding === true,
+      settings: appSettings,
       persona: activePersona,
     })
     const teamBudget = appSettings.teamTokenBudget || 'balanced'

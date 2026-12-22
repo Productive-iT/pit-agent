@@ -42,7 +42,7 @@ import type {
   FileEntry, GitStatus, GitLogEntry, GitBranchInfo, ChatMessage, ChatBranch, ChatSession, TerminalEntry, TerminalTab,
   Settings, ProviderConfig, Panel, AgentTask, CheckpointSummary, ToolExecutionSummary, VerificationSummary, RepoIndexStatus,
 } from '../types'
-import { compactConversation, summarizeMessages } from '../lib/chatControl'
+import { buildConversationSummary, compactConversation, summarizeMessages } from '../lib/chatControl'
 import { PERSONA_OFF_ID } from '../lib/personas'
 import { MAX_AGENT_ACTIVITY_DETAIL_CHARS, MAX_AGENT_ACTIVITY_STEPS } from '../lib/agentActivity'
 
@@ -142,16 +142,6 @@ function toStoredMessages(messages: ChatMessage[]) {
 
 function summaryMessage(summary: string): ChatMessage {
   return { id: `summary-${Date.now()}`, role: 'system', content: summary, timestamp: Date.now() }
-}
-
-export function buildConversationSummary(messages: ChatMessage[], keepRecent = 20): string {
-  const older = messages.filter((m) => m.role !== 'system').slice(0, Math.max(0, messages.length - keepRecent))
-  if (older.length === 0) return ''
-  const lines = older.slice(-24).map((message) => {
-    const content = message.content.replace(/```tool[\s\S]*?```/g, '[tool call]').replace(/\s+/g, ' ').trim()
-    return `${message.role}: ${content.slice(0, 320)}`
-  })
-  return `Earlier conversation (${older.length} messages summarized locally):\n${lines.join('\n')}`.slice(0, 8_000)
 }
 
 interface AppState {
