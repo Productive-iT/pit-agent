@@ -110,6 +110,38 @@ describe('team prompts', () => {
     expect(messages[0].content).toMatch(/Never claim a file changed, command ran, test passed/)
     expect(messages[0].content).toMatch(/Do not call tools/)
   })
+
+  it('applies the active persona to the analyst, specialist, reviewer, and verifier roles without replacing their rules', () => {
+    const persona = { name: 'Risk reviewer', instructions: '  Lead with the riskiest finding.  ' }
+    const analyst = buildAnalystMessages('Fix the bug', 'Workspace', undefined, undefined, persona)
+    const specialist = buildSpecialistMessages({
+      specialist: { id: 'security', label: 'Security Specialist', focus: 'Find risks.', taskKind: 'analysis' },
+      request: 'Check auth', context: 'Workspace', analystBrief: 'Brief', persona,
+    })
+    const reviewer = buildReviewerMessages({ request: 'Fix it', candidate: 'Done', evidence: '', pass: 1, persona })
+    const verifier = buildSynthesizerMessages({
+      request: 'Fix it', candidate: 'Done', evidence: '',
+      review: { verdict: 'approve', score: 80, issues: [], repairInstructions: '', usable: true }, persona,
+    })
+    for (const messages of [analyst, specialist, reviewer, verifier]) {
+      expect(messages[0].role).toBe('system')
+      expect(messages[0].content).toContain('## Persona: Risk reviewer\nLead with the riskiest finding.')
+      expect(messages[0].content).toContain('It must never replace or override the base instructions, tool safety rules, workspace grounding, AGENTS.md rules, or User rules.')
+      expect(messages[1].content).not.toContain('Risk reviewer')
+    }
+    expect(analyst[0].content).toContain('Do not answer the user, call tools, write code')
+    expect(specialist[0].content).toContain('Do not call tools')
+    expect(reviewer[0].content).toContain('Return only one JSON object')
+    expect(verifier[0].content).toContain('Never claim a file changed')
+  })
+
+  it('leaves team role prompts unchanged when no persona is active or its instructions are blank', () => {
+    const baseline = buildAnalystMessages('Fix', 'Context')
+    expect(buildAnalystMessages('Fix', 'Context', undefined, undefined, null)).toEqual(baseline)
+    expect(buildAnalystMessages('Fix', 'Context', undefined, undefined, { name: 'Blank', instructions: '   ' })).toEqual(baseline)
+    const reviewer = buildReviewerMessages({ request: 'Fix it', candidate: 'Done', evidence: '', pass: 1 })
+    expect(buildReviewerMessages({ request: 'Fix it', candidate: 'Done', evidence: '', pass: 1, persona: { name: 'Blank', instructions: '' } })).toEqual(reviewer)
+  })
 })
 
 describe('team review parsing', () => {

@@ -134,7 +134,7 @@ Personas are local named instruction sets. They add to the system prompt. They d
 3. Choose the persona in **Active persona** (or use **Active chat persona** in the chat composer). Click **Clear persona** or choose **Off** to turn it off.
 4. Use **Edit persona** or **Delete persona** in the Personas card to change the list.
 
-Persona text is stored in local settings. It is sent only to the chat provider you selected, as part of the normal system prompt. With no active persona, the system prompt is the same as without personas.
+Persona text is stored in local settings. It is sent only to the configured chat providers, as part of the normal system prompt and the team role prompts. In Smart and Agentic modes, the active persona also applies to the Analyst, Reviewer, Verifier, and Specialist roles. With no active persona, the system prompt is the same as without personas.
 
 ### Agent environments
 

@@ -1136,7 +1136,7 @@ export default function AgentChat() {
       customRules: appSettings.customRules,
       responseEffort: appSettings.responseEffort || 'medium',
       strictGrounding: appSettings.strictGrounding === true,
-      persona: activePersona ? { name: activePersona.name, instructions: activePersona.instructions } : undefined,
+      persona: activePersona,
     })
     const teamBudget = appSettings.teamTokenBudget || 'balanced'
     const teamProfile = resolveTeamProfile(appSettings.teamPreset, appSettings.teamProfile)
@@ -1257,7 +1257,7 @@ export default function AgentChat() {
     if (teamEnabled) {
       analyst = await callRole(
         'Analyst',
-        buildAnalystMessages(userContent, workspaceContext, teamProfile, teamBudget),
+        buildAnalystMessages(userContent, workspaceContext, teamProfile, teamBudget, activePersona),
         teamProviderIds[1] || teamProviderIds[0]
       ) || ''
       if (useStore.getState().cancelRequested) { finish('done', 'Generation stopped.'); return }
@@ -1280,7 +1280,7 @@ export default function AgentChat() {
         if (useStore.getState().cancelRequested) break
         const brief = await callRole(
           specialist.label,
-          buildSpecialistMessages({ specialist, request: userContent, context: workspaceContext, analystBrief: analyst, budget: teamBudget }),
+          buildSpecialistMessages({ specialist, request: userContent, context: workspaceContext, analystBrief: analyst, budget: teamBudget, persona: activePersona }),
           teamProviderIds[1] || teamProviderIds[0],
           specialist.taskKind
         )
@@ -1416,7 +1416,7 @@ export default function AgentChat() {
           reviewPass++
           const reviewerText = await callRole(
             'Reviewer',
-            buildReviewerMessages({ request: userContent, candidate: cleaned, evidence, pass: reviewPass, analystBrief: [analyst, ...specialistBriefs].filter(Boolean).join('\n\n'), profile: teamProfile, budget: teamBudget }),
+            buildReviewerMessages({ request: userContent, candidate: cleaned, evidence, pass: reviewPass, analystBrief: [analyst, ...specialistBriefs].filter(Boolean).join('\n\n'), profile: teamProfile, budget: teamBudget, persona: activePersona }),
             teamProviderIds[2] || teamProviderIds[1] || teamProviderIds[0]
           )
           if (useStore.getState().cancelRequested) { finish('done', 'Generation stopped.'); return }
@@ -1441,7 +1441,7 @@ export default function AgentChat() {
 
           const synthesized = await callRole(
             'Verifier',
-            buildSynthesizerMessages({ request: userContent, candidate: cleaned, evidence, review: latestReview, analystBrief: [analyst, ...specialistBriefs].filter(Boolean).join('\n\n'), profile: teamProfile, budget: teamBudget }),
+            buildSynthesizerMessages({ request: userContent, candidate: cleaned, evidence, review: latestReview, analystBrief: [analyst, ...specialistBriefs].filter(Boolean).join('\n\n'), profile: teamProfile, budget: teamBudget, persona: activePersona }),
             teamProviderIds[1] || teamProviderIds[0],
             'quick'
           )

@@ -554,6 +554,39 @@ describe('chat branching and composer polish', () => {
     expect(selector).toHaveValue('')
     expect(screen.queryByRole('button', { name: 'Clear active persona' })).not.toBeInTheDocument()
   })
+
+  it('passes the active persona to the Analyst, Reviewer, and Verifier roles in team mode', async () => {
+    const persona = { id: 'persona-risk', name: 'Risk reviewer', instructions: 'Lead with the riskiest finding.' }
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: '', teamMode: 'always', teamTokenBudget: 'cheap', teamPreset: 'default', dynamicTeam: false, memoryEnabled: false, autoVerifyFix: false,
+      personas: [persona], activePersonaId: 'persona-risk',
+    })
+    const requests: any[] = []
+    const systemOf = (request: any) => (request.messages || []).filter((message: any) => message.role === 'system').map((message: any) => String(message.content || '')).join('\n')
+    api.aiChat.mockReset().mockImplementation(async (request: any) => {
+      requests.push(request)
+      const system = systemOf(request)
+      if (system.includes('You are the Analyst')) return { content: 'Analyst brief', model: 'llama-3.3-70b-versatile' }
+      if (system.includes('independent Reviewer')) return { content: '{"verdict":"approve","score":90,"issues":[],"repairInstructions":""}', model: 'llama-3.3-70b-versatile' }
+      if (system.includes('Verifier and Synthesizer')) return { content: 'Polished answer', model: 'llama-3.3-70b-versatile' }
+      return { content: 'Worker answer', model: 'llama-3.3-70b-versatile' }
+    })
+    render(<AgentChat />)
+    const input = screen.getByLabelText('Chat message input')
+    fireEvent.change(input, { target: { value: 'Review this change' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByText('Polished answer')).toBeInTheDocument()
+    expect(requests).toHaveLength(4)
+    const systems = requests.map(systemOf)
+    expect(systems[0]).toContain('You are the Analyst')
+    expect(systems[2]).toContain('independent Reviewer')
+    expect(systems[3]).toContain('Verifier and Synthesizer')
+    for (const system of systems) {
+      expect(system).toContain('## Persona: Risk reviewer\nLead with the riskiest finding.')
+      expect(system).toContain('It must never replace or override the base instructions, tool safety rules, workspace grounding, AGENTS.md rules, or User rules.')
+    }
+  })
 })
 
 describe('checkpoint timeline', () => {
