@@ -9,6 +9,16 @@
 
 This page tracks current release work. Each version ships once, only after all scoped work for that version is complete and tested together.
 
+## Active build sequence (now working on)
+
+This is the locked order for current work. Finish each step before starting the next.
+
+1. **`#93` — Agent checkpoint and undo timeline.** Per-edit snapshots plus a timeline UI in Sessions and Tasks. The open PR is pending review and merge.
+2. **`#80` + composer and empty-state UX polish.** Regenerate and edit sent messages, remove leftover `@query` text after a file pick, show `@web` in the `@` menu, wire the empty-state **This PC** button, and expose quick actions cleanly.
+3. **`#82` — Per-repo `.agents/mcp.json` loader.** Off by default, with one-time per-repo approval.
+4. **Remaining `1.5.0` issues (`#81`, `#83`–`#92`, `#96`, `#97`).** Then run full combined QA and ship a single `1.5.0` release.
+5. **`1.6.0 / Next`.** The 10 planned desktop-agent items below.
+
 ## 1.5.0 (in progress)
 
 Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be complete and tested together.
@@ -44,7 +54,19 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
 | #97 | Reliability | Queued shared-state replay must skip destroyed sender windows |
 
-**Overlap note:** PIT Agent already has a `Ctrl+P` file search and `Ctrl+Shift+P` command palette, and `@`-mentions for workspace files, folders, and `@web`. Issues #84 and #89 cover only the remaining work (the full editor command set and quick-open behavior for #84; symbol and git-diff context for #89). Do not duplicate what already exists.
+**Pending merge:** #93 (Checkpoint and undo timeline) is implemented in open PR #105 and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
+
+**Overlap note:** PIT Agent already has a command palette on `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` (opens in commands mode; press Tab to switch to the file list), and `@`-mentions for workspace files, folders, and connected connectors. Issues #84 and #89 cover only the remaining work (a dedicated quick-open mode and the full editor command set for #84; symbol and git-diff context, `@web` in the menu, and the composer mention fix for #89). Do not duplicate what already exists.
+
+## Existing features to enhance (verified)
+
+These are current rough edges in existing or in-progress features. Each item was checked against the code in this repository.
+
+- **Checkpoints (`#93`).** On `main`, a pre-edit snapshot fires only on the first write per session, and there is no timeline UI yet. The open PR adds per-edit snapshots and the Sessions/Tasks timeline.
+- **Command palette and quick-open (`#84`).** `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` all open the palette in commands mode. File search is a plain substring match capped at 30 results, with no recently used boost, and there is no separate quick-open mode.
+- **`@`-mentions (`#89`).** Picking a file leaves the typed `@query` text in the composer. `@web` is not in the `@` menu. Symbol mentions, git diff context, and a token budget are missing.
+- **Empty-chat onboarding.** Only 4 of 10 quick actions render, and the **This PC** button has no click handler.
+- **Per-hunk review and connectors.** Per-hunk review is behind an opt-in toggle (`hunkReviewEnabled`, off by default). Slack, Notion, Filesystem, Fetch, and Microsoft 365 connectors are marked unverified; live Microsoft 365 sign-in waits on `#66`.
 
 ## 1.6.0 / Next (planned desktop-agent updates)
 
