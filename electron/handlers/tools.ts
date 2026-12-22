@@ -33,7 +33,8 @@ import { executeApiRequest } from '../apiTesting'
 import { closeBrowserSessions, executeBrowserTool } from '../browserTool'
 import { validateBrowserRequest } from '../browserToolValidation'
 import { callMcpTool, listMcpTools } from '../mcpClient'
-import { callConnectedConnectorTool } from './connectors'
+import { callConnectedConnectorTool, hasConnectedConnector } from './connectors'
+import { repoMcpApprovalFile, resolveMcpServerForTool } from '../repoMcpConfig'
 import {
   extractPdfTextFile, formatDataRows, readCsvFile, readExcelFile, runOfflineOcr,
   validateWorkspaceDataPath, writeCsvFile, writeExcelFile, querySqlite, queryPostgres,
@@ -170,7 +171,7 @@ async function buildAgentPreview(tool: { name: string; args: Record<string, any>
   return undefined
 }
 
-export function registerToolHandlers() {
+export function registerToolHandlers(getWorkspacePath: () => string | null | undefined = () => null) {
   void cleanupComputerScreenshots()
   cleanupSandboxContainers()
   ipcMain.handle('terminalSandbox:prepareImage', async (event) => {
@@ -278,6 +279,22 @@ export function registerToolHandlers() {
         }
         if ((tool.name === 'mcp_list_tools' || tool.name === 'mcp_call_tool') && policySettings.mcp?.enabled !== true) {
           return { error: 'MCP is disabled. Enable it in Settings > Tool permissions.' }
+        }
+        // Repo-discovered servers are gated in the main process by the active workspace
+        // path and the stored approval hash, never by renderer input.
+        let mcpAccess: Awaited<ReturnType<typeof resolveMcpServerForTool>> | null = null
+        if (tool.name === 'mcp_list_tools' || tool.name === 'mcp_call_tool') {
+          const serverId = String(tool.args.serverId || '')
+          const connectorServer = tool.name === 'mcp_call_tool' && serverId ? await hasConnectedConnector(serverId) : false
+          if (!connectorServer) {
+            mcpAccess = await resolveMcpServerForTool({
+              approvalFile: repoMcpApprovalFile(app.getPath('userData')),
+              workspace: getWorkspacePath(),
+              manual: policySettings.mcp,
+              serverId,
+            })
+            if ('error' in mcpAccess) { audit('blocked', 'mcp-server-not-approved'); return { error: mcpAccess.error } }
+          }
         }
 
         if (decision.destructiveCommandBlocked) {
@@ -688,12 +705,15 @@ export function registerToolHandlers() {
             return { result: await executeBrowserTool(tool.args, tool.workspace, tool.sessionId) }
           }
           case 'mcp_list_tools': {
-            const tools = await listMcpTools(policySettings.mcp, tool.args.serverId)
+            if (!mcpAccess || 'error' in mcpAccess) return { error: 'MCP server access could not be resolved.' }
+            const tools = await listMcpTools(mcpAccess.settings, mcpAccess.serverId)
             return { result: tools.length ? tools.map((item) => `${item.name}${item.description ? ` — ${item.description}` : ''}`).join('\n') : 'The MCP server exposed no tools.' }
           }
           case 'mcp_call_tool': {
             const connectedResult = await callConnectedConnectorTool(String(tool.args.serverId || ''), String(tool.args.toolName || ''), tool.args.arguments)
-            const result = connectedResult ?? await callMcpTool(policySettings.mcp, tool.args.serverId, tool.args.toolName, tool.args.arguments)
+            if (connectedResult !== undefined) return { result: connectedResult }
+            if (!mcpAccess || 'error' in mcpAccess) return { error: 'MCP server access could not be resolved.' }
+            const result = await callMcpTool(mcpAccess.settings, mcpAccess.serverId, tool.args.toolName, tool.args.arguments)
             return { result }
           }
           case 'computer_screenshot': {

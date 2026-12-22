@@ -55,6 +55,29 @@ describe('Settings navigation and persistence', () => {
     expect(useStore.getState().settings.mcp?.enabled).toBe(false)
   })
 
+  it('shows repo MCP status labeled .agents/mcp.json and approves or revokes from Settings', async () => {
+    const baseStatus = {
+      workspace: 'C:/repo', relativePath: '.agents/mcp.json', exists: true, valid: true,
+      hash: 'a'.repeat(64), approved: false, stale: false,
+      servers: [{ id: 'repo.docs', configId: 'docs', name: 'Docs', transport: 'http' as const, url: 'http://127.0.0.1:4312/mcp', enabled: true, timeoutMs: 15000 }],
+    }
+    useStore.getState().setWorkspacePath('C:/repo')
+    vi.mocked(window.api.repoMcpStatus).mockReset().mockResolvedValue(baseStatus)
+    vi.mocked(window.api.repoMcpApprove).mockReset().mockResolvedValue({ success: true, status: { ...baseStatus, approved: true, approvedAt: 123 } })
+    vi.mocked(window.api.repoMcpRevoke).mockReset().mockResolvedValue({ success: true, disconnected: ['repo.docs'], status: { ...baseStatus, approved: false } })
+    render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'MCP' }))
+    expect(await screen.findByText(/Approved for config hash|Not approved\. Review/)).toBeInTheDocument()
+    expect(screen.getAllByText('.agents/mcp.json').length).toBeGreaterThan(0)
+    expect(screen.getByText(/server id repo\.docs/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve .agents/mcp.json' }))
+    await waitFor(() => expect(window.api.repoMcpApprove).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(/Approved for config hash aaaaaaaaaaaa/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke .agents/mcp.json' }))
+    await waitFor(() => expect(window.api.repoMcpRevoke).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(/Disconnected: repo\.docs/)).toBeInTheDocument()
+  })
+
   it('persists editable command allowlist and never-run rows', async () => {
     render(<SettingsPanel />)
     fireEvent.click(screen.getByRole('button', { name: 'Tools & Approvals' }))

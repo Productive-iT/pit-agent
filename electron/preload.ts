@@ -16,7 +16,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { SetupDefinition, SetupItemId } from '../src/lib/prerequisiteSetup'
 import type { DiagnosticsViewerPayload } from './diagnostics'
-import type { RepoIndexStatus, SharedAppState, WorkspaceRules } from '../src/types'
+import type { RepoIndexStatus, RepoMcpConfigStatus, SharedAppState, WorkspaceRules } from '../src/types'
 import type { AgentActivityEvent } from '../src/lib/agentActivity'
 
 /** Invoke with a timeout — prevents renderer from hanging if main process stalls */
@@ -269,6 +269,11 @@ contextBridge.exposeInMainWorld('api', {
   workspaceRulesLoad: (workspace: string, mentions: string[] = []) => invokeWithTimeout('workspaceRules:load', workspace, mentions),
   listCheckpoints: (sessionId: string) => invokeWithTimeout('checkpoints:list', sessionId),
   restoreCheckpoint: (sessionId: string, checkpointId: string) => invokeWithTimeout('checkpoints:restore', sessionId, checkpointId),
+
+  // Workspace `.agents/mcp.json` status, one-time approval, and revoke
+  repoMcpStatus: () => invokeWithTimeout('repoMcp:status') as Promise<RepoMcpConfigStatus | { error: string }>,
+  repoMcpApprove: () => invokeWithTimeout('repoMcp:approve') as Promise<{ success: true; status: RepoMcpConfigStatus } | { error: string }>,
+  repoMcpRevoke: () => invokeWithTimeout('repoMcp:revoke') as Promise<{ success: true; disconnected: string[]; status: RepoMcpConfigStatus } | { error: string }>,
 
   // Packaged-app updates with release metadata integrity checks
   updateStatus: () => invokeWithTimeout('updates:status'),
@@ -525,6 +530,9 @@ export type ElectronAPI = {
   workspaceRulesLoad: (workspace: string, mentions?: string[]) => Promise<WorkspaceRules | { error: string }>
   listCheckpoints: (sessionId: string) => Promise<CheckpointSummary[] | { error: string }>
   restoreCheckpoint: (sessionId: string, checkpointId: string) => Promise<{ success: boolean; restored: string[]; removed: string[]; skipped: string[]; workspace: string } | { error: string }>
+  repoMcpStatus: () => Promise<RepoMcpConfigStatus | { error: string }>
+  repoMcpApprove: () => Promise<{ success: true; status: RepoMcpConfigStatus } | { error: string }>
+  repoMcpRevoke: () => Promise<{ success: true; disconnected: string[]; status: RepoMcpConfigStatus } | { error: string }>
   updateStatus: () => Promise<UpdateStatus>
   checkForUpdates: () => Promise<UpdateStatus>
   installUpdate: () => Promise<{ success: boolean } | { error: string }>

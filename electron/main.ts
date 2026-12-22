@@ -33,6 +33,7 @@ import { registerConversationHandlers } from './handlers/conversations'
 import { registerAiHandlers } from './handlers/ai'
 import { registerShellHandlers } from './handlers/shell'
 import { registerWorkspaceStateHandlers } from './handlers/workspaceState'
+import { registerRepoMcpHandlers } from './handlers/repoMcp'
 import { registerUpdateHandlers } from './handlers/updates'
 import { registerDiagnosticsHandlers } from './handlers/diagnostics'
 import { registerLspHandlers } from './handlers/lsp'
@@ -612,7 +613,8 @@ app.whenReady().then(async () => {
   )
   registerGitHandlers()
   registerTerminalHandlers(getRendererWindows)
-  registerToolHandlers()
+  registerToolHandlers(() => sharedState.get()?.workspacePath)
+  registerRepoMcpHandlers(() => sharedState.get()?.workspacePath)
   registerAgentActivityBridge(getRendererWindows, cancelActiveAgentCommands, async () => {
     const settings = await loadRuntimeSettings()
     const providerKeys = (settings.providers || []).map((provider: { apiKey?: unknown }) => provider.apiKey)
