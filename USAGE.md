@@ -191,7 +191,7 @@ After each batch of tool calls, the results go back to the model and it continue
 ## 5. Code Editor
 
 - The editor opens to the right of the 🤖 **Agent** panel, so you can chat and edit side by side.
-- Open files from the File Browser, the command palette (`Ctrl+P`), or when the agent reads a file.
+- Open files from the File Browser, the command palette's file list (press Tab in the palette to switch to files), or when the agent reads a file. A dedicated quick-open shortcut is tracked in `#84`.
 - Monaco editor with syntax highlighting, minimap, and find/replace (`Ctrl+F` / `Ctrl+H`).
 - `Ctrl+S` saves and `Ctrl+W` closes the tab. A dot on the tab marks unsaved changes.
 
@@ -230,8 +230,10 @@ Undoing the last commit, discarding changes, and generating commit messages are 
 
 | Shortcut | Opens |
 |----------|-------|
-| `Ctrl+P` | File search |
-| `Ctrl+Shift+P` | Commands |
+| `Ctrl+P` | Command palette (opens in commands mode; press Tab for the file list) |
+| `Ctrl+Shift+P` | Command palette (commands mode) |
+
+`Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` all open the palette in commands mode. Press Tab to switch between commands and the file list. A dedicated quick-open mode is tracked in `#84`.
 
 Commands include panel navigation, toggling the terminal, **New Chat**, and **Go to Chat History**. Use ↑/↓ to move, Enter to run, and Escape to close.
 
@@ -306,8 +308,8 @@ Review the generated CSV before using it for production imports. Ambiguous field
 
 | Shortcut | Action |
 |----------|--------|
-| `Ctrl+P` | File search |
-| `Ctrl+Shift+P` | Commands |
+| `Ctrl+P` | Command palette (Tab switches to the file list) |
+| `Ctrl+Shift+P` | Command palette (commands mode) |
 | `Ctrl+S` | Save file |
 | `Ctrl+W` | Close tab |
 | ``Ctrl+` `` | Toggle terminal |
