@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStore } from '../store'
+import { mergeLayoutPreferences } from '../lib/layoutPersistence'
 import { FILE_FILTER_DEBOUNCE_MS, MAX_FILE_RESULTS } from '../lib/paletteSearch'
 import CommandPalette from './CommandPalette'
 
@@ -33,6 +34,7 @@ describe('CommandPalette quick-open and command palette (#84)', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    window.api.windowRole = 'main'
   })
 
   it('opens quick-open on Ctrl+P, commands on Ctrl+Shift+P, and toggles on Ctrl+K', () => {
@@ -204,5 +206,48 @@ describe('CommandPalette quick-open and command palette (#84)', () => {
     fireEvent.keyDown(commandInput, { key: 'Tab' })
     expect(useStore.getState().paletteMode).toBe('files')
     expect(screen.getByRole('dialog', { name: 'Quick open' })).toBeInTheDocument()
+  })
+
+  it('opens the terminal panel from the palette in the agent window', () => {
+    vi.mocked(window.api.saveSettings).mockClear()
+    window.api.windowRole = 'main'
+    useStore.setState({
+      settings: {
+        ...useStore.getState().settings,
+        layout: mergeLayoutPreferences(useStore.getState().settings.layout, { surface: 'agent', rightPanelTab: 'browser', launcherCollapsed: true }),
+      },
+    })
+    render(<CommandPalette />)
+    fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true })
+    fireEvent.click(screen.getByRole('option', { name: /Toggle Terminal/ }))
+
+    const layout = useStore.getState().settings.layout
+    expect(layout?.rightPanelTab).toBe('terminal')
+    expect(layout?.launcherCollapsed).toBe(false)
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+      layout: expect.objectContaining({ rightPanelTab: 'terminal', launcherCollapsed: false }),
+    }))
+    expect(useStore.getState().showCommandPalette).toBe(false)
+  })
+
+  it('flips terminalCollapsed from the palette in the IDE window', () => {
+    vi.mocked(window.api.saveSettings).mockClear()
+    window.api.windowRole = 'ide'
+    useStore.setState({
+      settings: {
+        ...useStore.getState().settings,
+        layout: mergeLayoutPreferences(useStore.getState().settings.layout, { surface: 'code', terminalCollapsed: false }),
+      },
+    })
+    render(<CommandPalette />)
+    fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true })
+    fireEvent.click(screen.getByRole('option', { name: /Toggle Terminal/ }))
+
+    const layout = useStore.getState().settings.layout
+    expect(layout?.terminalCollapsed).toBe(true)
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+      layout: expect.objectContaining({ terminalCollapsed: true }),
+    }))
+    expect(useStore.getState().showCommandPalette).toBe(false)
   })
 })

@@ -7,12 +7,22 @@
 /**
  * Component interaction tests — user interactions, keyboard shortcuts, state flows
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { useStore } from '../store'
+import { mergeLayoutPreferences } from '../lib/layoutPersistence'
+import App from '../App'
 import Sidebar from '../components/Sidebar'
 import ErrorBoundary from '../components/ErrorBoundary'
 import SearchResults from '../components/SearchResults'
+
+vi.mock('../components/CodeWorkspace', () => ({ default: () => <div>Code workspace</div> }))
+vi.mock('../components/AgentChat', () => ({ default: () => <div>Agent chat</div> }))
+vi.mock('../components/WorkspaceSidebar', () => ({ default: () => <div>Workspace sidebar</div> }))
+vi.mock('../components/RightToolPanel', () => ({ default: () => <div>Right tools</div> }))
+vi.mock('../components/PrerequisiteSetup', () => ({ default: () => null }))
+vi.mock('../components/FileBrowser', () => ({ default: () => <div>File browser</div> }))
+vi.mock('../components/GitPanel', () => ({ default: () => <div>Git panel</div> }))
 
 beforeEach(() => {
   const state = useStore.getState()
@@ -25,6 +35,7 @@ beforeEach(() => {
     activeProvider: 'groq',
     workspacePath: '/home/user/project',
   })
+  window.api.windowRole = 'main'
 })
 
 describe('Sidebar — Panel Navigation', () => {
@@ -236,5 +247,60 @@ describe('Keyboard Shortcuts', () => {
     expect(useStore.getState().showCommandPalette).toBe(true)
     useStore.getState().toggleCommandPalette()
     expect(useStore.getState().showCommandPalette).toBe(false)
+  })
+})
+
+describe('App shortcuts in code and agent windows (#84)', () => {
+  afterEach(() => {
+    window.api.windowRole = 'main'
+  })
+
+  it('toggles code layout shortcuts in the IDE window and does not open git on Ctrl+G', () => {
+    window.api.windowRole = 'ide'
+    useStore.setState({
+      activePanel: 'chat',
+      settings: {
+        ...useStore.getState().settings,
+        layout: mergeLayoutPreferences(useStore.getState().settings.layout, { surface: 'code', sidebarCollapsed: false, historyCollapsed: true }),
+      },
+    })
+    vi.mocked(window.api.saveSettings).mockClear()
+    render(<App />)
+
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
+    expect(useStore.getState().settings.layout?.sidebarCollapsed).toBe(true)
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+      layout: expect.objectContaining({ sidebarCollapsed: true }),
+    }))
+
+    fireEvent.keyDown(window, { key: 'A', ctrlKey: true, shiftKey: true })
+    expect(useStore.getState().settings.layout?.historyCollapsed).toBe(false)
+    expect(window.api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+      layout: expect.objectContaining({ historyCollapsed: false }),
+    }))
+
+    fireEvent.keyDown(window, { key: 'g', ctrlKey: true })
+    expect(useStore.getState().activePanel).toBe('chat')
+  })
+
+  it('keeps panel shortcuts in the agent window', () => {
+    window.api.windowRole = 'main'
+    useStore.setState({
+      activePanel: 'chat',
+      settings: {
+        ...useStore.getState().settings,
+        layout: mergeLayoutPreferences(useStore.getState().settings.layout, { surface: 'agent' }),
+      },
+    })
+    render(<App />)
+
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
+    expect(useStore.getState().activePanel).toBe('files')
+
+    fireEvent.keyDown(window, { key: 'A', ctrlKey: true, shiftKey: true })
+    expect(useStore.getState().activePanel).toBe('chat')
+
+    fireEvent.keyDown(window, { key: 'g', ctrlKey: true })
+    expect(useStore.getState().activePanel).toBe('git')
   })
 })
