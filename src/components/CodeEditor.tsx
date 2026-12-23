@@ -453,8 +453,10 @@ export default function CodeEditor() {
       if (command === 'vd:code-replace') void editorRef.current?.getAction('editor.action.startFindReplaceAction')?.run()
       if (command === 'vd:code-select-all') void editorRef.current?.getAction('editor.action.selectAll')?.run()
       if (command === 'vd:code-definition') void handleGoToDefinition()
+      if (command === 'vd:code-goto-line') void editorRef.current?.getAction('editor.action.gotoLine')?.run()
+      if (command === 'vd:code-format-document') void editorRef.current?.getAction('editor.action.formatDocument')?.run()
     }
-    const commands = ['vd:code-save', 'vd:code-save-all', 'vd:code-close-tab', 'vd:code-find', 'vd:code-replace', 'vd:code-select-all', 'vd:code-definition']
+    const commands = ['vd:code-save', 'vd:code-save-all', 'vd:code-close-tab', 'vd:code-find', 'vd:code-replace', 'vd:code-select-all', 'vd:code-definition', 'vd:code-goto-line', 'vd:code-format-document']
     commands.forEach((command) => window.addEventListener(command, onCommand))
     return () => commands.forEach((command) => window.removeEventListener(command, onCommand))
   }, [handleGoToDefinition, handleSave, handleSaveAll, requestCloseTabs, selectedFile])

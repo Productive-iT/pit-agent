@@ -141,7 +141,6 @@ export default function App() {
     setSettings, settings, workspacePath, setWorkspacePath, setProjectMemory, setProjectNotes, setWorkspaceRules,
     activePanel,
     setIsRepo, setGitStatus, setFiles, setAllFiles, setRepoIndexStatus, setActivePanel, toggleCommandPalette,
-    showCommandPalette, setShowCommandPalette,
   } = useStore()
   const resizeCleanup = useRef<(() => void) | null>(null)
   const [scheduledApprovals, setScheduledApprovals] = useState<ScheduledApproval[]>([])
@@ -308,23 +307,28 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const toggleCodeLayout = (key: 'sidebarCollapsed' | 'terminalCollapsed' | 'historyCollapsed') => {
+      const current = useStore.getState()
+      const layoutNow = normalizeLayoutPreferences(current.settings.layout)
+      const nextSettings = { ...current.settings, layout: mergeLayoutPreferences(current.settings.layout, { [key]: !layoutNow[key] }) }
+      setSettings(nextSettings)
+      void window.api.saveSettings(nextSettings)
+    }
     const handler = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || (event.key === 'p' && !event.shiftKey))) { event.preventDefault(); toggleCommandPalette() }
+      // CommandPalette owns Ctrl+P (quick open), Ctrl+Shift+P (commands), Ctrl+K (toggle), and Escape.
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === '/') { event.preventDefault(); setActivePanel('help') }
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'P') { event.preventDefault(); toggleCommandPalette() }
       if (isTerminalPanelShortcut(event)) { event.preventDefault(); persistTerminalToggle() }
-      if ((event.metaKey || event.ctrlKey) && event.key === 'g') { event.preventDefault(); setActivePanel('git') }
-      if ((event.metaKey || event.ctrlKey) && event.key === 'b') { event.preventDefault(); setActivePanel('files') }
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'A') { event.preventDefault(); setActivePanel('chat') }
+      if ((event.metaKey || event.ctrlKey) && event.key === 'g') { if (!codeMode) { event.preventDefault(); setActivePanel('git') } }
+      if ((event.metaKey || event.ctrlKey) && event.key === 'b') { event.preventDefault(); if (codeMode) toggleCodeLayout('sidebarCollapsed'); else setActivePanel('files') }
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'A') { event.preventDefault(); if (codeMode) toggleCodeLayout('historyCollapsed'); else setActivePanel('chat') }
       if ((event.metaKey || event.ctrlKey) && event.key === 'n') { event.preventDefault(); void useStore.getState().newChat() }
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); setActivePanel('settings') }
       if ((event.ctrlKey || event.metaKey) && event.altKey && event.shiftKey && event.key.toLowerCase() === 'escape') { event.preventDefault(); void window.api.computerUseStop?.(); const next = { ...useStore.getState().settings, computerUseEnabled: false }; setSettings(next); void window.api.saveSettings(next) }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'e') { event.preventDefault(); void window.api.openIdeWindow() }
-      if (event.key === 'Escape' && showCommandPalette) setShowCommandPalette(false)
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [showCommandPalette])
+  }, [codeMode, setActivePanel, setSettings])
 
   useEffect(() => () => { resizeCleanup.current?.() }, [])
 

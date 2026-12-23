@@ -657,3 +657,6 @@ kbd {
 .vd-scheduled-approval-overlay { position: fixed; inset: 0; z-index: var(--vd-scheduled-overlay-z); display: grid; place-items: center; background: rgb(0 0 0 / 45%); padding: 24px; }
 .vd-scheduled-approval-card { width: min(560px, 100%); border: 1px solid var(--vd-border, #4a4a4a); border-radius: 8px; background: var(--vd-surface, #1f1f1f); color: var(--vd-text, #f4f4f4); padding: 24px; box-shadow: 0 16px 48px rgb(0 0 0 / 35%); }
 .vd-scheduled-approval-card pre { max-height: 220px; overflow: auto; white-space: pre-wrap; background: rgb(127 127 127 / 12%); padding: 12px; border-radius: 4px; }
+
+/* Command palette input keeps a visible focus ring inside the dialog */
+.vd-palette-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: 6px; }
