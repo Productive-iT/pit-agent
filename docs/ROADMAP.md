@@ -17,7 +17,7 @@ This is the locked order for current work. Finish each step before starting the 
 2. **`#80` + composer and empty-state UX polish.** Regenerate and edit sent messages, remove leftover `@query` text after a file pick, show `@web` in the `@` menu, wire the empty-state **This PC** button, and expose quick actions cleanly. Merged in PR #108 (merge commit `216a52c`). Done.
 3. **`#82` — Per-repo `.agents/mcp.json` loader.** Off by default, with one-time per-repo approval. Merged in PR #109 (merge commit `76e6954`). Done.
 4. **`#97` — Queued shared-state replay must skip destroyed sender windows.** Merged in PR #110 (merge commit `8a32722`). Done.
-5. **`#81` — Local named personas on top of the system prompt and rules.** Implemented on `feat/named-personas-81`; pending review and merge.
+5. **`#81` — Local named personas on top of the system prompt and rules.** Merged in PR #111 (merge commit `73adbd7`). Done.
 6. **Remaining `1.5.0` issues (`#83`–`#92`, `#96`).** Then run full combined QA and ship a single `1.5.0` release.
 7. **`1.6.0 / Next`.** The 10 planned desktop-agent items below.
 
@@ -35,7 +35,9 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #78 | #99 | Per-tab dirty buffers with separate undo history, real Save all, and a close guard for tabs and the window |
 | #79 | #100 | Workspace search and replace with grouped preview, per-match selection, stale-file skip, line-ending/BOM preservation, and disk undo |
 | #80 | #108 | In-chat branching for sent messages (edit and regenerate) plus composer and empty-state polish: `@query` cleanup, `@web` in the `@` menu, **This PC**, and quick actions |
+| #81 | #111 | Local named personas composed on top of the system prompt and rules: per-chat, per-workspace, and global default persona with a Settings prompt preview and override warnings |
 | #82 | #109 | Per-repo `.agents/mcp.json` loader with real-path containment, 64 KB limit, strict schema, one-time hash-pinned approval, and revoke |
+| #83 | #112 | Drop the unused `react-markdown` dependency, remove the dead `markdown-vendor` chunk rule, and verify the Monaco bundle budget |
 | #93 | #105 | Agent checkpoint and undo timeline: per-edit pre-edit checkpoints, Sessions/Tasks timeline, workspace-guarded restore with stale-file refusal |
 | #97 | #110 | Queued shared-state replay skips destroyed sender windows and guards trust-rejected sends |
 
@@ -43,7 +45,6 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 
 | Issue | Area | Item |
 |-------|------|------|
-| #83 | Chores | Drop the unused markdown renderer dependency; Monaco bundle budget |
 | #84 | Editor | Command palette (`Ctrl+Shift+P`) and quick-open (`Ctrl+P`) |
 | #85 | Editor | Split editor panes |
 | #86 | Editor | Inline completions (ghost text) |
@@ -54,8 +55,6 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #91 | Chat | Side-by-side model compare |
 | #92 | Workspace | Multi-root workspaces |
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
-
-**Pending merge:** #81 (local named personas composed on top of the system prompt and rules) is implemented in the open PR for branch `feat/named-personas-81` and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
 
 **Overlap note:** PIT Agent already has a command palette on `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` (opens in commands mode; press Tab to switch to the file list), and `@`-mentions for workspace files, folders, and connected connectors. Issues #84 and #89 cover only the remaining work (a dedicated quick-open mode and the full editor command set for #84; symbol mentions, git-diff context, and a token budget for #89). Do not duplicate what already exists.
 

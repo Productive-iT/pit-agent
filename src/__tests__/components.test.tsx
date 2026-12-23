@@ -497,6 +497,37 @@ describe('chat branching and composer polish', () => {
     expect(preview).toBe(system)
   })
 
+  it('renders assistant markdown headings, inline styles, and fenced code blocks', () => {
+    const content = [
+      '## Result',
+      '',
+      'Use **bold** and `inline()` here.',
+      '',
+      '```ts',
+      'const answer: number = 42',
+      '```',
+    ].join('\n')
+    const message = { id: 'a-md', role: 'assistant' as const, content, timestamp: 2 }
+    useStore.setState({
+      messages: [message],
+      branches: [{ id: 'main', label: 'Main', createdAt: 1, messages: [message] }],
+      activeBranchId: 'main',
+      currentSessionId: null,
+    })
+    const { container } = render(<AgentChat />)
+
+    expect(screen.getByRole('heading', { name: 'Result', level: 2 })).toBeInTheDocument()
+    const paragraph = screen.getByText('inline()').closest('p')!
+    expect(paragraph.querySelector('strong')).toHaveTextContent('bold')
+    expect(paragraph.querySelector('code')).toHaveTextContent('inline()')
+    const pre = container.querySelector('pre')!
+    const code = pre.querySelector('code')!
+    expect(pre.parentElement).toHaveTextContent('ts')
+    expect(code.textContent).toBe('const answer: number = 42')
+    expect(code.querySelector('span[style*="syntax-keyword"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /Copy/ })).toBeInTheDocument()
+  })
+
   it('edits a committed message, regenerates a reply, and switches branches', async () => {
     const history = [
       { id: 'u-1', role: 'user' as const, content: 'First question', timestamp: 1 },
