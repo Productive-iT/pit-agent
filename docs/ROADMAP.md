@@ -55,7 +55,7 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #92 | Workspace | Multi-root workspaces |
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
 
-**Pending merge:** #84 (dedicated quick-open and full command palette) is implemented on `feat/quick-open-command-palette-84` in an open PR and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
+**Pending merge:** #84 (dedicated quick-open and full command palette) is implemented on `feat/quick-open-command-palette-84` in PR #114 (https://github.com/Productive-iT/pit-agent/pull/114), commit `46d7783` (with prior commits `e4d1931` and `99c8fc1`), and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #114 merges.
 
 **Overlap note:** PIT Agent already has a command palette on `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P`, and `@`-mentions for workspace files, folders, and connected connectors. #84 (pending merge) extends that existing palette instead of adding a second one: `Ctrl+P` opens quick-open in file mode (fuzzy search limited to the open workspace roots, recent files boosted, a 100 ms debounce, and a capped, virtualized list), `Ctrl+Shift+P` opens command mode directly, `Ctrl+K` keeps its toggle, and the palette gains the full app and editor command set with shortcut hints, accessibility roles, and focus return. Issue #89 covers only the remaining work (symbol mentions, git-diff context, and a token budget). Do not duplicate what already exists.
 
