@@ -54,7 +54,7 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #92 | Workspace | Multi-root workspaces |
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
 
-**Pending merge:** #85 (split editor panes) is implemented on `feat/split-editor-panes-85` in an open PR and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
+**Pending merge:** #85 (split editor panes) is implemented on `feat/split-editor-panes-85` in PR #115 (https://github.com/Productive-iT/pit-agent/pull/115), commit `04f8012`, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #115 merges.
 
 **Pending merge:** #84 (dedicated quick-open and full command palette) is implemented on `feat/quick-open-command-palette-84` in PR #114 (https://github.com/Productive-iT/pit-agent/pull/114), commit `46d7783` (with prior commits `e4d1931` and `99c8fc1`), and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #114 merges.
 
