@@ -987,6 +987,7 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
         <Editor
           language={language}
           defaultValue={editorContent}
+          keepCurrentModel
           onMount={handleEditorMount}
           onChange={(val) => {
             if (!selectedFile || isModelChangeSuppressed()) return

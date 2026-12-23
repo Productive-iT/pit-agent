@@ -8,13 +8,40 @@ const monacoState = vi.hoisted(() => {
   const created: Array<{ path: string; model: any }> = []
   const editors: any[] = []
   const createModel = vi.fn((content: string, language: string, uri: any) => {
+    let altVersion = 1
+    const undoStack: Array<{ content: string; altVersion: number }> = []
+    const redoStack: Array<{ content: string; altVersion: number }> = []
     const model: any = {
       content,
       disposed: false,
+      undoStack,
+      redoStack,
       getValue: () => model.content,
-      setValue: (value: string) => { model.content = value },
+      setValue: (value: string) => {
+        if (value === model.content) return
+        undoStack.push({ content: model.content, altVersion })
+        redoStack.length = 0
+        model.content = value
+        altVersion += 1
+      },
+      undo: () => {
+        const prior = undoStack.pop()
+        if (!prior) return false
+        redoStack.push({ content: model.content, altVersion })
+        model.content = prior.content
+        altVersion = prior.altVersion
+        return true
+      },
+      redo: () => {
+        const next = redoStack.pop()
+        if (!next) return false
+        undoStack.push({ content: model.content, altVersion })
+        model.content = next.content
+        altVersion = next.altVersion
+        return true
+      },
       getLanguageId: () => language,
-      getAlternativeVersionId: () => 1,
+      getAlternativeVersionId: () => altVersion,
       isDisposed: () => model.disposed,
       dispose: () => { model.disposed = true },
     }
@@ -37,6 +64,7 @@ const disposeCalls = vi.hoisted(() => [] as Array<{ path: string; primary: strin
 vi.mock('../lib/monacoEditor', () => {
   const React = require('react')
   const FakeEditor = React.forwardRef(function FakeEditor(props: any, _ref: unknown) {
+    const mountedEditor = React.useRef(null)
     React.useEffect(() => {
       const base: any = {
         currentModel: null,
@@ -62,12 +90,22 @@ vi.mock('../lib/monacoEditor', () => {
         },
       })
       monacoState.editors.push(editor)
+      mountedEditor.current = editor
       props.onMount?.(editor, monacoState.api)
+      // @monaco-editor/react disposes the current model on unmount unless keepCurrentModel is set.
+      return () => {
+        if (!props.keepCurrentModel) base.currentModel?.dispose?.()
+        mountedEditor.current = null
+      }
     }, [])
     return React.createElement('textarea', {
       'aria-label': 'Fake Monaco',
       defaultValue: props.defaultValue || '',
-      onChange: (event: any) => props.onChange?.(event.target.value),
+      onChange: (event: any) => {
+        const value = event.target.value
+        mountedEditor.current?.getModel()?.setValue?.(value)
+        props.onChange?.(value)
+      },
     })
   })
   return {
@@ -354,6 +392,54 @@ describe('split editor panes (#85)', () => {
     await waitFor(() => expect(window.api.writeFile).toHaveBeenCalledWith(A, 'const a = 9'))
     expect(window.api.writeFile).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(useStore.getState().getDirtyFiles()).toEqual([]))
+  })
+
+  it('keeps the shared model alive across Close Split and saves the dirty buffer once', async () => {
+    const s = useStore.getState()
+    s.ensureOpenTab(A, 'const a = 1')
+    s.ensureOpenTab(B, 'const b = 1')
+    s.setSelectedFile(A)
+    s.splitEditor('horizontal')
+    s.setPaneFile('primary', A)
+    s.setPaneFile('secondary', A)
+    s.focusPane('secondary')
+
+    render(<SplitHarness />)
+    await screen.findAllByLabelText('Fake Monaco')
+    const modelBefore = getEditorModel(A)
+    expect(modelBefore).toBeDefined()
+    expect(modelBefore?.getValue()).toBe('const a = 1')
+    const disposeSpy = vi.spyOn(modelBefore as any, 'dispose')
+
+    const pane2 = screen.getByRole('region', { name: 'Editor pane 2' })
+    fireEvent.change(within(pane2).getByLabelText('Fake Monaco'), { target: { value: 'const a = 2' } })
+    expect(modelBefore?.getValue()).toBe('const a = 2')
+    expect(useStore.getState().getDirtyFiles()).toEqual([{ path: A, content: 'const a = 2' }])
+
+    act(() => { useStore.getState().closeSplit() })
+    expect(useStore.getState().editorSplit).toBe('none')
+    expect(screen.queryByRole('region', { name: 'Editor pane 2' })).not.toBeInTheDocument()
+
+    const modelAfter = getEditorModel(A)
+    expect(modelAfter).toBe(modelBefore)
+    expect(modelAfter?.isDisposed()).toBe(false)
+    expect(disposeSpy).not.toHaveBeenCalled()
+    expect(disposeCalls.filter((call) => call.path === A)).toHaveLength(0)
+    expect(useStore.getState().getDirtyFiles()).toEqual([{ path: A, content: 'const a = 2' }])
+
+    // Undo history is still on that same model.
+    const sharedModel = modelAfter as any
+    expect(sharedModel.undo()).toBe(true)
+    expect(sharedModel.getValue()).toBe('const a = 1')
+    expect(sharedModel.redo()).toBe(true)
+    expect(sharedModel.getValue()).toBe('const a = 2')
+
+    vi.mocked(window.api.writeFile).mockClear()
+    act(() => { window.dispatchEvent(new Event('vd:code-save-all')) })
+    await waitFor(() => expect(window.api.writeFile).toHaveBeenCalledWith(A, 'const a = 2'))
+    expect(window.api.writeFile).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(useStore.getState().getDirtyFiles()).toEqual([]))
+    disposeSpy.mockRestore()
   })
 
   it('registers shared editor services once and reports the caret position from the focused pane only', async () => {
