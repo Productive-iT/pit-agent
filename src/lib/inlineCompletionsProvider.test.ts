@@ -85,13 +85,15 @@ describe('inline completions source (#86)', () => {
     expect(await first).toBeNull()
     expect(cancel).not.toHaveBeenCalled()
 
+    const secondRequestId = complete.mock.calls[0][0].requestId
+    expect(secondRequestId).toBeTruthy()
     const third = source.provideInlineCompletions(model, position(1, 9))
-    expect(cancel).toHaveBeenCalledWith('inline-2')
+    expect(cancel).toHaveBeenCalledWith(secondRequestId)
     resolvers[0]({ text: 'ld' })
     expect(await second).toBeNull()
     await vi.advanceTimersByTimeAsync(100)
     expect(complete).toHaveBeenCalledTimes(2)
-    expect(complete.mock.calls[1][0].requestId).toBe('inline-3')
+    expect(complete.mock.calls[1][0].requestId).not.toBe(secondRequestId)
     resolvers[1]({ text: '```ts\nld()\n```' })
     const result = await third
     expect(result?.items[0].insertText).toBe('ld()')
@@ -101,7 +103,7 @@ describe('inline completions source (#86)', () => {
   it('cancels an in-flight request when the editor cancels the token', async () => {
     vi.useFakeTimers()
     let resolveComplete: (result: InlineCompletionResult) => void = () => {}
-    const complete = vi.fn(() => new Promise<InlineCompletionResult>((resolve) => { resolveComplete = resolve }))
+    const complete = vi.fn((_request: InlineCompletionRequest) => new Promise<InlineCompletionResult>((resolve) => { resolveComplete = resolve }))
     const cancel = vi.fn()
     const source = createInlineCompletionsSource({ getSettings: () => localSettings(), complete, cancel, debounceMs: 100 })
     let cancelHandler: (() => void) | null = null
@@ -112,8 +114,9 @@ describe('inline completions source (#86)', () => {
     const pending = source.provideInlineCompletions(fakeModel('const a = 1'), position(1, 7), undefined, token)
     await vi.advanceTimersByTimeAsync(100)
     expect(complete).toHaveBeenCalledTimes(1)
+    const requestId = complete.mock.calls[0][0].requestId
     cancelHandler!()
-    expect(cancel).toHaveBeenCalledWith('inline-1')
+    expect(cancel).toHaveBeenCalledWith(requestId)
     resolveComplete({ text: 'ld()' })
     expect(await pending).toBeNull()
   })

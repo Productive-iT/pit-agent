@@ -131,7 +131,7 @@ export function ensureSemanticEmbeddingInBackground(): void {
   ]).catch((error) => { semanticLoadNotice = error instanceof Error ? error.message : 'Embedding model unavailable; using keyword search.' }).finally(() => { semanticLoadPromise = null })
 }
 
-export async function chatLocalModel(prompt: string, onChunk?: (text: string) => void): Promise<string> {
+export async function chatLocalModel(prompt: string, onChunk?: (text: string) => void, options: { signal?: AbortSignal; maxTokens?: number } = {}): Promise<string> {
   await ensureEnabled()
   if (!runtimeSession) throw new Error('Load a built-in local model first.')
   if (runtimeNeedBytes > 0 && os.freemem() < Math.max(128 * 1024 * 1024, runtimeNeedBytes * 0.25)) {
@@ -140,7 +140,11 @@ export async function chatLocalModel(prompt: string, onChunk?: (text: string) =>
     throw new Error('Generation stopped because free RAM fell below the safety threshold; the model was unloaded.')
   }
   let full = ''
-  const content = await runtimeSession.prompt(String(prompt).slice(0, 12000), { onTextChunk: (chunk: string) => { full += chunk; onChunk?.(chunk) } })
+  const content = await runtimeSession.prompt(String(prompt).slice(0, 12000), {
+    onTextChunk: (chunk: string) => { full += chunk; onChunk?.(chunk) },
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}),
+  })
   return full || String(content || '')
 }
 

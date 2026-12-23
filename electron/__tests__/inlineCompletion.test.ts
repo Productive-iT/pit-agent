@@ -96,7 +96,7 @@ describe('main-process inline completion service (#86)', () => {
     expect(init.headers['x-api-key']).toBe('stored-secret-key-1234')
     expect(JSON.parse(init.body).max_tokens).toBeLessThanOrEqual(128)
 
-    const chatLocal = vi.fn(async () => 'total + 3')
+    const chatLocal = vi.fn(async (_prompt: string, _options?: { signal?: AbortSignal; maxTokens?: number }) => 'total + 3')
     const local = service({
       loadSettings: async () => settings({ activeProvider: 'pit_local', providers: [{ id: 'pit_local', model: 'built-in-local' }] }),
       chatLocal,
@@ -104,6 +104,46 @@ describe('main-process inline completion service (#86)', () => {
     })
     expect((await local.complete(request)).text).toBe('total + 3')
     expect(chatLocal).toHaveBeenCalledTimes(1)
+    expect(chatLocal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal: expect.any(AbortSignal), maxTokens: 96 }))
+  })
+
+  it('applies the timeout to the built-in local model and passes signal and token cap', async () => {
+    const chatLocal = vi.fn((_prompt: string, options?: { signal?: AbortSignal; maxTokens?: number }) => new Promise<string>((_resolve, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+    }))
+    const svc = service({
+      loadSettings: async () => settings({ activeProvider: 'pit_local', providers: [{ id: 'pit_local', model: 'built-in-local' }] }),
+      chatLocal,
+      timeoutMs: 20,
+    })
+    expect(await svc.complete(request)).toEqual({ text: '', error: 'timeout' })
+    expect(chatLocal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ maxTokens: 96 }))
+    const passedSignal = chatLocal.mock.calls[0][1]?.signal
+    expect(passedSignal?.aborted).toBe(true)
+  })
+
+  it('blocks LAN and public base URLs for built-in local IDs until the remote opt-in', async () => {
+    const fetchImpl = okFetch('total + 1')
+    for (const baseUrl of ['http://192.168.1.5:11434/v1', 'https://x.example.com/v1']) {
+      for (const id of ['ollama', 'lmstudio', 'llamacpp']) {
+        const provider = { id, baseUrl, apiKey: id, model: 'm' }
+        const blocked = service({
+          loadSettings: async () => settings({ activeProvider: id, providers: [provider] }),
+          fetchImpl: fetchImpl as any,
+        })
+        expect(await blocked.complete(request)).toEqual({ text: '' })
+        const allowed = service({
+          loadSettings: async () => settings({ activeProvider: id, providers: [provider], inlineSuggestionsAllowRemote: true }),
+          fetchImpl: fetchImpl as any,
+        })
+        expect((await allowed.complete(request)).text).toBe('total + 1')
+      }
+    }
+    const loopbackRange = service({
+      loadSettings: async () => settings({ activeProvider: 'lmstudio', providers: [{ id: 'lmstudio', baseUrl: 'http://127.0.0.2:1234/v1', apiKey: 'lm-studio', model: 'm' }] }),
+      fetchImpl: fetchImpl as any,
+    })
+    expect((await loopbackRange.complete(request)).text).toBe('total + 1')
   })
 
   it('never sends context for secret-like files or comments', async () => {
@@ -152,6 +192,27 @@ describe('main-process inline completion service (#86)', () => {
     expect(svc.activeCount()).toBe(1)
     const secondEntry = [...pending.values()].find((entry) => !entry.signal.aborted)!
     secondEntry.resolve({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '2' } }] }), text: async () => '' })
+    expect((await second).text).toBe('2')
+    expect(svc.activeCount()).toBe(0)
+  })
+
+  it('scopes request ids by sender so the same id from two windows does not cancel the other', async () => {
+    const pending: Array<{ signal: AbortSignal; resolve: (value: any) => void }> = []
+    const fetchImpl = vi.fn((_url: string, init: any) => new Promise((resolve) => {
+      pending.push({ signal: init.signal, resolve })
+      init.signal.addEventListener('abort', () => resolve({ ok: false, status: 499, json: async () => ({}), text: async () => '' }))
+    }))
+    const svc = service({ fetchImpl: fetchImpl as any })
+    const first = svc.complete({ ...request, requestId: 'shared', prefix: 'const first = ' }, 1)
+    const second = svc.complete({ ...request, requestId: 'shared', prefix: 'const second = ' }, 2)
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2))
+    expect(svc.activeCount()).toBe(2)
+    expect(svc.cancel('shared', 1)).toBe(true)
+    expect(await first).toEqual({ text: '', cancelled: true })
+    expect(svc.activeCount()).toBe(1)
+    const other = pending.find((entry) => !entry.signal.aborted)!
+    expect(other).toBeTruthy()
+    other.resolve({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '2' } }] }), text: async () => '' })
     expect((await second).text).toBe('2')
     expect(svc.activeCount()).toBe(0)
   })

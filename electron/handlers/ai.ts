@@ -325,8 +325,8 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
   const inlineCompletions = createInlineCompletionService({
     loadSettings: () => loadRuntimeSettings(),
     resolveApiKey: (providerId, apiKey) => resolveProviderApiKey(providerId, apiKey),
-    chatLocal: (prompt) => chatLocalModel(prompt),
+    chatLocal: (prompt, options) => chatLocalModel(prompt, undefined, options),
   })
-  ipcMain.handle('ai:inlineComplete', async (_event, request) => inlineCompletions.complete(request))
-  ipcMain.handle('ai:inlineCancel', async (_event, requestId) => ({ success: inlineCompletions.cancel(typeof requestId === 'string' ? requestId : '') }))
+  ipcMain.handle('ai:inlineComplete', async (event, request) => inlineCompletions.complete(request, event?.sender?.id))
+  ipcMain.handle('ai:inlineCancel', async (event, requestId) => ({ success: inlineCompletions.cancel(typeof requestId === 'string' ? requestId : '', event?.sender?.id) }))
 }

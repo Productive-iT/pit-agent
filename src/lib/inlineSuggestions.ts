@@ -17,8 +17,6 @@ export const INLINE_DEBOUNCE_MS = 350
 export const INLINE_TIMEOUT_MS = 3000
 export const INLINE_MAX_OUTPUT_TOKENS = 96
 
-const LOCAL_PROVIDER_IDS = new Set(['ollama', 'lmstudio', 'llamacpp', 'pit_local'])
-
 export type InlineCompletionRequest = {
   requestId: string
   path: string
@@ -86,18 +84,30 @@ export function isInlineCompletionExcludedPath(filePath: string): boolean {
 
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0'
+  if (host === 'localhost' || host === '::1') return true
+  if (!/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return false
+  return host.split('.').every((part) => {
+    const value = Number(part)
+    return Number.isInteger(value) && value >= 0 && value <= 255
+  })
 }
 
-/** Local providers are the built-in local runtimes or any loopback base URL. */
+/**
+ * Local only when the base URL host is loopback (localhost, 127.0.0.0/8, ::1).
+ * The provider ID alone counts as local only for the built-in local model (no base URL).
+ */
 export function isLocalInlineProvider(providerId: string, baseUrl?: string): boolean {
-  if (LOCAL_PROVIDER_IDS.has(String(providerId || '').toLowerCase())) return true
-  if (!baseUrl) return false
-  try {
-    return isLoopbackHost(new URL(baseUrl).hostname)
-  } catch {
-    return false
+  const raw = String(baseUrl || '').trim()
+  if (raw) {
+    try {
+      const url = new URL(raw)
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+      return isLoopbackHost(url.hostname)
+    } catch {
+      return false
+    }
   }
+  return String(providerId || '').toLowerCase() === 'pit_local'
 }
 
 export function activeInlineProvider(settings: InlineSettingsLike) {

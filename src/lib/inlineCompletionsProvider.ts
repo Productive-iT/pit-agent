@@ -63,6 +63,11 @@ export function inlineModelPath(model: any): string {
   return ''
 }
 
+function nextInlineRequestId(counter: number): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  return `inline-${counter}-${Date.now()}`
+}
+
 export function createInlineCompletionsSource(deps: InlineProviderDeps): InlineCompletionsSource {
   let counter = 0
   let active: { requestId: string; cancelled: boolean; sent: boolean; timer: ReturnType<typeof setTimeout> | null; wake: (() => void) | null } | null = null
@@ -97,7 +102,7 @@ export function createInlineCompletionsSource(deps: InlineProviderDeps): InlineC
     if (!context.prefix.trim() || shouldSkipPrefix(context.prefix)) return null
     const language = typeof (model as any)?.getLanguageId === 'function' ? String((model as any).getLanguageId() || 'plaintext') : 'plaintext'
 
-    const requestId = `inline-${++counter}`
+    const requestId = nextInlineRequestId(++counter)
     const entry: { requestId: string; cancelled: boolean; sent: boolean; timer: ReturnType<typeof setTimeout> | null; wake: (() => void) | null } = {
       requestId,
       cancelled: false,

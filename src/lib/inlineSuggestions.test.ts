@@ -28,16 +28,37 @@ describe('inline suggestion rules (#86)', () => {
     expect(activeInlineProvider({ inlineSuggestionsEnabled: true, inlineSuggestionsAllowRemote: true, activeProvider: 'groq', providers: [remoteProvider] }).ok).toBe(true)
   })
 
-  it('treats built-in local providers and loopback base URLs as local', () => {
-    expect(isLocalInlineProvider('ollama', 'https://example.test/v1')).toBe(true)
-    expect(isLocalInlineProvider('lmstudio', '')).toBe(true)
-    expect(isLocalInlineProvider('llamacpp', undefined)).toBe(true)
+  it('treats only loopback base URLs and the built-in local model as local', () => {
+    expect(isLocalInlineProvider('ollama', 'http://localhost:11434/v1')).toBe(true)
+    expect(isLocalInlineProvider('lmstudio', 'http://127.0.0.1:1234/v1')).toBe(true)
+    expect(isLocalInlineProvider('llamacpp', 'http://[::1]:8080/v1')).toBe(true)
+    expect(isLocalInlineProvider('custom_openai', 'http://127.0.0.2:1234/v1')).toBe(true)
+    expect(isLocalInlineProvider('custom_openai', 'http://127.255.0.9:1234/v1')).toBe(true)
     expect(isLocalInlineProvider('pit_local', undefined)).toBe(true)
-    expect(isLocalInlineProvider('custom_openai', 'http://127.0.0.1:1234/v1')).toBe(true)
-    expect(isLocalInlineProvider('custom_openai', 'http://localhost:8080/v1')).toBe(true)
+    expect(isLocalInlineProvider('pit_local', '')).toBe(true)
+    for (const id of ['ollama', 'lmstudio', 'llamacpp']) {
+      expect(isLocalInlineProvider(id, 'http://192.168.1.5:11434/v1'), id).toBe(false)
+      expect(isLocalInlineProvider(id, 'https://x.example.com/v1'), id).toBe(false)
+      expect(isLocalInlineProvider(id, ''), id).toBe(false)
+      expect(isLocalInlineProvider(id, undefined), id).toBe(false)
+    }
+    expect(isLocalInlineProvider('custom_openai', 'http://0.0.0.0:1234/v1')).toBe(false)
     expect(isLocalInlineProvider('groq', 'https://api.groq.com/openai/v1')).toBe(false)
     expect(isLocalInlineProvider('groq', 'http://localhost.evil.test/v1')).toBe(false)
     expect(isLocalInlineProvider('groq', 'not a url')).toBe(false)
+    expect(isLocalInlineProvider('groq', 'ftp://localhost/v1')).toBe(false)
+  })
+
+  it('blocks LAN and public base URLs for built-in local IDs until the remote opt-in', () => {
+    for (const baseUrl of ['http://192.168.1.5:11434/v1', 'https://x.example.com/v1']) {
+      for (const id of ['ollama', 'lmstudio', 'llamacpp']) {
+        const provider = { id, baseUrl, model: 'm' }
+        expect(activeInlineProvider({ inlineSuggestionsEnabled: true, activeProvider: id, providers: [provider] }))
+          .toEqual({ ok: false, reason: 'remote-not-allowed' })
+        expect(activeInlineProvider({ inlineSuggestionsEnabled: true, inlineSuggestionsAllowRemote: true, activeProvider: id, providers: [provider] }).ok).toBe(true)
+      }
+    }
+    expect(activeInlineProvider({ inlineSuggestionsEnabled: true, activeProvider: 'lmstudio', providers: [{ id: 'lmstudio', baseUrl: 'http://127.0.0.2:1234/v1', model: 'm' }] }).ok).toBe(true)
   })
 
   it('excludes secret-like files and folders', () => {

@@ -7,7 +7,7 @@
 /**
  * Main-process inline ghost-text completion service (#86).
  * Loads settings and keys in main, applies caps and file exclusions,
- * and supports per-request cancellation.
+ * and supports per-request cancellation scoped by sender window.
  */
 import {
   INLINE_MAX_OUTPUT_TOKENS,
@@ -26,11 +26,13 @@ import {
   type InlineSettingsLike,
 } from '../src/lib/inlineSuggestions'
 
+export type InlineCompletionSenderId = string | number | undefined
+
 export type InlineCompletionDeps = {
   loadSettings: () => Promise<InlineSettingsLike>
   resolveApiKey: (providerId: string, apiKey: string) => Promise<string>
   fetchImpl?: typeof fetch
-  chatLocal?: (prompt: string) => Promise<string>
+  chatLocal?: (prompt: string, options?: { signal?: AbortSignal; maxTokens?: number }) => Promise<string>
   timeoutMs?: number
 }
 
@@ -42,15 +44,20 @@ function trimBase(baseUrl: string): string {
   return String(baseUrl || '').replace(/\/+$/, '')
 }
 
+function controllerKey(requestId: string, senderId?: InlineCompletionSenderId): string {
+  return `${senderId ?? 'local'}::${requestId}`
+}
+
 export function createInlineCompletionService(deps: InlineCompletionDeps) {
   const fetchImpl = deps.fetchImpl ?? fetch
   const timeoutMs = deps.timeoutMs ?? INLINE_TIMEOUT_MS
   const controllers = new Map<string, AbortController>()
 
-  const cancel = (requestId: string): boolean => {
-    const controller = controllers.get(requestId)
+  const cancel = (requestId: string, senderId?: InlineCompletionSenderId): boolean => {
+    const key = controllerKey(requestId, senderId)
+    const controller = controllers.get(key)
     if (!controller) return false
-    controllers.delete(requestId)
+    controllers.delete(key)
     controller.abort()
     return true
   }
@@ -111,10 +118,10 @@ export function createInlineCompletionService(deps: InlineCompletionDeps) {
     return String(data?.content?.[0]?.text || '')
   }
 
-  const complete = async (rawRequest: InlineCompletionRequest): Promise<InlineCompletionResult> => {
+  const complete = async (rawRequest: InlineCompletionRequest, senderId?: InlineCompletionSenderId): Promise<InlineCompletionResult> => {
     const requestId = typeof rawRequest?.requestId === 'string' ? rawRequest.requestId.trim().slice(0, 80) : ''
     if (!requestId) return { text: '' }
-    cancel(requestId)
+    cancel(requestId, senderId)
 
     const path = typeof rawRequest?.path === 'string' ? rawRequest.path : ''
     const language = typeof rawRequest?.language === 'string' ? rawRequest.language.slice(0, 40) : 'plaintext'
@@ -131,34 +138,27 @@ export function createInlineCompletionService(deps: InlineCompletionDeps) {
     const context = sanitizeInlineContext(rawPrefix, rawSuffix)
     if (!context.prefix.trim() || shouldSkipPrefix(context.prefix)) return { text: '' }
     const input: InlinePromptInput = { path, language, prefix: context.prefix, suffix: context.suffix }
+    if (provider.id === 'pit_local' && !deps.chatLocal) return { text: '' }
 
-    if (provider.id === 'pit_local') {
-      if (!deps.chatLocal) return { text: '' }
-      const controller = new AbortController()
-      controllers.set(requestId, controller)
-      try {
-        const raw = await deps.chatLocal(buildInlineCompletionPrompt(input))
-        if (controller.signal.aborted) return { text: '', cancelled: true }
-        return { text: cleanInlineCompletion(raw, context.prefix), model: provider.model }
-      } catch (error: any) {
-        if (controller.signal.aborted) return { text: '', cancelled: true }
-        return { text: '', error: String(error?.message || error || 'Inline completion failed.').slice(0, 300) }
-      } finally {
-        if (controllers.get(requestId) === controller) controllers.delete(requestId)
-      }
-    }
-
-    const apiKey = await deps.resolveApiKey(provider.id, provider.apiKey || '').catch(() => '')
-    if (!gate.local && !apiKey) return { text: '' }
-
+    const key = controllerKey(requestId, senderId)
     const controller = new AbortController()
-    controllers.set(requestId, controller)
+    controllers.set(key, controller)
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
       controller.abort()
     }, timeoutMs)
+    let apiKey = ''
     try {
+      if (provider.id === 'pit_local') {
+        const raw = await deps.chatLocal!(buildInlineCompletionPrompt(input), { signal: controller.signal, maxTokens: INLINE_MAX_OUTPUT_TOKENS })
+        if (controller.signal.aborted) return timedOut ? { text: '', error: 'timeout' } : { text: '', cancelled: true }
+        return { text: cleanInlineCompletion(raw, context.prefix), model: provider.model }
+      }
+
+      apiKey = await deps.resolveApiKey(provider.id, provider.apiKey || '').catch(() => '')
+      if (!gate.local && !apiKey) return { text: '' }
+
       const raw = provider.id === 'anthropic'
         ? await requestAnthropic(provider, apiKey, input, controller.signal)
         : await requestOpenAi(provider, apiKey, input, controller.signal)
@@ -171,7 +171,7 @@ export function createInlineCompletionService(deps: InlineCompletionDeps) {
       return { text: '', error: redactKey(String(error?.message || error || 'Inline completion failed.'), apiKey).slice(0, 300) }
     } finally {
       clearTimeout(timer)
-      if (controllers.get(requestId) === controller) controllers.delete(requestId)
+      if (controllers.get(key) === controller) controllers.delete(key)
     }
   }
 
