@@ -40,6 +40,7 @@ import {
   setEditorModelContent,
   setMonacoApi,
 } from '../lib/editorModels'
+import { ensureInlineCompletionsProvider } from '../lib/monacoInlineCompletions'
 
 export type EditorDeletePromptHandler = (filePath: string) => Promise<'keep' | 'close'>
 
@@ -172,8 +173,9 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
       suggestOnTriggerCharacters: settings.autocompleteEnabled === true,
       tabCompletion: settings.autocompleteEnabled === true ? 'on' : 'off',
       wordBasedSuggestions: settings.autocompleteEnabled === true ? 'matchingDocuments' : 'off',
+      inlineSuggest: { enabled: settings.inlineSuggestionsEnabled === true },
     })
-  }, [settings.autocompleteEnabled])
+  }, [settings.autocompleteEnabled, settings.inlineSuggestionsEnabled])
 
   const language = useMemo(() => selectedFile ? getLanguage(selectedFile) : 'plaintext', [selectedFile])
   const hasTsLanguageService = language === 'typescript' || language === 'javascript'
@@ -559,6 +561,7 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
   const handleEditorMount = useCallback((editor: Monaco.editor.IStandaloneCodeEditor, monaco: typeof Monaco) => {
     editorRef.current = editor
     setMonacoApi(monaco)
+    ensureInlineCompletionsProvider(monaco)
     if (selectedFile) {
       const tab = useStore.getState().openTabs[selectedFile]
       const model = ensureEditorModel(selectedFile, tab?.content ?? editorContent, language)
@@ -1015,6 +1018,7 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
             suggestOnTriggerCharacters: settings.autocompleteEnabled === true,
             tabCompletion: settings.autocompleteEnabled === true ? 'on' : 'off',
             wordBasedSuggestions: settings.autocompleteEnabled === true ? 'matchingDocuments' : 'off',
+            inlineSuggest: { enabled: settings.inlineSuggestionsEnabled === true },
             lineNumbers: 'on',
             glyphMargin: false,
             renderLineHighlight: 'all',

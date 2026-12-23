@@ -1224,6 +1224,8 @@ export const useStore = create<AppState>((set, get) => ({
     browserToolEnabled: false,
     setupChecklistDismissed: false,
     autocompleteEnabled: false,
+    inlineSuggestionsEnabled: false,
+    inlineSuggestionsAllowRemote: false,
     indexingEnabled: false,
     responseEffort: 'medium',
     strictGrounding: false,

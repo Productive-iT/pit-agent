@@ -208,6 +208,8 @@ contextBridge.exposeInMainWorld('api', {
     invokeWithTimeout('ai:chat', config),
   aiCancel: () => invokeWithTimeout('ai:cancel'),
   aiListModels: (config: { provider: string; apiKey: string; baseUrl: string; modelBudget?: 'cheap' | 'balanced' | 'strong'; preferFreeModels?: boolean }) => invokeWithTimeout('ai:listModels', config),
+  aiInlineComplete: (request: { requestId: string; path: string; language: string; prefix: string; suffix: string }) => invokeWithTimeout('ai:inlineComplete', request),
+  aiInlineCancel: (requestId: string) => invokeWithTimeout('ai:inlineCancel', requestId),
   onAIStream: (cb: (token: string) => void) => {
     const listener = (_e: unknown, token: string) => cb(token)
     ipcRenderer.on('ai:stream', listener)
@@ -491,6 +493,8 @@ export type ElectronAPI = {
     Promise<AiChatResult>
   aiCancel: () => Promise<{ success: boolean }>
   aiListModels: (config: { provider: string; apiKey: string; baseUrl: string; modelBudget?: 'cheap' | 'balanced' | 'strong'; preferFreeModels?: boolean }) => Promise<string[]>
+  aiInlineComplete: (request: { requestId: string; path: string; language: string; prefix: string; suffix: string }) => Promise<{ text: string; cancelled?: boolean; error?: string; model?: string }>
+  aiInlineCancel: (requestId: string) => Promise<{ success: boolean }>
   onAIStream: (cb: (token: string) => void) => () => void
   openPath: (targetPath: string) => Promise<void>
   showItemInFolder: (targetPath: string) => Promise<void>
