@@ -29,8 +29,10 @@ Version 1.5.0 is in progress on `main`. It ships only after all scoped work is c
 
 ### Changed
 - Removed the unused `react-markdown` dependency, its lockfile entries, and the dead `markdown-vendor` chunk rule in `vite.config.ts`; chat replies still render through the built-in markdown and syntax-highlighted code renderer. `npm run bundle:budget` passes with unchanged limits after the 1.5.0 editor work: Monaco/editor assets 2,738,413 bytes (limit 3,200,000) and Monaco worker assets 221,048 bytes (limit 350,000) (#83).
+- `bundle:budget` now also checks the main renderer chunk (`VD_RENDERER_BUDGET_BYTES`, default 1,000,000), no longer counts app CSS as Monaco/editor assets, and runs in the CI verify job and `npm run verify` (#81 follow-up).
 
 ### Fixed
+- Settings → Context & Rules **System prompt preview** now uses the same context and prompt builder as chat requests. It includes relevant memory notes (for the latest user message in the chat) and the local conversation summary, so the preview matches what the model receives (#81).
 - Shared-state publish replay skips a queued publish when its sender window closed while the workspace trust dialog was open, and every `workspace:trust-rejected` send checks `isDestroyed()` first, so a closed sender causes no throw or unhandled rejection and a confirmed workspace switch is not reverted by a stale queued publish from the old workspace (#97).
 
 ## [1.4.0] - 2026-11-21

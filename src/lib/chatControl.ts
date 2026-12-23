@@ -42,3 +42,13 @@ export function compactConversation(messages: ChatMessage[], goal = '', projectN
   const recent = messages.slice(-keepRecent)
   return { summary: summarizeMessages(messages.slice(0, -keepRecent), goal, projectNotes), recent, earlier: messages.slice(0, -keepRecent) }
 }
+
+export function buildConversationSummary(messages: ChatMessage[], keepRecent = 20): string {
+  const older = messages.filter((m) => m.role !== 'system').slice(0, Math.max(0, messages.length - keepRecent))
+  if (older.length === 0) return ''
+  const lines = older.slice(-24).map((message) => {
+    const content = message.content.replace(/```tool[\s\S]*?```/g, '[tool call]').replace(/\s+/g, ' ').trim()
+    return `${message.role}: ${content.slice(0, 320)}`
+  })
+  return `Earlier conversation (${older.length} messages summarized locally):\n${lines.join('\n')}`.slice(0, 8_000)
+}

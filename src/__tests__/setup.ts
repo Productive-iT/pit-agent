@@ -118,6 +118,8 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     lspRename: vi.fn().mockResolvedValue({ replacements: 0, updatedFiles: [], errors: [] }),
     projectMemoryLoad: vi.fn().mockResolvedValue({ content: '', updatedAt: 0, fingerprint: '' }),
     projectNotesLoad: vi.fn().mockResolvedValue({ version: 1, workspace: '', updatedAt: 0, content: '' }),
+    memorySearch: vi.fn().mockResolvedValue([]),
+    globalNotesLoad: vi.fn().mockResolvedValue({ content: '' }),
     projectNotesSave: vi.fn().mockResolvedValue({ version: 1, workspace: '', updatedAt: 0, content: '' }),
     listCheckpoints: vi.fn().mockResolvedValue([]),
     restoreCheckpoint: vi.fn(),

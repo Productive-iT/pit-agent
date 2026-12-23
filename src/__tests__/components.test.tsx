@@ -431,8 +431,70 @@ describe('chat branching and composer polish', () => {
       personas: [], activePersonaId: '', workspacePersonas: {},
     })
     api.openDirectory.mockReset()
+    api.memorySearch.mockReset().mockResolvedValue([])
     api.aiChat.mockReset().mockResolvedValue({ content: 'Fresh answer', model: 'llama-3.3-70b-versatile' })
     api.saveConversation.mockResolvedValue({ success: true })
+  })
+
+  it('shows the same system prompt in the Settings preview as the chat request sends, including memory notes and the conversation summary', async () => {
+    const history = Array.from({ length: 20 }, (_, index) => ({
+      id: `m-${index}`,
+      role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: index === 0 ? 'OLD-REQUEST-MARKER first old question' : `Turn ${index} message`,
+      timestamp: index,
+    }))
+    useStore.getState().setWorkspacePath('C:\\work')
+    useStore.setState({
+      messages: history, branches: [{ id: 'main', label: 'Main', createdAt: 1, messages: history }], activeBranchId: 'main',
+      sessions: [], currentSessionId: null, chatPersonaId: '',
+      tasks: [], toolExecutions: [], fileEditHistory: [], latestCheckpoint: undefined, lastVerification: undefined,
+      projectNotes: 'Remember PREVIEW-MEM-88 for releases.\n\nPinned project note.', pinnedSummary: '', selectedFile: null, openFiles: [], allFiles: [], workspaceRules: '', projectMemory: '',
+    })
+    useStore.getState().setSettings({
+      ...useStore.getState().settings,
+      providers: [provider], activeProvider: 'groq', workspacePath: 'C:\\work', teamMode: 'off', memoryEnabled: true, autoVerifyFix: false, workspaceRulesEnabled: false,
+      customRules: 'Use tabs.', personas: [{ id: 'persona-risk', name: 'Risk reviewer', instructions: 'Lead with risk.' }],
+      activePersonaId: 'persona-risk', workspacePersonas: {},
+    })
+    api.memorySearch.mockImplementation(async (query: string) => query.includes('Review the release')
+      ? [{ id: 'mem-1', scope: 'workspace', workspace: 'C:\\work', content: 'Remember PREVIEW-MEM-88 for releases.', createdAt: 1, updatedAt: 1 }]
+      : [])
+
+    const chatRender = render(<AgentChat />)
+    const input = screen.getByLabelText('Chat message input')
+    fireEvent.change(input, { target: { value: 'Review the release' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(api.aiChat).toHaveBeenCalledTimes(1))
+    const system = (api.aiChat.mock.calls[0][0].messages as Array<{ role: string; content: string }>).find((message) => message.role === 'system')?.content || ''
+    expect(api.memorySearch).toHaveBeenCalledWith('Review the release', 'C:\\work')
+    expect(system.match(/Remember PREVIEW-MEM-88 for releases\./g)).toHaveLength(1)
+    expect(system).toContain('Pinned project note.')
+    expect(system).toContain('Earlier conversation (1 messages summarized locally):')
+    expect(system).toContain('OLD-REQUEST-MARKER')
+    expect(system).toContain('## Persona: Risk reviewer\nLead with risk.')
+    await waitFor(() => expect(useStore.getState().chatLoading).toBe(false))
+    await waitFor(() => expect(useStore.getState().messages.some((message) => message.content === 'Fresh answer')).toBe(true))
+    chatRender.unmount()
+
+    // Restore the state the prompt was built from: keep the sent user message, drop the reply and task added after it.
+    useStore.setState((state) => {
+      const index = state.messages.findIndex((message) => message.role === 'user' && message.content === 'Review the release')
+      return { messages: state.messages.slice(0, index + 1), tasks: [], toolExecutions: [], latestCheckpoint: undefined, lastVerification: undefined, streamingContent: '', chatLoading: false }
+    })
+    const settingsRender = render(<SettingsPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Context & Rules' }))
+    const previewLoc = screen.getByLabelText('System prompt preview text')
+    await waitFor(() => expect(previewLoc.textContent).toContain('Remember PREVIEW-MEM-88 for releases.'))
+    const preview = previewLoc.textContent || ''
+    settingsRender.unmount()
+
+    expect(preview.match(/Remember PREVIEW-MEM-88 for releases\./g)).toHaveLength(1)
+    expect(preview).toContain('Pinned project note.')
+    expect(preview).toContain('Earlier conversation (1 messages summarized locally):')
+    expect(preview).toContain('OLD-REQUEST-MARKER')
+    expect(preview).toContain('## Persona: Risk reviewer\nLead with risk.')
+    expect(api.memorySearch).toHaveBeenLastCalledWith('Review the release', 'C:\\work')
+    expect(preview).toBe(system)
   })
 
   it('renders assistant markdown headings, inline styles, and fenced code blocks', () => {
@@ -689,6 +751,12 @@ describe('chat branching and composer polish', () => {
     act(() => { useStore.getState().setSettings({ ...useStore.getState().settings, activePersonaId: 'missing' }); useStore.getState().setChatPersona('') })
     expect(selector).toHaveValue('')
     expect(selector).toHaveDisplayValue('Default (Off)')
+    expect(screen.queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
+
+    act(() => { useStore.getState().setChatPersona(PERSONA_OFF_ID) })
+    expect(selector).toHaveValue('')
+    expect(selector).toHaveDisplayValue('Default (Off)')
+    expect(screen.queryByRole('option', { name: 'No persona' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Clear chat persona' })).not.toBeInTheDocument()
   })
 
