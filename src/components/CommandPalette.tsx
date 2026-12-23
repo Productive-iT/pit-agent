@@ -14,7 +14,7 @@
  * - Ctrl+K toggles the palette; Tab switches between files and commands.
  * - Arrow keys move, Enter selects, Escape closes and returns focus to the previous element.
  */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { SETTINGS_COMMANDS } from '../lib/settingsNavigation'
 import { mergeLayoutPreferences, normalizeLayoutPreferences, type LayoutPreferences } from '../lib/layoutPersistence'
@@ -43,7 +43,7 @@ function dispatchEditor(name: string) {
 export default function CommandPalette() {
   const {
     showCommandPalette, setShowCommandPalette,
-    paletteMode, setPaletteMode,
+    paletteMode, setPaletteMode: setMode,
     setActivePanel, allFiles, setSelectedFile, addOpenFile,
     workspacePath, setWorkspacePath, toggleTerminal,
     clearMessages, settings, requestSettingsPage, recentFiles,
@@ -76,7 +76,7 @@ export default function CommandPalette() {
   const commands: Command[] = useMemo(() => {
     const ide = window.api.windowRole === 'ide'
     return [
-      { id: 'open-file', label: 'Open File…', description: 'Quick open: fuzzy search workspace files', category: 'Editor', icon: '📄', shortcut: 'Ctrl+P', action: () => { setPaletteMode('files') } },
+      { id: 'open-file', label: 'Open File…', description: 'Quick open: fuzzy search workspace files', category: 'Editor', icon: '📄', shortcut: 'Ctrl+P', action: () => { setMode('files') } },
       { id: 'save-file', label: 'Save File', description: 'Save the active editor tab', category: 'Editor', icon: '💾', shortcut: 'Ctrl+S', action: () => { dispatchEditor('vd:code-save'); setShowCommandPalette(false) } },
       { id: 'close-tab', label: 'Close Tab', description: 'Close the active editor tab', category: 'Editor', icon: '✕', shortcut: 'Ctrl+W', action: () => { dispatchEditor('vd:code-close-tab'); setShowCommandPalette(false) } },
       { id: 'go-to-line', label: 'Go to Line…', description: 'Jump to a line in the active editor', category: 'Editor', icon: '↧', shortcut: 'Ctrl+G', action: () => { dispatchEditor('vd:code-goto-line'); setShowCommandPalette(false) } },
@@ -98,7 +98,7 @@ export default function CommandPalette() {
       { id: 'active-provider', label: `Active Model: ${settings.providers.find(p => p.id === settings.activeProvider)?.name || settings.activeProvider}`, category: 'Agent', icon: '🤖', action: () => { setActivePanel('settings'); setShowCommandPalette(false) } },
       ...SETTINGS_COMMANDS.map((item) => ({ ...item, action: () => { const page = item.category.replace(/^Settings · /, '') as any; requestSettingsPage(page); setActivePanel('settings'); setShowCommandPalette(false) } })),
     ]
-  }, [settings, workspacePath, requestSettingsPage, setPaletteMode, setShowCommandPalette, setWorkspacePath, toggleTerminal, clearMessages, setActivePanel, toggleLayoutFlag, updateLayoutSettings])
+  }, [settings, workspacePath, requestSettingsPage, setMode, setShowCommandPalette, setWorkspacePath, toggleTerminal, clearMessages, setActivePanel, toggleLayoutFlag, updateLayoutSettings])
 
   // Debounced filter query (used by quick-open file search)
   useEffect(() => {
@@ -185,7 +185,7 @@ export default function CommandPalette() {
     return () => window.removeEventListener('keydown', handler)
   }, [])
 
-  // Keep the selected row visible (virtualized file list and command list)
+  // Keep the selected row visible in the virtualized file list
   useEffect(() => {
     if (!showCommandPalette) return
     const list = listRef.current
@@ -239,7 +239,7 @@ export default function CommandPalette() {
       setShowCommandPalette(false)
     } else if (e.key === 'Tab') {
       e.preventDefault()
-      setPaletteMode(mode === 'files' ? 'commands' : 'files')
+      setMode(mode === 'files' ? 'commands' : 'files')
     }
   }
 
@@ -247,18 +247,7 @@ export default function CommandPalette() {
 
   const visibleStart = Math.max(0, Math.floor(scrollTop / FILE_ROW_HEIGHT) - FILE_OVERSCAN)
   const visibleEnd = Math.min(fileResults.length, Math.ceil((scrollTop + FILE_VIEWPORT_HEIGHT) / FILE_ROW_HEIGHT) + FILE_OVERSCAN)
-  const visibleFiles = fileResults.slice(visibleStart, visibleEnd)
   const activeId = itemCount > 0 ? optionId(Math.min(selectedIndex, itemCount - 1)) : undefined
-  const emptyMessage = mode === 'files'
-    ? (workspacePath ? 'No files match your search' : 'Open a folder first (Ctrl+Shift+P → Open Folder)')
-    : 'No commands match'
-
-  const optionStyle = (active: boolean): React.CSSProperties => ({
-    display: 'flex', alignItems: 'center', gap: 10, padding: '7px 16px',
-    fontSize: 13,
-    background: active ? 'var(--accent-soft)' : 'transparent',
-    borderLeft: active ? '2px solid var(--accent)' : '2px solid transparent',
-  })
 
   return (
     <div
@@ -308,7 +297,7 @@ export default function CommandPalette() {
           />
           <div style={{ display: 'flex', gap: 4 }}>
             <button
-              onClick={() => setPaletteMode('files')}
+              onClick={() => setMode('files')}
               style={{
                 padding: '2px 8px', borderRadius: 4, fontSize: 11, cursor: 'pointer',
                 background: mode === 'files' ? 'var(--accent)' : 'var(--bg-tertiary)',
@@ -319,7 +308,7 @@ export default function CommandPalette() {
               Files
             </button>
             <button
-              onClick={() => setPaletteMode('commands')}
+              onClick={() => setMode('commands')}
               style={{
                 padding: '2px 8px', borderRadius: 4, fontSize: 11, cursor: 'pointer',
                 background: mode === 'commands' ? 'var(--accent)' : 'var(--bg-tertiary)',
@@ -334,51 +323,59 @@ export default function CommandPalette() {
         </div>
 
         {/* Results */}
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          <div
-            ref={listRef}
-            id={LISTBOX_ID}
-            role="listbox"
-            aria-label={mode === 'files' ? 'Workspace files' : 'Commands'}
-            onScroll={mode === 'files' ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
-            style={{ flex: 1, overflowY: 'auto', padding: '4px 0', maxHeight: mode === 'files' ? FILE_VIEWPORT_HEIGHT : 360, outline: 'none' }}
-          >
-            {mode === 'files' ? (
-              fileResults.length > 0 && (
-                <div style={{ position: 'relative', height: fileResults.length * FILE_ROW_HEIGHT }}>
-                  {visibleFiles.map((file, offset) => {
-                    const index = visibleStart + offset
-                    const active = selectedIndex === index
-                    return (
-                      <div
-                        key={file.path}
-                        id={optionId(index)}
-                        role="option"
-                        aria-selected={active}
-                        aria-setsize={fileResults.length}
-                        aria-posinset={index + 1}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => selectFile(file.path)}
-                        style={{
-                          ...optionStyle(active),
-                          position: 'absolute', top: index * FILE_ROW_HEIGHT, left: 0, right: 0, height: FILE_ROW_HEIGHT,
-                          padding: '0 16px', boxSizing: 'border-box',
-                        }}
-                      >
-                        <span aria-hidden="true">{file.isDirectory ? '📁' : getFileIcon(file.name)}</span>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {file.name}
-                          </div>
-                          <div style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {file.path}
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })}
+        <div
+          ref={listRef}
+          id={LISTBOX_ID}
+          role="listbox"
+          aria-label={mode === 'files' ? 'Workspace files' : 'Commands'}
+          onScroll={mode === 'files' ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
+          style={{ flex: 1, overflowY: 'auto', padding: '4px 0', maxHeight: mode === 'files' ? FILE_VIEWPORT_HEIGHT : 360, outline: 'none' }}
+        >
+          {mode === 'files' ? (
+            fileResults.length === 0 ? (
+              <div style={{ padding: '20px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
+                {workspacePath ? 'No files match your search' : 'Open a folder first (Ctrl+Shift+P → Open Folder)'}
+              </div>
+            ) : (
+              <div style={{ position: 'relative', height: fileResults.length * FILE_ROW_HEIGHT }}>
+              <div style={{ transform: `translateY(${visibleStart * FILE_ROW_HEIGHT}px)` }}>
+              {fileResults.map((file, i) => (i < visibleStart || i >= visibleEnd) ? null : (
+                <div
+                  className="vd-palette-row"
+                  id={optionId(i)}
+                  role="option"
+                  aria-selected={selectedIndex === i}
+                  aria-setsize={fileResults.length}
+                  aria-posinset={i + 1}
+                  onMouseDown={(e) => e.preventDefault()}
+                  key={file.path}
+                  onClick={() => { setSelectedFile(file.path); addOpenFile(file.path); setShowCommandPalette(false) }}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 10, padding: '8px 16px',
+                    cursor: 'pointer', fontSize: 13,
+                    background: selectedIndex === i ? 'var(--accent-soft)' : 'transparent',
+                    borderLeft: selectedIndex === i ? '2px solid var(--accent)' : '2px solid transparent',
+                  }}
+                >
+                  <span>{file.isDirectory ? '📁' : getFileIcon(file.name)}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {file.name}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {file.path}
+                    </div>
+                  </div>
                 </div>
-              )
+              ))}
+              </div>
+              </div>
+            )
+          ) : (
+            commandResults.length === 0 ? (
+              <div style={{ padding: '20px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
+                No commands match
+              </div>
             ) : (
               (() => {
                 let lastCategory = ''
@@ -386,17 +383,13 @@ export default function CommandPalette() {
                   const showCategory = cmd.category !== lastCategory
                   lastCategory = cmd.category
                   return (
-                    <Fragment key={cmd.id}>
+                    <div key={cmd.id} role="presentation">
                       {showCategory && (
-                        <div
-                          role="presentation"
-                          aria-hidden="true"
-                          style={{
-                            padding: '6px 16px', fontSize: 11, fontWeight: 600,
-                            color: 'var(--text-muted)', textTransform: 'uppercase',
-                            marginTop: i > 0 ? 6 : 0,
-                          }}
-                        >
+                        <div style={{
+                          padding: '6px 16px', fontSize: 11, fontWeight: 600,
+                          color: 'var(--text-muted)', textTransform: 'uppercase',
+                          marginTop: i > 0 ? 6 : 0,
+                        }}>
                           {cmd.category}
                         </div>
                       )}
@@ -406,9 +399,14 @@ export default function CommandPalette() {
                         aria-selected={selectedIndex === i}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={cmd.action}
-                        style={optionStyle(selectedIndex === i)}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 10, padding: '7px 16px',
+                          cursor: 'pointer', fontSize: 13,
+                          background: selectedIndex === i ? 'var(--accent-soft)' : 'transparent',
+                          borderLeft: selectedIndex === i ? '2px solid var(--accent)' : '2px solid transparent',
+                        }}
                       >
-                        <span aria-hidden="true" style={{ width: 20, textAlign: 'center' }}>{cmd.icon}</span>
+                        <span style={{ width: 20, textAlign: 'center' }}>{cmd.icon}</span>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontWeight: 500 }}>{cmd.label}</div>
                           {cmd.description && (
@@ -424,16 +422,11 @@ export default function CommandPalette() {
                           </span>
                         )}
                       </div>
-                    </Fragment>
+                    </div>
                   )
                 })
               })()
-            )}
-          </div>
-          {itemCount === 0 && (
-            <div style={{ padding: '20px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-              {emptyMessage}
-            </div>
+            )
           )}
         </div>
 

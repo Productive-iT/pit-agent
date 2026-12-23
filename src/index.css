@@ -660,3 +660,5 @@ kbd {
 
 /* Command palette input keeps a visible focus ring inside the dialog */
 .vd-palette-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: 6px; }
+/* Quick-open rows have a fixed height so the virtualized window lines up */
+.vd-palette-row { height: 46px; box-sizing: border-box; overflow: hidden; }
