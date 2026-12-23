@@ -45,7 +45,6 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 
 | Issue | Area | Item |
 |-------|------|------|
-| #84 | Editor | Command palette (`Ctrl+Shift+P`) and quick-open (`Ctrl+P`) |
 | #85 | Editor | Split editor panes |
 | #86 | Editor | Inline completions (ghost text) |
 | #87 | Editor | `Ctrl+K` edit selection with diff preview |
@@ -56,13 +55,15 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #92 | Workspace | Multi-root workspaces |
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
 
-**Overlap note:** PIT Agent already has a command palette on `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` (opens in commands mode; press Tab to switch to the file list), and `@`-mentions for workspace files, folders, and connected connectors. Issues #84 and #89 cover only the remaining work (a dedicated quick-open mode and the full editor command set for #84; symbol mentions, git-diff context, and a token budget for #89). Do not duplicate what already exists.
+**Pending merge:** #84 (dedicated quick-open and full command palette) is implemented on `feat/quick-open-command-palette-84` in PR #114 (https://github.com/Productive-iT/pit-agent/pull/114), commit `46d7783` (with prior commits `e4d1931` and `99c8fc1`), and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #114 merges.
+
+**Overlap note:** PIT Agent already has a command palette on `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P`, and `@`-mentions for workspace files, folders, and connected connectors. #84 (pending merge) extends that existing palette instead of adding a second one: `Ctrl+P` opens quick-open in file mode (fuzzy search limited to the open workspace roots, recent files boosted, a 100 ms debounce, and a capped, virtualized list), `Ctrl+Shift+P` opens command mode directly, `Ctrl+K` keeps its toggle, and the palette gains the full app and editor command set with shortcut hints, accessibility roles, and focus return. Issue #89 covers only the remaining work (symbol mentions, git-diff context, and a token budget). Do not duplicate what already exists.
 
 ## Existing features to enhance (verified)
 
 These are current rough edges in existing or in-progress features. Each item was checked against the code in this repository.
 
-- **Command palette and quick-open (`#84`).** `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` all open the palette in commands mode. File search is a plain substring match capped at 30 results, with no recently used boost, and there is no separate quick-open mode.
+- **Command palette and quick-open (`#84`, pending merge).** On `main`, `Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` all open the palette in commands mode, and file search is a plain substring match capped at 30 results with no recent boost. The pending branch adds the dedicated quick-open mode, fuzzy recent-boosted file search, and the full editor command set.
 - **`@`-mentions (`#89`).** Symbol mentions, git diff context, and a token budget are still missing.
 - **Per-hunk review and connectors.** Per-hunk review is behind an opt-in toggle (`hunkReviewEnabled`, off by default). Slack, Notion, Filesystem, Fetch, and Microsoft 365 connectors are marked unverified; live Microsoft 365 sign-in waits on `#66`.
 

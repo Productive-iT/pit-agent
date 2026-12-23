@@ -44,6 +44,7 @@ import type {
 } from '../types'
 import { buildConversationSummary, compactConversation, summarizeMessages } from '../lib/chatControl'
 import { PERSONA_OFF_ID } from '../lib/personas'
+import { MAX_RECENT_FILES, type PaletteMode } from '../lib/paletteSearch'
 import { MAX_AGENT_ACTIVITY_DETAIL_CHARS, MAX_AGENT_ACTIVITY_STEPS } from '../lib/agentActivity'
 
 export const AUTOSAVE_DELAY_MS = 800
@@ -159,8 +160,13 @@ interface AppState {
 
   // Command Palette
   showCommandPalette: boolean
+  paletteMode: PaletteMode
   toggleCommandPalette: () => void
+  openCommandPalette: (mode: PaletteMode) => void
+  setPaletteMode: (mode: PaletteMode) => void
   setShowCommandPalette: (show: boolean) => void
+  recentFiles: string[]
+  recordRecentFile: (path: string) => void
 
   // Layout
   showTerminal: boolean
@@ -333,8 +339,16 @@ export const useStore = create<AppState>((set, get) => ({
 
   // Command Palette
   showCommandPalette: false,
-  toggleCommandPalette: () => set((s) => ({ showCommandPalette: !s.showCommandPalette })),
+  paletteMode: 'commands',
+  toggleCommandPalette: () => set((s) => (s.showCommandPalette ? { showCommandPalette: false } : { showCommandPalette: true, paletteMode: 'commands' })),
+  openCommandPalette: (mode) => set({ showCommandPalette: true, paletteMode: mode }),
+  setPaletteMode: (mode) => set({ paletteMode: mode }),
   setShowCommandPalette: (show) => set({ showCommandPalette: show }),
+  recentFiles: [],
+  recordRecentFile: (path) => {
+    if (!path) return
+    set((s) => ({ recentFiles: [path, ...s.recentFiles.filter((item) => item !== path)].slice(0, MAX_RECENT_FILES) }))
+  },
 
   // Layout
   showTerminal: true,
@@ -354,6 +368,7 @@ export const useStore = create<AppState>((set, get) => ({
       selectedFile: path,
       fileContent: tab?.content ?? (path ? get().fileContent : ''),
     })
+    if (path) get().recordRecentFile(path)
     get().scheduleSessionSave()
   },
   openFiles: [],
@@ -361,6 +376,7 @@ export const useStore = create<AppState>((set, get) => ({
   dirtyFiles: [],
   addOpenFile: (path) => {
     set((s) => ({ openFiles: s.openFiles.includes(path) ? s.openFiles : [...s.openFiles, path] }))
+    if (path) get().recordRecentFile(path)
     get().scheduleSessionSave()
   },
   closeOpenFile: (path) => {
