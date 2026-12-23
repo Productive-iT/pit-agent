@@ -43,7 +43,6 @@ export default defineConfig({
           if (id.includes('monaco-editor/esm/vs/platform')) return 'monaco-platform'
           if (id.includes('monaco-editor/esm/vs/base')) return 'monaco-base'
           if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) return 'react-vendor'
-          if (id.includes('node_modules/react-markdown') || id.includes('node_modules/remark') || id.includes('node_modules/rehype') || id.includes('node_modules/unified') || id.includes('node_modules/mdast') || id.includes('node_modules/hast') || id.includes('node_modules/micromark')) return 'markdown-vendor'
           if (id.includes('node_modules/zustand')) return 'state-vendor'
         },
       },
