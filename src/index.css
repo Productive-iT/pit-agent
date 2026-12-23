@@ -605,6 +605,13 @@ kbd {
 .vd-code-resize { width: 5px; cursor: col-resize; background: transparent; }
 .vd-code-resize:hover { background: var(--accent); opacity: .65; }
 .vd-code-editor-pane { min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-primary); }
+.vd-code-editor-split { display: flex; }
+.vd-code-editor-split-horizontal { flex-direction: row; }
+.vd-code-editor-split-vertical { flex-direction: column; }
+.vd-code-editor-split > .vd-editor-pane { flex: 1 1 0; }
+.vd-editor-pane { min-width: 0; min-height: 0; outline: 1px solid transparent; outline-offset: -1px; }
+.vd-editor-pane.is-active { outline: 1px solid var(--accent); }
+.vd-editor-pane-divider { flex: 0 0 5px; background: var(--border); }
 .vd-code-terminal { flex: 0 0 auto; min-height: 120px; max-height: 480px; overflow: hidden; border-top: 1px solid var(--border); }
 .vd-code-terminal-header { display: flex; align-items: center; justify-content: space-between; min-height: 26px; padding: 0 9px; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: 10px; }
 .vd-code-terminal-header button { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 10px; }

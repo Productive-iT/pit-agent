@@ -111,16 +111,43 @@ function applySharedState(snapshot: SharedAppState): void {
       ? { ...createCleanTab(snapshot.fileContent), currentVersionId: 1, savedVersionId: 0 }
       : createCleanTab(snapshot.fileContent)
   }
+  // Editor split state is runtime only: shared state must not overwrite it.
+  // selectedFile still mirrors the focused pane after a shared-state update.
+  const sharedOpenFiles = snapshot.openFiles || []
+  const paneFiles = { ...current.paneFiles }
+  let editorSplit = current.editorSplit
+  let activePane = current.activePane
+  if (editorSplit === 'none') {
+    paneFiles.primary = snapshot.selectedFile
+    paneFiles.secondary = null
+    activePane = 'primary'
+  } else {
+    if (paneFiles.secondary && !sharedOpenFiles.includes(paneFiles.secondary)) paneFiles.secondary = null
+    if (!paneFiles.secondary) {
+      editorSplit = 'none'
+      activePane = 'primary'
+      paneFiles.primary = snapshot.selectedFile
+    } else if (paneFiles.primary && !sharedOpenFiles.includes(paneFiles.primary)) {
+      paneFiles.primary = snapshot.selectedFile
+    }
+  }
+  const focusedFile = activePane === 'primary' ? paneFiles.primary : paneFiles.secondary
+  const focusedContent = focusedFile && focusedFile !== snapshot.selectedFile
+    ? (openTabs[focusedFile]?.content ?? '')
+    : snapshot.fileContent
   const dirtyFiles = snapshot.dirtyFiles || [...dirtyMap.entries()].map(([path, content]) => ({ path, content }))
   useStore.setState({
     workspacePath: snapshot.workspacePath,
     currentDirectory: snapshot.workspacePath,
     files: snapshot.files,
     allFiles: snapshot.files,
-    selectedFile: snapshot.selectedFile,
+    selectedFile: focusedFile,
     openFiles: snapshot.openFiles,
     openTabs,
-    fileContent: snapshot.fileContent,
+    paneFiles,
+    editorSplit,
+    activePane,
+    fileContent: focusedContent,
     fileDirty: dirtyFiles.length > 0 || snapshot.fileDirty,
     dirtyFiles,
     gitStatus: snapshot.gitStatus,

@@ -45,7 +45,6 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 
 | Issue | Area | Item |
 |-------|------|------|
-| #85 | Editor | Split editor panes |
 | #86 | Editor | Inline completions (ghost text) |
 | #87 | Editor | `Ctrl+K` edit selection with diff preview |
 | #88 | Agent | Local semantic codebase index |
@@ -54,6 +53,8 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #91 | Chat | Side-by-side model compare |
 | #92 | Workspace | Multi-root workspaces |
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
+
+**Pending merge:** #85 (split editor panes) is implemented on `feat/split-editor-panes-85` in an open PR and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after the PR merges.
 
 **Pending merge:** #84 (dedicated quick-open and full command palette) is implemented on `feat/quick-open-command-palette-84` in PR #114 (https://github.com/Productive-iT/pit-agent/pull/114), commit `46d7783` (with prior commits `e4d1931` and `99c8fc1`), and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #114 merges.
 

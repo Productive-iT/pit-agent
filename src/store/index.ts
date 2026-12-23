@@ -50,6 +50,10 @@ import { MAX_AGENT_ACTIVITY_DETAIL_CHARS, MAX_AGENT_ACTIVITY_STEPS } from '../li
 export const AUTOSAVE_DELAY_MS = 800
 export const MAX_SESSIONS_IN_MEMORY = 100
 
+export type EditorPaneId = 'primary' | 'secondary'
+/** horizontal = panes side by side (Split Right); vertical = panes stacked (Split Down). */
+export type EditorSplit = 'none' | 'horizontal' | 'vertical'
+
 function tabAltVersion(path: string): number | null {
   const model = getEditorModel(path)
   if (!model || model.isDisposed()) return null
@@ -184,6 +188,14 @@ interface AppState {
   openFiles: string[]
   addOpenFile: (path: string) => void
   closeOpenFile: (path: string) => void
+  /** Editor split state (runtime only; 2 panes max, not saved to sessions or shared state). */
+  editorSplit: EditorSplit
+  paneFiles: { primary: string | null; secondary: string | null }
+  activePane: EditorPaneId
+  splitEditor: (direction: Exclude<EditorSplit, 'none'>, path?: string | null) => void
+  closeSplit: () => void
+  focusPane: (pane: EditorPaneId) => void
+  setPaneFile: (pane: EditorPaneId, path: string | null) => void
   /** Per-path editor buffers (content + version ids). Monaco models live outside the store. */
   openTabs: Record<string, EditorTabState>
   ensureOpenTab: (path: string, content: string) => void
@@ -363,16 +375,94 @@ export const useStore = create<AppState>((set, get) => ({
   setFiles: (files) => set({ files }),
   selectedFile: null,
   setSelectedFile: (path) => {
-    const tab = path ? get().openTabs[path] : undefined
+    const state = get()
+    const tab = path ? state.openTabs[path] : undefined
     set({
       selectedFile: path,
-      fileContent: tab?.content ?? (path ? get().fileContent : ''),
+      // selectedFile always mirrors the focused pane.
+      paneFiles: { ...state.paneFiles, [state.activePane]: path },
+      fileContent: tab?.content ?? (path ? state.fileContent : ''),
     })
-    if (path) get().recordRecentFile(path)
-    get().scheduleSessionSave()
+    if (path) state.recordRecentFile(path)
+    state.scheduleSessionSave()
   },
   openFiles: [],
   openTabs: {},
+  editorSplit: 'none',
+  paneFiles: { primary: null, secondary: null },
+  activePane: 'primary',
+  splitEditor: (direction, path) => {
+    const state = get()
+    const focused = path !== undefined
+      ? path
+      : (state.activePane === 'primary' ? state.paneFiles.primary : state.paneFiles.secondary) ?? state.selectedFile
+    const file = focused ?? state.openFiles[state.openFiles.length - 1] ?? null
+    if (state.editorSplit !== 'none') {
+      // Direction change keeps both panes; an explicit path moves the secondary pane.
+      const secondary = path != null && file ? file : (state.paneFiles.secondary ?? file)
+      const primary = state.paneFiles.primary ?? file
+      set({
+        editorSplit: direction,
+        paneFiles: { primary, secondary },
+        openFiles: secondary && !state.openFiles.includes(secondary) ? [...state.openFiles, secondary] : state.openFiles,
+      })
+      return
+    }
+    set({
+      editorSplit: direction,
+      paneFiles: { primary: state.paneFiles.primary ?? file, secondary: file },
+      activePane: file ? 'secondary' : 'primary',
+      selectedFile: file,
+      fileContent: file ? (state.openTabs[file]?.content ?? state.fileContent) : '',
+      openFiles: file && !state.openFiles.includes(file) ? [...state.openFiles, file] : state.openFiles,
+    })
+    if (file) state.recordRecentFile(file)
+  },
+  closeSplit: () => {
+    const state = get()
+    const primary = state.paneFiles.primary ?? state.paneFiles.secondary ?? state.selectedFile ?? null
+    const tab = primary ? state.openTabs[primary] : undefined
+    set({
+      editorSplit: 'none',
+      paneFiles: { primary, secondary: null },
+      activePane: 'primary',
+      selectedFile: primary,
+      fileContent: tab?.content ?? (primary ? state.fileContent : ''),
+    })
+    if (primary) state.recordRecentFile(primary)
+    state.scheduleSessionSave()
+  },
+  focusPane: (pane) => {
+    const state = get()
+    if (pane === 'secondary' && (state.editorSplit === 'none' || !state.paneFiles.secondary)) return
+    const file = pane === 'primary' ? state.paneFiles.primary : state.paneFiles.secondary
+    if (state.activePane === pane && state.selectedFile === file) return
+    const tab = file ? state.openTabs[file] : undefined
+    set({
+      activePane: pane,
+      selectedFile: file,
+      fileContent: tab?.content ?? (file ? state.fileContent : ''),
+    })
+    if (file) state.recordRecentFile(file)
+    state.scheduleSessionSave()
+  },
+  setPaneFile: (pane, path) => {
+    const state = get()
+    const openFiles = path && !state.openFiles.includes(path) ? [...state.openFiles, path] : state.openFiles
+    const paneFiles = { ...state.paneFiles, [pane]: path }
+    const focused = state.activePane === pane && (pane === 'primary' || state.editorSplit !== 'none')
+    const tab = path ? state.openTabs[path] : undefined
+    set({
+      paneFiles,
+      openFiles,
+      ...(focused ? {
+        selectedFile: path,
+        fileContent: tab?.content ?? (path ? state.fileContent : ''),
+      } : {}),
+    })
+    if (focused && path) state.recordRecentFile(path)
+    state.scheduleSessionSave()
+  },
   dirtyFiles: [],
   addOpenFile: (path) => {
     set((s) => ({ openFiles: s.openFiles.includes(path) ? s.openFiles : [...s.openFiles, path] }))
@@ -383,14 +473,30 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => {
       const { [path]: _removed, ...openTabs } = s.openTabs
       const openFiles = s.openFiles.filter((f) => f !== path)
-      const selectedFile = s.selectedFile === path
-        ? (openFiles[openFiles.length - 1] || null)
-        : s.selectedFile
+      const fallback = openFiles[openFiles.length - 1] || null
+      let paneFiles = { ...s.paneFiles }
+      if (paneFiles.primary === path) paneFiles.primary = fallback
+      if (paneFiles.secondary === path) paneFiles.secondary = fallback
+      let editorSplit = s.editorSplit
+      let activePane = s.activePane
+      if (editorSplit !== 'none' && paneFiles.secondary === null) {
+        // Closing the last tab in the secondary pane collapses the split.
+        editorSplit = 'none'
+        activePane = 'primary'
+      }
+      if (editorSplit === 'none') {
+        paneFiles = { primary: paneFiles.primary ?? paneFiles.secondary ?? fallback, secondary: null }
+        activePane = 'primary'
+      }
+      const selectedFile = activePane === 'primary' ? paneFiles.primary : paneFiles.secondary
       const selectedTab = selectedFile ? openTabs[selectedFile] : undefined
       const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openFiles,
         openTabs,
+        paneFiles,
+        editorSplit,
+        activePane,
         selectedFile,
         fileContent: selectedTab?.content ?? '',
         fileDirty: anyTabDirty(openTabs, tabAltVersion),
@@ -471,10 +577,15 @@ export const useStore = create<AppState>((set, get) => ({
       const openTabs = { ...rest, [newPath]: tab }
       const openFiles = s.openFiles.map((path) => (path === oldPath ? newPath : path))
       const selectedFile = s.selectedFile === oldPath ? newPath : s.selectedFile
+      const paneFiles = {
+        primary: s.paneFiles.primary === oldPath ? newPath : s.paneFiles.primary,
+        secondary: s.paneFiles.secondary === oldPath ? newPath : s.paneFiles.secondary,
+      }
       const dirtyFiles = collectDirtyFiles(openTabs, tabAltVersion)
       return {
         openTabs,
         openFiles,
+        paneFiles,
         selectedFile,
         fileContent: selectedFile === newPath ? tab.content : s.fileContent,
         fileDirty: anyTabDirty(openTabs, tabAltVersion),

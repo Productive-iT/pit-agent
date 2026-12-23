@@ -59,6 +59,7 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
   const {
     workspacePath, setAllFiles, selectedFile, setSelectedFile, addOpenFile, openFiles, openTabs,
     fileContent, fileDirty, gitStatus, gitLog, setGitLog, settings, retargetOpenTab,
+    editorSplit, splitEditor, closeSplit,
   } = useStore()
   const [leftTab, setLeftTab] = useState<'explorer' | 'search' | 'source-control'>('explorer')
   const [status, setStatus] = useState('Ready')
@@ -204,6 +205,9 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
       { label: 'Toggle explorer', action: () => onLayout({ sidebarCollapsed: !layout.sidebarCollapsed }, true) },
       { label: 'Toggle terminal', action: () => onLayout({ terminalCollapsed: !layout.terminalCollapsed }, true) },
       { label: 'Toggle agent panel', action: () => onLayout({ historyCollapsed: !layout.historyCollapsed }, true) },
+      { label: 'Split Right', action: () => splitEditor('horizontal'), disabled: !selectedFile || editorSplit === 'horizontal' },
+      { label: 'Split Down', action: () => splitEditor('vertical'), disabled: !selectedFile || editorSplit === 'vertical' },
+      { label: 'Close Split', action: () => closeSplit(), disabled: editorSplit === 'none' },
     ],
     Go: [{ label: 'Go to file (Ctrl+P)', action: onCommandPalette }, { label: 'Go to definition (F12)', action: () => dispatchEditor('vd:code-definition'), disabled: !selectedFile }],
     Run: [{ label: 'Open terminal', action: () => onLayout({ terminalCollapsed: false }, true) }],
@@ -236,7 +240,13 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
         {leftTab === 'source-control' && <div className="vd-code-panel-scroll"><GitPanel /></div>}
       </aside>}
       {!layout.sidebarCollapsed && <div className="vd-code-resize" role="separator" aria-label="Resize code explorer" onPointerDown={(event) => beginResize('left', event)} />}
-      <main className="vd-code-editor-pane"><CodeEditor /></main>
+      <main className={`vd-code-editor-pane ${editorSplit === 'none' ? '' : `vd-code-editor-split vd-code-editor-split-${editorSplit}`}`} aria-label="Editor area">
+        <CodeEditor pane="primary" />
+        {editorSplit !== 'none' && <>
+          <div className="vd-editor-pane-divider" role="separator" aria-label="Editor pane divider" />
+          <CodeEditor pane="secondary" />
+        </>}
+      </main>
       {!layout.historyCollapsed && <div className="vd-code-resize" role="separator" aria-label="Resize code agent panel" onPointerDown={(event) => beginResize('right', event)} />}
       {!layout.historyCollapsed && <aside className="vd-code-agent" aria-label="Code mode agent panel"><div className="vd-code-agent-header"><span>Agent</span><button onClick={() => onLayout({ historyCollapsed: true }, true)} aria-label="Collapse agent panel">›</button></div><AgentChat /></aside>}
     </div>

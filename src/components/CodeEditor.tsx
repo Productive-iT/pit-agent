@@ -57,23 +57,31 @@ function tabIsDirty(filePath: string): boolean {
   return isTabDirty(tab, alt)
 }
 
+/** One model per path: dispose it only when no pane shows that path anymore. */
+function disposeModelIfUnused(filePath: string): void {
+  const state = useStore.getState()
+  const shownInPane = state.paneFiles.primary === filePath || state.paneFiles.secondary === filePath
+  if (!shownInPane) disposeEditorModel(filePath)
+}
+
 export async function promptDeleteOpenFile(filePath: string): Promise<'keep' | 'close'> {
   if (!tabIsDirty(filePath)) {
     useStore.getState().closeOpenFile(filePath)
-    disposeEditorModel(filePath)
+    disposeModelIfUnused(filePath)
     return 'close'
   }
   if (deletePromptHandler) return deletePromptHandler(filePath)
   const choice = window.confirm(`"${filePath.split(/[/\\]/).pop()}" has unsaved changes.\n\nOK = Close without saving\nCancel = Keep as unsaved`)
   if (choice) {
     useStore.getState().closeOpenFile(filePath)
-    disposeEditorModel(filePath)
+    disposeModelIfUnused(filePath)
     return 'close'
   }
   return 'keep'
 }
 
-const loadMonacoEditor = () => import('../lib/monacoEditor')
+let monacoEditorImport: Promise<typeof import('../lib/monacoEditor')> | null = null
+const loadMonacoEditor = () => (monacoEditorImport ??= import('../lib/monacoEditor'))
 const Editor = lazy(loadMonacoEditor)
 
 function getLanguage(filePath: string): string {
@@ -111,13 +119,20 @@ type ClosePrompt = {
   resolveDelete?: (choice: 'keep' | 'close') => void
 }
 
-export default function CodeEditor() {
+type CodeEditorProps = { pane?: 'primary' | 'secondary' }
+
+export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
   const {
-    selectedFile, setSelectedFile, fileContent, setFileContent,
+    selectedFile: focusedFile, setSelectedFile, fileContent, setFileContent,
     fileDirty, openFiles, openTabs, addOpenFile, closeOpenFile,
     ensureOpenTab, applyTabEdit, markTabSaved, setTabSavedAltVersion, getDirtyFiles,
     allFiles, addTerminalEntry, workspacePath, fileEditHistory, removeFileEdit, settings,
+    paneFiles, activePane, focusPane, setPaneFile,
   } = useStore()
+  // Each pane shows its own file from the shared tab list; selectedFile mirrors the focused pane.
+  const selectedFile = pane === 'primary' ? paneFiles.primary : paneFiles.secondary
+  const isActivePane = activePane === pane
+  const isPrimaryPane = pane === 'primary'
 
   const [monacoTheme, setMonacoTheme] = useState<'vs' | 'vs-dark'>(() => (
     resolveThemeMode(settings.theme, window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') === 'dark' ? 'vs-dark' : 'vs'
@@ -136,7 +151,7 @@ export default function CodeEditor() {
   const completionEnabledRef = useRef(false)
   const closeDialogRef = useRef<HTMLDivElement>(null)
   completionEnabledRef.current = settings.autocompleteEnabled === true
-  const editorContent = selectedFile ? (openTabs[selectedFile]?.content ?? fileContent) : ''
+  const editorContent = selectedFile ? (openTabs[selectedFile]?.content ?? (selectedFile === focusedFile ? fileContent : '')) : ''
   const dirtyCount = getDirtyFiles().length
   const selectedDirty = selectedFile ? tabIsDirty(selectedFile) : false
 
@@ -253,11 +268,11 @@ export default function CodeEditor() {
       addTerminalEntry({ id: Date.now().toString(), type: 'error', content: result.error || 'Save blocked.', timestamp: Date.now() })
       return
     }
-    if (workspacePath && hasLanguageService) {
+    if (isPrimaryPane && workspacePath && hasLanguageService) {
       const next = await window.api.lspDiagnostics(workspacePath, selectedFile)
       if (Array.isArray(next)) setDiagnostics(next)
     }
-  }, [addTerminalEntry, hasLanguageService, savePath, selectedFile, workspacePath])
+  }, [addTerminalEntry, hasLanguageService, isPrimaryPane, savePath, selectedFile, workspacePath])
 
   const handleSaveAll = useCallback(async () => {
     const dirty = getDirtyFiles()
@@ -282,7 +297,7 @@ export default function CodeEditor() {
   const finishCloseTabs = useCallback((paths: string[]) => {
     for (const filePath of paths) {
       closeOpenFile(filePath)
-      disposeEditorModel(filePath)
+      disposeModelIfUnused(filePath)
     }
   }, [closeOpenFile])
 
@@ -295,8 +310,9 @@ export default function CodeEditor() {
     setClosePrompt({ paths, mode: 'tabs' })
   }, [finishCloseTabs])
 
-  // Ctrl+S / Ctrl+W
+  // Ctrl+S / Ctrl+W (active pane only)
   useEffect(() => {
+    if (!isActivePane) return
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 's') {
         e.preventDefault()
@@ -309,16 +325,18 @@ export default function CodeEditor() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [handleSave, requestCloseTabs, selectedFile])
+  }, [handleSave, isActivePane, requestCloseTabs, selectedFile])
 
   const handleTabClick = useCallback((filePath: string) => {
-    setSelectedFile(filePath)
-  }, [setSelectedFile])
+    setPaneFile(pane, filePath)
+    focusPane(pane)
+  }, [focusPane, pane, setPaneFile])
 
   const handleCloseTab = useCallback((e: React.MouseEvent, filePath: string) => {
     e.stopPropagation()
+    focusPane(pane)
     requestCloseTabs([filePath])
-  }, [requestCloseTabs])
+  }, [focusPane, pane, requestCloseTabs])
 
   useEffect(() => {
     if (!closePrompt) return
@@ -340,9 +358,10 @@ export default function CodeEditor() {
 
   const openReference = useCallback((ref: WorkspaceReference) => {
     setPendingReveal(ref)
+    focusPane(pane)
     setSelectedFile(ref.path)
     addOpenFile(ref.path)
-  }, [addOpenFile, setSelectedFile])
+  }, [addOpenFile, focusPane, pane, setSelectedFile])
 
   useEffect(() => {
     if (!pendingReveal || selectedFile !== pendingReveal.path || !editorRef.current) return
@@ -445,6 +464,8 @@ export default function CodeEditor() {
 
   useEffect(() => {
     const onCommand = (event: Event) => {
+      // Only the active pane handles editor commands.
+      if (useStore.getState().activePane !== pane) return
       const command = event.type
       if (command === 'vd:code-save') void handleSave()
       if (command === 'vd:code-save-all') void handleSaveAll()
@@ -459,7 +480,7 @@ export default function CodeEditor() {
     const commands = ['vd:code-save', 'vd:code-save-all', 'vd:code-close-tab', 'vd:code-find', 'vd:code-replace', 'vd:code-select-all', 'vd:code-definition', 'vd:code-goto-line', 'vd:code-format-document']
     commands.forEach((command) => window.addEventListener(command, onCommand))
     return () => commands.forEach((command) => window.removeEventListener(command, onCommand))
-  }, [handleGoToDefinition, handleSave, handleSaveAll, requestCloseTabs, selectedFile])
+  }, [handleGoToDefinition, handleSave, handleSaveAll, pane, requestCloseTabs, selectedFile])
 
   const ensureSelectedDirty = useCallback((filePath: string) => {
     if (!tabIsDirty(filePath)) useStore.getState().setFileDirty(true)
@@ -519,6 +540,7 @@ export default function CodeEditor() {
 
   useEffect(() => {
     let cancelled = false
+    if (pane !== 'primary') return
     if (!workspacePath || !selectedFile || !hasLanguageService) {
       setDiagnostics([])
       return
@@ -532,14 +554,14 @@ export default function CodeEditor() {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [fileContent, hasLanguageService, selectedFile, workspacePath])
+  }, [fileContent, hasLanguageService, pane, selectedFile, workspacePath])
 
   const handleEditorMount = useCallback((editor: Monaco.editor.IStandaloneCodeEditor, monaco: typeof Monaco) => {
     editorRef.current = editor
     setMonacoApi(monaco)
     if (selectedFile) {
       const tab = useStore.getState().openTabs[selectedFile]
-      const model = ensureEditorModel(selectedFile, tab?.content ?? fileContent, language)
+      const model = ensureEditorModel(selectedFile, tab?.content ?? editorContent, language)
       if (model) {
         editor.setModel(model)
         if (tab && tab.savedAltVersionId == null && !isTabDirty(tab)) {
@@ -548,10 +570,12 @@ export default function CodeEditor() {
       }
     }
     editor.onDidChangeCursorPosition((event) => {
+      if (useStore.getState().activePane !== pane) return
       window.dispatchEvent(new CustomEvent('vd:cursor-position', {
         detail: { line: event.position.lineNumber, column: event.position.column },
       }))
     })
+    if (pane === 'primary') {
     completionProviderRef.current?.dispose()
     completionProviderRef.current = monaco.languages.registerCompletionItemProvider(language, {
       triggerCharacters: ['.', '/', '-', '_'],
@@ -577,6 +601,7 @@ export default function CodeEditor() {
         return { suggestions }
       },
     })
+    }
     editor.addAction({
       id: 'vd.goToDefinition',
       label: 'PIT Agent: Go to Definition',
@@ -595,19 +620,21 @@ export default function CodeEditor() {
       keybindings: [monaco.KeyCode.F2],
       run: () => { void handleRenameSymbol() },
     })
-  }, [fileContent, handleFindReferences, handleGoToDefinition, handleRenameSymbol, language, selectedFile, setTabSavedAltVersion])
+  }, [editorContent, handleFindReferences, handleGoToDefinition, handleRenameSymbol, language, pane, selectedFile, setTabSavedAltVersion])
 
   useEffect(() => () => {
+    if (pane !== 'primary') return
     completionProviderRef.current?.dispose()
     completionProviderRef.current = null
-  }, [])
+  }, [pane])
 
   useEffect(() => {
+    if (pane !== 'primary') return
     registerDeletePromptHandler((filePath) => new Promise<'keep' | 'close'>((resolve) => {
       setClosePrompt({ paths: [filePath], mode: 'delete', resolveDelete: resolve })
     }))
     return () => registerDeletePromptHandler(null)
-  }, [])
+  }, [pane])
 
   const resolveClosePrompt = async (choice: 'save' | 'discard' | 'cancel') => {
     if (!closePrompt) return
@@ -645,9 +672,29 @@ export default function CodeEditor() {
     }
   }
 
+  const handleDrop = (event: React.DragEvent) => {
+    event.preventDefault()
+    const dragged = event.dataTransfer?.getData('text/plain') || ''
+    if (!dragged) return
+    const state = useStore.getState()
+    if (!state.openFiles.includes(dragged)) return
+    if (pane === 'secondary' && state.editorSplit === 'none') return
+    setPaneFile(pane, dragged)
+    focusPane(pane)
+  }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {closePrompt && (
+    <div
+      className={`vd-editor-pane ${isActivePane ? 'is-active' : ''}`}
+      role="region"
+      aria-label={pane === 'primary' ? 'Editor pane 1' : 'Editor pane 2'}
+      onMouseDownCapture={() => focusPane(pane)}
+      onFocusCapture={() => focusPane(pane)}
+      onDragOver={(event) => { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move' }}
+      onDrop={handleDrop}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
+    >
+      {closePrompt && (isActivePane || closePrompt.mode === 'delete') && (
         <div className="vd-scheduled-approval-overlay" role="presentation">
           <div
             ref={closeDialogRef}
@@ -681,7 +728,7 @@ export default function CodeEditor() {
       )}
       {/* Tab bar */}
       {openFiles.length > 0 && (
-        <div style={{
+        <div role="tablist" aria-label={pane === 'primary' ? 'Editor pane 1 tabs' : 'Editor pane 2 tabs'} style={{
           display: 'flex',
           background: 'var(--bg-secondary)',
           borderBottom: '1px solid var(--border)',
@@ -697,6 +744,8 @@ export default function CodeEditor() {
                 key={filePath}
                 role="tab"
                 aria-selected={isActive}
+                draggable
+                onDragStart={(e) => { e.dataTransfer?.setData('text/plain', filePath); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move' }}
                 onClick={() => handleTabClick(filePath)}
                 style={{
                   display: 'flex',

@@ -22,6 +22,9 @@ function resetStore(patch: Record<string, unknown> = {}) {
     recentFiles: [],
     selectedFile: null,
     openFiles: [],
+    editorSplit: 'none',
+    paneFiles: { primary: null, secondary: null },
+    activePane: 'primary',
     activePanel: 'chat',
     ...patch,
   })
@@ -249,5 +252,40 @@ describe('CommandPalette quick-open and command palette (#84)', () => {
       layout: expect.objectContaining({ terminalCollapsed: true }),
     }))
     expect(useStore.getState().showCommandPalette).toBe(false)
+  })
+
+  it('runs Split Right, Split Down, and Close Split from the command palette (#85)', () => {
+    const file = 'C:/workspace/src/main.ts'
+    resetStore({
+      selectedFile: file,
+      openFiles: [file],
+      openTabs: { [file]: { content: '', savedContent: '', savedVersionId: 0, currentVersionId: 0, savedAltVersionId: null } },
+      paneFiles: { primary: file, secondary: null },
+    })
+    render(<CommandPalette />)
+
+    fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true })
+    const input = screen.getByRole('combobox', { name: 'Search commands' })
+    fireEvent.change(input, { target: { value: 'split right' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(useStore.getState().editorSplit).toBe('horizontal')
+    expect(useStore.getState().paneFiles).toEqual({ primary: file, secondary: file })
+    expect(useStore.getState().activePane).toBe('secondary')
+    expect(useStore.getState().showCommandPalette).toBe(false)
+
+    fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true })
+    const downInput = screen.getByRole('combobox', { name: 'Search commands' })
+    fireEvent.change(downInput, { target: { value: 'split down' } })
+    fireEvent.keyDown(downInput, { key: 'Enter' })
+    expect(useStore.getState().editorSplit).toBe('vertical')
+    expect(useStore.getState().paneFiles).toEqual({ primary: file, secondary: file })
+
+    fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true })
+    const closeInput = screen.getByRole('combobox', { name: 'Search commands' })
+    fireEvent.change(closeInput, { target: { value: 'close split' } })
+    fireEvent.keyDown(closeInput, { key: 'Enter' })
+    expect(useStore.getState().editorSplit).toBe('none')
+    expect(useStore.getState().paneFiles).toEqual({ primary: file, secondary: null })
+    expect(useStore.getState().activePane).toBe('primary')
   })
 })

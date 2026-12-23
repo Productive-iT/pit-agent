@@ -17,6 +17,7 @@ describe('CodeWorkspace', () => {
   beforeEach(() => {
     useStore.setState({
       workspacePath: '', files: [], selectedFile: null, openFiles: [], openTabs: {}, fileContent: '', fileDirty: false, dirtyFiles: [],
+      editorSplit: 'none', paneFiles: { primary: null, secondary: null }, activePane: 'primary',
       settings: { ...useStore.getState().settings, layout: mergeLayoutPreferences(useStore.getState().settings.layout, { surface: 'code' }) },
     })
     vi.mocked(window.api.gitLog).mockResolvedValue([])
@@ -100,5 +101,31 @@ describe('CodeWorkspace', () => {
     expect(saveAll).toHaveBeenCalledTimes(1)
     window.removeEventListener('vd:code-save', save)
     window.removeEventListener('vd:code-save-all', saveAll)
+  })
+
+  it('splits editor panes from the View menu and closes the split (#85)', () => {
+    useStore.setState({
+      workspacePath: 'C:/workspace',
+      selectedFile: 'C:/workspace/a.ts',
+      openFiles: ['C:/workspace/a.ts'],
+      editorSplit: 'none',
+      paneFiles: { primary: 'C:/workspace/a.ts', secondary: null },
+      activePane: 'primary',
+    })
+    render(<CodeWorkspace layout={useStore.getState().settings.layout!} onLayout={vi.fn()} onOpenFolder={vi.fn().mockResolvedValue(undefined)} onSettings={vi.fn()} onHelp={vi.fn()} onCommandPalette={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Split Right' }))
+    expect(useStore.getState().editorSplit).toBe('horizontal')
+    expect(useStore.getState().paneFiles).toEqual({ primary: 'C:/workspace/a.ts', secondary: 'C:/workspace/a.ts' })
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Split Down' }))
+    expect(useStore.getState().editorSplit).toBe('vertical')
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close Split' }))
+    expect(useStore.getState().editorSplit).toBe('none')
+    expect(useStore.getState().paneFiles).toEqual({ primary: 'C:/workspace/a.ts', secondary: null })
   })
 })
