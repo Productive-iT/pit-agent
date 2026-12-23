@@ -45,7 +45,7 @@ export default function CommandPalette() {
     showCommandPalette, setShowCommandPalette,
     paletteMode, setPaletteMode: setMode,
     setActivePanel, allFiles, setSelectedFile, addOpenFile,
-    workspacePath, setWorkspacePath, toggleTerminal,
+    workspacePath, setWorkspacePath,
     clearMessages, settings, requestSettingsPage, recentFiles,
   } = useStore()
 
@@ -83,7 +83,7 @@ export default function CommandPalette() {
       { id: 'format-document', label: 'Format Document', description: 'Format the active editor document', category: 'Editor', icon: '🧹', shortcut: 'Shift+Alt+F', action: () => { dispatchEditor('vd:code-format-document'); setShowCommandPalette(false) } },
       { id: 'open-folder', label: 'Open Folder', description: 'Open a workspace folder', category: 'Workspace', icon: '📂', action: async () => { try { const dir = await window.api.openDirectory(); if (dir) { setWorkspacePath(dir); setShowCommandPalette(false) } } catch (err) { console.error('Failed to open folder:', err) } } },
       { id: 'toggle-sidebar', label: 'Toggle Sidebar', description: 'Show or hide the workspace sidebar or explorer', category: 'View', icon: '◧', shortcut: ide ? 'Ctrl+B' : undefined, action: () => { toggleLayoutFlag('sidebarCollapsed'); setShowCommandPalette(false) } },
-      { id: 'toggle-terminal', label: 'Toggle Terminal', description: 'Show/hide the terminal panel', category: 'View', icon: '⬛', shortcut: 'Ctrl+`', action: () => { toggleTerminal(); setShowCommandPalette(false) } },
+      { id: 'toggle-terminal', label: 'Toggle Terminal', description: 'Show/hide the terminal panel', category: 'View', icon: '⬛', shortcut: 'Ctrl+`', action: () => { if (ide) toggleLayoutFlag('terminalCollapsed'); else updateLayoutSettings({ rightPanelTab: 'terminal', launcherCollapsed: false }); setShowCommandPalette(false) } },
       { id: 'toggle-chat', label: 'Toggle Agent Chat', description: 'Show or hide the agent chat panel', category: 'View', icon: '🤖', shortcut: 'Ctrl+Shift+A', action: () => { if (ide) toggleLayoutFlag('historyCollapsed'); else setActivePanel('chat'); setShowCommandPalette(false) } },
       { id: 'panel-chat', label: 'Go to Agent Chat', category: 'Navigation', icon: '🤖', shortcut: 'Ctrl+Shift+A', action: () => { if (ide) updateLayoutSettings({ historyCollapsed: false }); else setActivePanel('chat'); setShowCommandPalette(false) } },
       { id: 'panel-files', label: 'Go to File Browser', category: 'Navigation', icon: '📁', shortcut: 'Ctrl+B', action: () => { setActivePanel('files'); setShowCommandPalette(false) } },
@@ -98,7 +98,7 @@ export default function CommandPalette() {
       { id: 'active-provider', label: `Active Model: ${settings.providers.find(p => p.id === settings.activeProvider)?.name || settings.activeProvider}`, category: 'Agent', icon: '🤖', action: () => { setActivePanel('settings'); setShowCommandPalette(false) } },
       ...SETTINGS_COMMANDS.map((item) => ({ ...item, action: () => { const page = item.category.replace(/^Settings · /, '') as any; requestSettingsPage(page); setActivePanel('settings'); setShowCommandPalette(false) } })),
     ]
-  }, [settings, workspacePath, requestSettingsPage, setMode, setShowCommandPalette, setWorkspacePath, toggleTerminal, clearMessages, setActivePanel, toggleLayoutFlag, updateLayoutSettings])
+  }, [settings, workspacePath, requestSettingsPage, setMode, setShowCommandPalette, setWorkspacePath, clearMessages, setActivePanel, toggleLayoutFlag, updateLayoutSettings])
 
   // Debounced filter query (used by quick-open file search)
   useEffect(() => {
