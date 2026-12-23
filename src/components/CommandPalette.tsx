@@ -47,6 +47,7 @@ export default function CommandPalette() {
     setActivePanel, allFiles, setSelectedFile, addOpenFile,
     workspacePath, setWorkspacePath,
     clearMessages, settings, requestSettingsPage, recentFiles,
+    splitEditor, closeSplit,
   } = useStore()
 
   const [query, setQuery] = useState('')
@@ -81,6 +82,9 @@ export default function CommandPalette() {
       { id: 'close-tab', label: 'Close Tab', description: 'Close the active editor tab', category: 'Editor', icon: '✕', shortcut: 'Ctrl+W', action: () => { dispatchEditor('vd:code-close-tab'); setShowCommandPalette(false) } },
       { id: 'go-to-line', label: 'Go to Line…', description: 'Jump to a line in the active editor', category: 'Editor', icon: '↧', shortcut: 'Ctrl+G', action: () => { dispatchEditor('vd:code-goto-line'); setShowCommandPalette(false) } },
       { id: 'format-document', label: 'Format Document', description: 'Format the active editor document', category: 'Editor', icon: '🧹', shortcut: 'Shift+Alt+F', action: () => { dispatchEditor('vd:code-format-document'); setShowCommandPalette(false) } },
+      { id: 'split-right', label: 'Split Right', description: 'Open a second editor pane to the right', category: 'Editor', icon: '◫', action: () => { splitEditor('horizontal'); setShowCommandPalette(false) } },
+      { id: 'split-down', label: 'Split Down', description: 'Open a second editor pane below', category: 'Editor', icon: '⬓', action: () => { splitEditor('vertical'); setShowCommandPalette(false) } },
+      { id: 'close-split', label: 'Close Split', description: 'Return to one editor pane', category: 'Editor', icon: '▢', action: () => { closeSplit(); setShowCommandPalette(false) } },
       { id: 'open-folder', label: 'Open Folder', description: 'Open a workspace folder', category: 'Workspace', icon: '📂', action: async () => { try { const dir = await window.api.openDirectory(); if (dir) { setWorkspacePath(dir); setShowCommandPalette(false) } } catch (err) { console.error('Failed to open folder:', err) } } },
       { id: 'toggle-sidebar', label: 'Toggle Sidebar', description: 'Show or hide the workspace sidebar or explorer', category: 'View', icon: '◧', shortcut: ide ? 'Ctrl+B' : undefined, action: () => { toggleLayoutFlag('sidebarCollapsed'); setShowCommandPalette(false) } },
       { id: 'toggle-terminal', label: 'Toggle Terminal', description: 'Show/hide the terminal panel', category: 'View', icon: '⬛', shortcut: 'Ctrl+`', action: () => { if (ide) toggleLayoutFlag('terminalCollapsed'); else updateLayoutSettings({ rightPanelTab: 'terminal', launcherCollapsed: false }); setShowCommandPalette(false) } },
@@ -98,7 +102,7 @@ export default function CommandPalette() {
       { id: 'active-provider', label: `Active Model: ${settings.providers.find(p => p.id === settings.activeProvider)?.name || settings.activeProvider}`, category: 'Agent', icon: '🤖', action: () => { setActivePanel('settings'); setShowCommandPalette(false) } },
       ...SETTINGS_COMMANDS.map((item) => ({ ...item, action: () => { const page = item.category.replace(/^Settings · /, '') as any; requestSettingsPage(page); setActivePanel('settings'); setShowCommandPalette(false) } })),
     ]
-  }, [settings, workspacePath, requestSettingsPage, setMode, setShowCommandPalette, setWorkspacePath, clearMessages, setActivePanel, toggleLayoutFlag, updateLayoutSettings])
+  }, [settings, workspacePath, requestSettingsPage, setMode, setShowCommandPalette, setWorkspacePath, clearMessages, setActivePanel, toggleLayoutFlag, updateLayoutSettings, splitEditor, closeSplit])
 
   // Debounced filter query (used by quick-open file search)
   useEffect(() => {

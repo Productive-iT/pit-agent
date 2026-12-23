@@ -24,6 +24,7 @@ beforeEach(() => {
     projectMemory: '', latestCheckpoint: undefined, lastVerification: undefined,
     projectNotes: '', earlierMessages: [], pinnedSummary: '', parentSessionId: undefined, forkedFromMessageId: undefined,
     branches: [], activeBranchId: null,
+    editorSplit: 'none', paneFiles: { primary: null, secondary: null }, activePane: 'primary',
   })
   api.saveConversation.mockClear()
   api.deleteConversation.mockClear()
@@ -117,6 +118,16 @@ describe('session auto-save', () => {
       checkpoint: { id: 'cp-1' },
       lastVerification: { command: 'npm test', ok: true },
     })
+  })
+
+  it('does not save editor split runtime state in the session resume (#85)', async () => {
+    useStore.setState({ editorSplit: 'horizontal', paneFiles: { primary: 'src/a.ts', secondary: 'src/b.ts' }, activePane: 'secondary' })
+    useStore.getState().addMessage(user('1', 'keep panes out of resume'))
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 10)
+    const saved = api.saveConversation.mock.calls[0][0]
+    expect(saved.resume).not.toHaveProperty('editorSplit')
+    expect(saved.resume).not.toHaveProperty('paneFiles')
+    expect(saved.resume).not.toHaveProperty('activePane')
   })
 
   it('flushes a submitted marker before restart and lists it after hydration', async () => {

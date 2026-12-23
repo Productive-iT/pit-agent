@@ -249,6 +249,15 @@ Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name`
 - Monaco editor with syntax highlighting, minimap, and find/replace (`Ctrl+F` / `Ctrl+H`).
 - `Ctrl+S` saves and `Ctrl+W` closes the tab. A dot on the tab marks unsaved changes.
 
+### Split editor panes (#85)
+
+- In the IDE window, open **View → Split Right** (panes side by side), **View → Split Down** (panes stacked), or **View → Close Split**. The same commands are in the command palette (`Ctrl+Shift+P`).
+- The limit is **2 panes max**. A split opens the current file in the second pane. Split state is runtime only and resets on restart; it is not saved with chats or shared between windows.
+- Both panes share one tab list and one editor model per file. Drag a tab onto the other pane to open it there.
+- Autocomplete and diagnostics run in pane 1 only; both panes show the shared tab list.
+- The focused pane has a colored border. `Ctrl+S`, `Ctrl+W`, editor commands, and the unsaved-changes prompt apply to the focused pane only.
+- **Save all** saves every dirty tab once, as before.
+
 ---
 
 ## 6. Terminal

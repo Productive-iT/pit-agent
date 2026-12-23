@@ -8,7 +8,7 @@
  * Component interaction tests — user interactions, keyboard shortcuts, state flows
  */
 import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { useStore } from '../store'
 import { mergeLayoutPreferences } from '../lib/layoutPersistence'
 import App from '../App'
@@ -302,5 +302,75 @@ describe('App shortcuts in code and agent windows (#84)', () => {
 
     fireEvent.keyDown(window, { key: 'g', ctrlKey: true })
     expect(useStore.getState().activePanel).toBe('git')
+  })
+})
+
+describe('Split editor panes runtime state (#85)', () => {
+  afterEach(() => {
+    window.api.windowRole = 'main'
+    vi.mocked(window.api.onSharedState).mockImplementation(() => () => {})
+    vi.mocked(window.api.getSharedState).mockResolvedValue(null)
+  })
+
+  it('keeps split fields out of shared-state sync and snapshot', async () => {
+    let onShared: ((snapshot: any) => void) | null = null
+    vi.mocked(window.api.onSharedState).mockImplementation((callback: any) => {
+      onShared = callback
+      return () => {}
+    })
+    vi.mocked(window.api.getSharedState).mockResolvedValue(null)
+    vi.mocked(window.api.publishSharedState).mockClear()
+    window.api.windowRole = 'ide'
+    const primaryFile = '/home/user/project/a.ts'
+    const secondaryFile = '/home/user/project/b.ts'
+    useStore.setState({
+      workspacePath: '/home/user/project',
+      selectedFile: secondaryFile,
+      openFiles: [primaryFile, secondaryFile],
+      openTabs: {
+        [primaryFile]: { content: 'a', savedContent: 'a', savedVersionId: 0, currentVersionId: 0, savedAltVersionId: null },
+        [secondaryFile]: { content: 'b', savedContent: 'b', savedVersionId: 0, currentVersionId: 0, savedAltVersionId: null },
+      },
+      editorSplit: 'horizontal',
+      paneFiles: { primary: primaryFile, secondary: secondaryFile },
+      activePane: 'secondary',
+      settings: { ...useStore.getState().settings, layout: mergeLayoutPreferences(useStore.getState().settings.layout, { surface: 'code' }) },
+    })
+    render(<App />)
+    await waitFor(() => expect(onShared).not.toBeNull())
+
+    const snapshot = {
+      version: 1,
+      workspacePath: '/home/user/project',
+      files: [],
+      selectedFile: primaryFile,
+      openFiles: [primaryFile, secondaryFile],
+      fileContent: 'a',
+      fileDirty: false,
+      dirtyFiles: [],
+      gitStatus: null,
+      gitLog: [],
+      settings: useStore.getState().settings,
+      messages: [],
+      currentSessionId: null,
+      planMode: false,
+      terminalTabs: [],
+      activeTerminalTab: null,
+      terminalEntries: [],
+    }
+    act(() => { onShared!(snapshot) })
+
+    const state = useStore.getState()
+    expect(state.editorSplit).toBe('horizontal')
+    expect(state.paneFiles).toEqual({ primary: primaryFile, secondary: secondaryFile })
+    expect(state.activePane).toBe('secondary')
+    expect(state.selectedFile).toBe(secondaryFile)
+    const calls = vi.mocked(window.api.publishSharedState).mock.calls
+    if (calls.length > 0) {
+      const published = calls[calls.length - 1][0] as unknown as Record<string, unknown>
+      expect(published).not.toHaveProperty('editorSplit')
+      expect(published).not.toHaveProperty('paneFiles')
+      expect(published).not.toHaveProperty('activePane')
+    }
   })
 })
