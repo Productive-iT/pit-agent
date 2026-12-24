@@ -23,7 +23,8 @@ import { assessToolPolicy, checkpointTargets, resolvesInsideWorkspace, shouldAut
 import { appendAuditEvent } from '../auditLog'
 import { checkpointLabel, createCheckpoint, discardCheckpoint, finalizeCheckpoint, summarizeCheckpoint, type WorkspaceCheckpoint } from '../checkpointStore'
 import { archiveOutputPaths, extractZipArchive, inspectZipArchive, type ArchiveInspection } from '../archiveStore'
-import { buildRepoIndex, buildRepoMap, findRepoUsages, goToRepoDefinition, onRepoIndexStatus, repoIndexStats, searchCode, searchRepo, startRepoIndexWatcher } from '../repoIndex'
+import { buildRepoIndex, buildRepoMap, findRepoUsages, goToRepoDefinition, onRepoIndexStatus, repoIndexStats, searchCode, startRepoIndexWatcher } from '../repoIndex'
+import { searchRepoWithSemantic } from '../semanticIndexApi'
 import { planRepoChange } from '../repoPlanner'
 import { previewEdits } from '../patchPreview'
 import { applyReviewHunks, buildReviewHunks, describeReviewHunks, selectedReviewHunks as selectReviewHunks, type ReviewHunk } from '../hunkReview'
@@ -605,12 +606,14 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
             const root = rootValue
             const query = String(tool.args.query || '').trim()
             if (!query) return { error: 'repo_search requires query' }
-            const hits = await searchRepo(root, query, Number(tool.args.limit || 30))
-            const lines = hits.map((hit, index) => [
-              `${index + 1}. ${hit.path}:${hit.line} score=${hit.score} reason=${hit.reason}`,
-              hit.snippet,
-            ].join('\n'))
-            return { result: lines.length ? `Repo search for "${query}" (${lines.length} hits):\n\n${lines.join('\n\n')}` : 'No matches found.' }
+            const search = await searchRepoWithSemantic({
+              root,
+              query,
+              limit: Number(tool.args.limit || 30),
+              settings: { semanticIndexEnabled: policySettings.semanticIndexEnabled === true, semanticIndexMaxMb: policySettings.semanticIndexMaxMb },
+              userDataDir: app.getPath('userData'),
+            })
+            return { result: search.result }
           }
           case 'go_to_definition': {
             const rootValue = await indexRoot(tool)

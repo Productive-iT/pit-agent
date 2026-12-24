@@ -68,6 +68,11 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     onAgentActivity: vi.fn(() => () => {}),
     cancelAgentActivity: vi.fn(),
      onRepoIndexStatus: vi.fn(() => () => {}),
+    semanticIndexStatus: vi.fn().mockResolvedValue({ state: 'off', root: '', files: 0, maxMb: 200 }),
+    semanticIndexRebuild: vi.fn().mockResolvedValue({ state: 'off', root: '', files: 0, maxMb: 200 }),
+    semanticIndexClear: vi.fn().mockResolvedValue({ success: true, status: { state: 'idle', root: '', files: 0, maxMb: 200 } }),
+    semanticIndexQuery: vi.fn().mockResolvedValue({ hits: [], root: '' }),
+    onSemanticIndexStatus: vi.fn(() => () => {}),
     vscodeStatus: vi.fn().mockResolvedValue({
       connected: false,
       bridgeFile: '',

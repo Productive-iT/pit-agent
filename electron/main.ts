@@ -39,6 +39,7 @@ import { registerUpdateHandlers } from './handlers/updates'
 import { registerDiagnosticsHandlers } from './handlers/diagnostics'
 import { registerLspHandlers } from './handlers/lsp'
 import { registerWorkspaceSearchHandlers } from './handlers/workspaceSearch'
+import { registerSemanticIndexHandlers } from './handlers/semanticIndex'
 import { registerPrerequisiteHandlers } from './handlers/prerequisites'
 import { registerConnectorHandlers } from './handlers/connectors'
 import { registerScheduledTaskHandlers } from './handlers/scheduledTasks'
@@ -477,6 +478,7 @@ app.whenReady().then(async () => {
     window.close()
     return { success: true }
   })
+  let semanticIndexApi: ReturnType<typeof registerSemanticIndexHandlers> | null = null
   registerSharedStateHandlers({
     sharedState,
     getMainWindow,
@@ -485,6 +487,7 @@ app.whenReady().then(async () => {
     isWorkspaceTrusted: (workspace) => workspaceRegistry.isTrusted(workspace),
     rememberWorkspace: (workspace) => workspaceRegistry.remember(workspace),
     isDirtyStateLocked: () => qaDirtyStateLocked,
+    onWorkspaceApplied: () => { void semanticIndexApi?.applySettings() },
   })
 
   // Register all IPC handler modules
@@ -503,7 +506,8 @@ app.whenReady().then(async () => {
     const environmentValues = Object.values(process.env)
     return [...providerKeys, ...environmentValues].filter((value): value is string => typeof value === 'string' && value.length >= 8)
   })
-  registerSettingsHandlers()
+  semanticIndexApi = registerSemanticIndexHandlers(() => sharedState.get()?.workspacePath, getRendererWindows)
+  registerSettingsHandlers({ onSaved: () => { void semanticIndexApi?.applySettings() } })
   registerConversationHandlers()
   registerWorkspaceStateHandlers(() => sharedState.get()?.workspacePath)
   registerUpdateHandlers(getRendererWindows)

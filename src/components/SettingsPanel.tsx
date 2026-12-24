@@ -19,6 +19,7 @@ import { mergeImportedSettings, withoutApiKeys } from '../lib/providers'
 import { maskProviderForRenderer } from '../lib/providerKeys'
 import ModelsNativePage from './ModelsNativePage'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
+import { SEMANTIC_INDEX_DEFAULT_MAX_MB, clampSemanticIndexMaxMb, semanticIndexStatusText, type SemanticIndexStatus } from '../lib/semanticIndexSettings'
 import './settingsPanel.css'
 
 type Row = SettingsSearchItem & { control: ReactNode; group: string }
@@ -63,6 +64,8 @@ export default function SettingsPanel() {
   const [memoryDraft, setMemoryDraft] = useState('')
   const [memoryScope, setMemoryScope] = useState<'global' | 'workspace'>('workspace')
   const [semanticStatus, setSemanticStatus] = useState<{ available: boolean; modelId?: string; notice?: string }>({ available: false })
+  const [semanticIndex, setSemanticIndex] = useState<SemanticIndexStatus>({ state: 'off', root: '', files: 0, maxMb: SEMANTIC_INDEX_DEFAULT_MAX_MB })
+  const [semanticMaxDraft, setSemanticMaxDraft] = useState(String(settings.semanticIndexMaxMb ?? SEMANTIC_INDEX_DEFAULT_MAX_MB))
   const [localModelState, setLocalModelState] = useState<{ models?: Array<{ id: string; name: string }> }>({})
   const advancedSettingsRequested = useStore((state) => state.advancedSettingsRequested)
   const requestAdvancedSettings = useStore((state) => state.requestAdvancedSettings)
@@ -84,6 +87,15 @@ export default function SettingsPanel() {
     return window.api.onUpdateStatus(setUpdateStatus)
   }, [])
   useEffect(() => { if (page === 'Scheduled Tasks') void window.api.scheduledTasksList().then(setScheduledState).catch(() => {}) }, [page])
+  useEffect(() => {
+    const cleanup = window.api.onSemanticIndexStatus?.((status) => setSemanticIndex(status))
+    return () => { cleanup?.() }
+  }, [])
+  useEffect(() => {
+    if (page !== 'Context & Rules') return
+    void window.api.semanticIndexStatus?.().then(setSemanticIndex).catch(() => {})
+  }, [page, workspacePath, settings.semanticIndexEnabled, settings.semanticIndexMaxMb])
+  useEffect(() => { setSemanticMaxDraft(String(settings.semanticIndexMaxMb ?? SEMANTIC_INDEX_DEFAULT_MAX_MB)) }, [settings.semanticIndexMaxMb])
   useEffect(() => { if (settings.memoryEnabled === true) void window.api.globalNotesLoad().then((notes) => setGlobalNotes(notes.content)).catch(() => {}) }, [settings.memoryEnabled])
   useEffect(() => { if (page === 'Memory') { void window.api.memoryList(undefined, workspacePath).then(setMemoryEntries).catch(() => {}); void window.api.memorySemanticStatus().then(setSemanticStatus).catch(() => setSemanticStatus({ available: false })); void window.api.localModelsStatus().then(setLocalModelState).catch(() => setLocalModelState({})) } }, [page, workspacePath])
   const lastUserContent = lastUserMessageContent(messages)
@@ -264,6 +276,9 @@ export default function SettingsPanel() {
   addRow(rows, 'Context & Rules', 'Rules', 'Workspace rules', 'Review AGENTS.md context currently loaded.', <details><summary>View</summary><pre>{workspaceRules || 'No rules loaded.'}</pre></details>)
   addRow(rows, 'Context & Rules', 'Indexing', 'Automatic indexing', 'Opt in to local repository indexing.', toggle('indexingEnabled', 'Automatic indexing'))
   addRow(rows, 'Context & Rules', 'Indexing', 'Index status', 'Files currently indexed for repository search.', <span>{useStore.getState().repoIndexStatus.files} indexed</span>)
+  addRow(rows, 'Context & Rules', 'Indexing', 'Semantic codebase index', 'Opt in to a local semantic index for workspace search. Uses the local embedding model; files stay on this device. Off by default.', <input type="checkbox" aria-label="Semantic codebase index" checked={settings.semanticIndexEnabled === true} onChange={async (event) => { const ok = await save({ semanticIndexEnabled: event.target.checked }); if (ok) void window.api.semanticIndexStatus?.().then(setSemanticIndex).catch(() => {}) }} />)
+  addRow(rows, 'Context & Rules', 'Indexing', 'Semantic index size cap (MB)', 'Maximum stored vector size for this workspace. Range 50 to 1000 MB. Default: 200.', <input type="number" aria-label="Semantic index size cap" min={50} max={1000} value={semanticMaxDraft} onChange={(event) => setSemanticMaxDraft(event.target.value)} onBlur={() => { const value = clampSemanticIndexMaxMb(semanticMaxDraft); setSemanticMaxDraft(String(value)); if (value !== (settings.semanticIndexMaxMb ?? SEMANTIC_INDEX_DEFAULT_MAX_MB)) void save({ semanticIndexMaxMb: value }) }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); const value = clampSemanticIndexMaxMb(semanticMaxDraft); setSemanticMaxDraft(String(value)); if (value !== (settings.semanticIndexMaxMb ?? SEMANTIC_INDEX_DEFAULT_MAX_MB)) void save({ semanticIndexMaxMb: value }) } }} />)
+  addRow(rows, 'Context & Rules', 'Indexing', 'Semantic index status', 'Status of the local semantic index for the open workspace.', <div className="pit-settings-inline-actions"><span role="status" data-testid="semantic-index-status">{semanticIndexStatusText(semanticIndex)}</span><button disabled={settings.semanticIndexEnabled !== true || !workspacePath} onClick={async () => { const result = await window.api.semanticIndexRebuild?.(); if (!result) return; if (!result.ok) setMessage(result.error); else setSemanticIndex(result.status) }}>Rebuild index</button><button disabled={settings.semanticIndexEnabled !== true || !workspacePath} onClick={async () => { const result = await window.api.semanticIndexClear?.(); if (!result) return; if (!result.ok) setMessage(result.error); else setSemanticIndex(result.status) }}>Clear index</button></div>)
   addRow(rows, 'Context & Rules', 'Indexing', 'Autocomplete', 'Opt in to completion features.', toggle('autocompleteEnabled', 'Autocomplete'))
   addRow(rows, 'Context & Rules', 'Indexing', 'Inline suggestions', 'Opt in to inline ghost-text completions in the editor. Uses the active model provider. Off by default.', toggle('inlineSuggestionsEnabled', 'Inline suggestions'))
   addRow(rows, 'Context & Rules', 'Indexing', 'Allow non-local inline providers', 'Send editor context to a hosted provider for ghost-text completions. Off by default; local providers such as Ollama do not need this.', toggle('inlineSuggestionsAllowRemote', 'Allow non-local inline providers'))

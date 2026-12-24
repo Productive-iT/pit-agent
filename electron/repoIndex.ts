@@ -71,6 +71,18 @@ type RepoIndexWatcher = {
   close: () => void
   timer?: NodeJS.Timeout
   lastEventAt: number
+  pending: Set<string>
+}
+
+export type RepoWalkFile = { file: string; size: number; modifiedMs: number }
+
+export type RepoWalkOptions = {
+  /** Skip dependency lockfiles. Default false. */
+  skipLockfiles?: boolean
+  /** Additional per-file filter; return true to exclude the file. */
+  exclude?: (file: string, relativePath: string) => boolean
+  maxFileBytes?: number
+  maxFiles?: number
 }
 
 const TEXT_EXTS = new Set([
@@ -82,9 +94,23 @@ const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'dist-electron', 'rel
 const MAX_FILE_BYTES = 500_000
 const MAX_FILES = 5000
 const MAX_TOKEN_BYTES = 80_000
+const LOCK_FILES = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb', 'bun.lock', 'cargo.lock', 'poetry.lock', 'composer.lock', 'gemfile.lock', 'pipfile.lock', 'go.sum', 'flake.lock'])
 const repoCaches = new Map<string, RepoIndexCache>()
 const repoWatchers = new Map<string, RepoIndexWatcher>()
 const indexStatusListeners = new Set<(status: RepoIndexStatus) => void>()
+const watchChangeListeners = new Set<(root: string, files: string[]) => void>()
+
+/** Listen for debounced watcher change batches. An empty list means "unknown paths, rescan". */
+export function onRepoWatchChanges(listener: (root: string, files: string[]) => void): () => void {
+  watchChangeListeners.add(listener)
+  return () => { watchChangeListeners.delete(listener) }
+}
+
+function emitWatchChanges(root: string, files: string[]): void {
+  for (const listener of watchChangeListeners) {
+    try { listener(root, files) } catch { /* change listeners must not break the watcher */ }
+  }
+}
 
 export function onRepoIndexStatus(listener: (status: RepoIndexStatus) => void): () => void {
   indexStatusListeners.add(listener)
@@ -230,13 +256,17 @@ function insideRoot(root: string, candidate: string): boolean {
   return relativePath === '' || (!relativePath.startsWith('..') && !path.isAbsolute(relativePath))
 }
 
-async function walkTextFiles(root: string): Promise<{ file: string; size: number; modifiedMs: number }[]> {
-  const files: { file: string; size: number; modifiedMs: number }[] = []
+/** Shared gitignore-aware text file walker. Used by the repo index and the semantic index. */
+export async function walkRepoTextFiles(root: string, options: RepoWalkOptions = {}): Promise<RepoWalkFile[]> {
+  const files: RepoWalkFile[] = []
+  const maxFiles = Math.max(1, options.maxFiles ?? MAX_FILES)
+  const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES
+  const exclude = options.exclude
   const workspace = path.resolve(root)
   const rules = await readGitignore(workspace)
   const realRoot = await fs.promises.realpath(workspace).catch(() => workspace)
   async function walk(dir: string, depth: number) {
-    if (files.length >= MAX_FILES || depth > 10) return
+    if (files.length >= maxFiles || depth > 10) return
     const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue
@@ -250,13 +280,15 @@ async function walkTextFiles(root: string): Promise<{ file: string; size: number
         continue
       }
       if (!isTextFile(file)) continue
+      if (options.skipLockfiles && LOCK_FILES.has(entry.name.toLowerCase())) continue
       if (ignoredByGitignore(relativePath, false, rules)) continue
+      if (exclude && exclude(file, relativePath.replace(/\\/g, '/'))) continue
       const stat = await fs.promises.stat(file).catch(() => null)
-      if (!stat || stat.size > MAX_FILE_BYTES) continue
+      if (!stat || stat.size > maxFileBytes) continue
       const realFile = await fs.promises.realpath(file).catch(() => '')
       if (!realFile || !insideRoot(realRoot, realFile)) continue
       files.push({ file, size: stat.size, modifiedMs: Math.round(stat.mtimeMs) })
-      if (files.length >= MAX_FILES) break
+      if (files.length >= maxFiles) break
     }
   }
   await walk(workspace, 0)
@@ -314,7 +346,7 @@ export async function buildRepoIndex(root: string, force = false): Promise<RepoI
   const startedAt = Date.now()
   emitIndexStatus({ state: 'indexing', root: workspace, files: 0 })
   try {
-    const candidates = await walkTextFiles(workspace)
+    const candidates = await walkRepoTextFiles(workspace)
     const fingerprint = fingerprintFiles(workspace, candidates)
     const existing = repoCaches.get(workspace)
     if (!force && existing?.fingerprint === fingerprint) {
@@ -381,13 +413,16 @@ export async function startRepoIndexWatcher(root: string): Promise<RepoIndexStat
     return { ...stats, watching: true }
   }
 
-  const schedule = () => {
+  const schedule = (changedName?: string) => {
     const watcher = repoWatchers.get(workspace)
     if (!watcher) return
     watcher.lastEventAt = Date.now()
+    if (changedName) watcher.pending.add(changedName.replace(/\\/g, '/'))
     if (watcher.timer) clearTimeout(watcher.timer)
     watcher.timer = setTimeout(() => {
-      void buildRepoIndex(workspace).catch(() => {})
+      const changed = [...watcher.pending]
+      watcher.pending.clear()
+      void buildRepoIndex(workspace).catch(() => {}).finally(() => emitWatchChanges(workspace, changed))
     }, 750)
   }
 
@@ -396,15 +431,15 @@ export async function startRepoIndexWatcher(root: string): Promise<RepoIndexStat
     const watcher = fs.watch(workspace, { recursive: true }, (_event, filename) => {
       const name = String(filename || '')
       if (!name || shouldIgnoreWatchEvent(name)) return
-      schedule()
+      schedule(name)
     })
     close = () => watcher.close()
   } catch {
-    const interval = setInterval(schedule, 30_000)
+    const interval = setInterval(() => schedule(), 30_000)
     close = () => clearInterval(interval)
   }
 
-  repoWatchers.set(workspace, { root: workspace, close, lastEventAt: Date.now() })
+  repoWatchers.set(workspace, { root: workspace, close, lastEventAt: Date.now(), pending: new Set() })
   const stats = await buildRepoIndex(workspace)
   return { ...stats, watching: true }
 }

@@ -275,6 +275,16 @@ Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name`
 - Works in both editor panes. Requests run in the main process (`ai:selectionEdit` / `ai:selectionEditCancel`), stream to the sender window only, time out after 60 seconds, and send at most 12,000 characters of selection, 1,500 characters of context before and after, and a 2,000-character instruction. Output is capped at 24,000 characters.
 - `.env*` files, keys, certificates, SSH and cloud credential folders, and secret or credential files never send selection edit context.
 
+### Local semantic codebase index (#88)
+
+- Settings → Context & Rules → **Indexing** has the **Semantic codebase index** toggle (`semanticIndexEnabled`, off by default), a **Semantic index size cap (MB)** field (`semanticIndexMaxMb`, default 200, range 50–1000), a status line (Off / No index yet / Indexing n/m / Ready (files, MB) / Cap reached (files, MB) / Error), and **Rebuild index** and **Clear index** buttons.
+- The index uses the existing local embedding model (Settings → Models → Local models, the same embedding GGUF that semantic memory uses). It never downloads a model silently. When no local embedding model is installed, the status shows a clear error and `repo_search` falls back to keyword search.
+- The corpus uses the same gitignore-aware walker as the repository index. It stays inside the open workspace, skips binaries, files larger than 512 KB, lockfiles, `node_modules`, `dist`/`build` folders, and the same excluded files as inline suggestions (`.env*`, keys, certificates, SSH and cloud credential folders, and secret or credential files).
+- Text is split into ~60-line chunks with a 10-line overlap. Vectors are stored as Float32 binary files plus a JSON manifest with file mtime, size, and hash under `<userData>/semantic-index/<sha256(workspace root)>/`. Nothing is written to the workspace, and no network calls are made.
+- Updates are incremental. File watcher events and editor saves are debounced by 2 seconds, one worker runs at a time, and only changed files are re-embedded. Removed files lose their chunks. The index stops adding files at the size cap and shows **Cap reached**. **Clear index** deletes the folder for the open workspace.
+- When the index is enabled and ready, the agent's `repo_search` tool returns semantic top chunks (path, lines, snippet, score) instead of keyword hits. With the toggle off, `repo_search` keeps the existing keyword behavior.
+- IPC: `semanticIndex:status`, `semanticIndex:rebuild`, `semanticIndex:clear`, and `semanticIndex:query`, plus the `semantic-index:status` event. The main process loads settings and refuses rebuild, query, and clear while the feature is off.
+
 ---
 
 ## 6. Terminal

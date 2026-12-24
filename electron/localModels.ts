@@ -97,13 +97,12 @@ export async function unloadSemanticEmbedding(): Promise<void> {
   setSemanticEmbedder(null)
 }
 
-export async function ensureSemanticEmbedding(): Promise<void> {
-  const settings = await loadRuntimeSettings()
-  if (settings.semanticMemoryEnabled !== true) { await unloadSemanticEmbedding(); return }
+/** Load the shared local embedding slot for the first installed embedding model. */
+async function loadSemanticEmbeddingModel(settings: { semanticMemoryModelId?: string }): Promise<LocalModelRecord | null> {
   const state = await loadState()
   const selected = state.models.find((item) => item.id === settings.semanticMemoryModelId && isEmbeddingModel(item)) || state.models.find(isEmbeddingModel)
-  if (!selected) { await unloadSemanticEmbedding(); return }
-  if (embeddingModel?.id === selected.id && embeddingSlot.loaded) return
+  if (!selected) return null
+  if (embeddingModel?.id === selected.id && embeddingSlot.loaded) return selected
   const llama = await loadRuntime()
   const llamaInstance = await getLlamaInstance(llama)
   const loadStarted = Date.now()
@@ -117,6 +116,37 @@ export async function ensureSemanticEmbedding(): Promise<void> {
   embeddingModel = selected
   const prefixed = prefixedEmbedding(embeddingSlot, prefix)
   setSemanticEmbedder(prefixed.document, selected.id, prefixed.query)
+  return selected
+}
+
+export async function ensureSemanticEmbedding(): Promise<void> {
+  const settings = await loadRuntimeSettings()
+  if (settings.semanticMemoryEnabled !== true && settings.semanticIndexEnabled !== true) { await unloadSemanticEmbedding(); return }
+  const selected = await loadSemanticEmbeddingModel(settings)
+  if (!selected) { await unloadSemanticEmbedding(); return }
+}
+
+export type SemanticEmbeddingAccess = {
+  modelId: string
+  embedDocument: (text: string) => Promise<number[] | null>
+  embedQuery: (text: string) => Promise<number[] | null>
+}
+
+/**
+ * Shared access to the existing local SemanticEmbeddingSlot for opt-in features
+ * such as the semantic codebase index (#88). No second runtime and no download.
+ */
+export async function acquireSemanticEmbedding(): Promise<SemanticEmbeddingAccess> {
+  const settings = await loadRuntimeSettings()
+  let selected: LocalModelRecord | null = null
+  try { selected = await loadSemanticEmbeddingModel(settings) } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`Local embedding model is unavailable (${detail}). Keyword search stays active.`)
+  }
+  if (!selected) throw new Error('No local embedding model is installed. Download a small embedding GGUF in Settings → Models → Local models. Keyword search stays active.')
+  const prefixed = prefixedEmbedding(embeddingSlot, embeddingPrefixForModel(selected))
+  const modelId = selected.id
+  return { modelId, embedDocument: async (text) => prefixed.document(text), embedQuery: async (text) => prefixed.query(text) }
 }
 
 let semanticLoadPromise: Promise<void> | null = null

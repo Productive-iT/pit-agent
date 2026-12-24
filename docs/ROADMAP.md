@@ -41,12 +41,12 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #93 | #105 | Agent checkpoint and undo timeline: per-edit pre-edit checkpoints, Sessions/Tasks timeline, workspace-guarded restore with stale-file refusal |
 | #97 | #110 | Queued shared-state replay skips destroyed sender windows and guards trust-rejected sends |
 | #87 | #117 | `Ctrl+K` edit selection with diff preview: opt-in prompt bar at the selection or current line, streamed diff preview with per-hunk and bulk accept/reject, one undo stop per apply, stale-file refusal, and both editor panes |
+| #88 | pending PR | Local semantic codebase index: opt-in toggle with size cap and status in Context & Rules, local embedding model only (keyword fallback when missing), ~60-line chunks with overlap, Float32 vectors and manifest under `userData/semantic-index`, 2 s debounced incremental updates, Clear index, and `repo_search` semantic mode |
 
 ### Open
 
 | Issue | Area | Item |
 |-------|------|------|
-| #88 | Agent | Local semantic codebase index |
 | #89 | Chat | `@`-mentions for files, symbols, folders, and git diff |
 | #90 | Chat | Folders and pinned conversations |
 | #91 | Chat | Side-by-side model compare |
