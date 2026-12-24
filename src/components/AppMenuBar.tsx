@@ -26,7 +26,7 @@ export default function AppMenuBar(props: AppMenuBarProps) {
       { label: 'New Terminal', action: props.onToggleTerminal, shortcut: 'Ctrl+Shift+`' },
       { label: 'Exit', action: props.onExit || (() => window.close()) },
     ],
-    Edit: [{ label: 'Command palette', action: props.onCommandPalette, shortcut: 'Ctrl+K' }, { label: 'Keyboard shortcuts', action: props.onHelp, shortcut: 'Ctrl+Shift+/' }],
+    Edit: [{ label: 'Command palette', action: props.onCommandPalette, shortcut: 'Ctrl+K' }, { label: 'Edit selection with AI', action: () => window.dispatchEvent(new Event('vd:code-selection-edit')), shortcut: 'Ctrl+K in editor' }, { label: 'Keyboard shortcuts', action: props.onHelp, shortcut: 'Ctrl+Shift+/' }],
     View: [
       { label: 'Changes', action: () => props.onSetPanel?.('git'), shortcut: 'Ctrl+E' },
       { label: 'Files', action: () => props.onSetPanel?.('files'), shortcut: 'Ctrl+G' },

@@ -24,6 +24,7 @@ import { toAnthropicContent } from '../../src/lib/vision'
 import { chatLocalModel } from '../localModels'
 import { DEFAULT_AI_REQUEST_TIMEOUT_MS, providerHttpError } from '../aiRequest'
 import { createInlineCompletionService } from '../inlineCompletion'
+import { createSelectionEditService } from '../selectionEdit'
 
 type ChatConfig = {
   provider: string
@@ -329,4 +330,13 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
   })
   ipcMain.handle('ai:inlineComplete', async (event, request) => inlineCompletions.complete(request, event?.sender?.id))
   ipcMain.handle('ai:inlineCancel', async (event, requestId) => ({ success: inlineCompletions.cancel(typeof requestId === 'string' ? requestId : '', event?.sender?.id) }))
+
+  // Ctrl+K selection edits with diff preview (#87): streams to the sender window only.
+  const selectionEdits = createSelectionEditService({
+    loadSettings: () => loadRuntimeSettings(),
+    resolveApiKey: (providerId, apiKey) => resolveProviderApiKey(providerId, apiKey),
+    chatLocal: (prompt, options) => chatLocalModel(prompt, options?.onChunk, { signal: options?.signal, maxTokens: options?.maxTokens }),
+  })
+  ipcMain.handle('ai:selectionEdit', async (event, request) => selectionEdits.start(request, event.sender))
+  ipcMain.handle('ai:selectionEditCancel', async (event, requestId) => ({ success: selectionEdits.cancel(typeof requestId === 'string' ? requestId : '', event?.sender?.id) }))
 }

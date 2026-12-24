@@ -1226,6 +1226,8 @@ export const useStore = create<AppState>((set, get) => ({
     autocompleteEnabled: false,
     inlineSuggestionsEnabled: false,
     inlineSuggestionsAllowRemote: false,
+    selectionEditEnabled: false,
+    selectionEditAllowRemote: false,
     indexingEnabled: false,
     responseEffort: 'medium',
     strictGrounding: false,

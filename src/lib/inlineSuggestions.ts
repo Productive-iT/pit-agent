@@ -63,7 +63,7 @@ export function linePrefixAt(prefix: string): string {
   return index >= 0 ? prefix.slice(index + 1) : prefix
 }
 
-function baseName(filePath: string): string {
+export function baseName(filePath: string): string {
   const normalized = String(filePath || '').replace(/\\/g, '/')
   return normalized.split('/').pop()?.toLowerCase() || ''
 }

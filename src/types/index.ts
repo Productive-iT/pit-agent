@@ -158,6 +158,10 @@ export interface Settings extends DataToolSettings {
   inlineSuggestionsEnabled?: boolean
   /** Second opt-in: allow inline completions to use a non-local provider. Off by default. */
   inlineSuggestionsAllowRemote?: boolean
+  /** Opt-in Ctrl+K edit of the selection or current line with a diff preview. Off by default. */
+  selectionEditEnabled?: boolean
+  /** Second opt-in: allow selection edits to use a non-local provider. Off by default. */
+  selectionEditAllowRemote?: boolean
   indexingEnabled?: boolean
   responseEffort?: 'low' | 'medium' | 'high'
   goal?: string

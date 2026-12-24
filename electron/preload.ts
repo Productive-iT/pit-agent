@@ -210,6 +210,13 @@ contextBridge.exposeInMainWorld('api', {
   aiListModels: (config: { provider: string; apiKey: string; baseUrl: string; modelBudget?: 'cheap' | 'balanced' | 'strong'; preferFreeModels?: boolean }) => invokeWithTimeout('ai:listModels', config),
   aiInlineComplete: (request: { requestId: string; path: string; language: string; prefix: string; suffix: string }) => invokeWithTimeout('ai:inlineComplete', request),
   aiInlineCancel: (requestId: string) => invokeWithTimeout('ai:inlineCancel', requestId),
+  aiSelectionEdit: (request: { path: string; language: string; selection: string; before: string; after: string; instruction: string }) => invokeWithTimeout('ai:selectionEdit', request),
+  aiSelectionEditCancel: (requestId: string) => invokeWithTimeout('ai:selectionEditCancel', requestId),
+  onSelectionEditStream: (cb: (event: { requestId: string; type: 'chunk' | 'done' | 'cancelled' | 'error'; text?: string; error?: string; model?: string }) => void) => {
+    const listener = (_e: unknown, payload: { requestId: string; type: 'chunk' | 'done' | 'cancelled' | 'error'; text?: string; error?: string; model?: string }) => cb(payload)
+    ipcRenderer.on('ai:selectionEditStream', listener)
+    return () => { ipcRenderer.removeListener('ai:selectionEditStream', listener) }
+  },
   onAIStream: (cb: (token: string) => void) => {
     const listener = (_e: unknown, token: string) => cb(token)
     ipcRenderer.on('ai:stream', listener)
@@ -495,6 +502,9 @@ export type ElectronAPI = {
   aiListModels: (config: { provider: string; apiKey: string; baseUrl: string; modelBudget?: 'cheap' | 'balanced' | 'strong'; preferFreeModels?: boolean }) => Promise<string[]>
   aiInlineComplete: (request: { requestId: string; path: string; language: string; prefix: string; suffix: string }) => Promise<{ text: string; cancelled?: boolean; error?: string; model?: string }>
   aiInlineCancel: (requestId: string) => Promise<{ success: boolean }>
+  aiSelectionEdit: (request: { path: string; language: string; selection: string; before: string; after: string; instruction: string }) => Promise<{ requestId: string }>
+  aiSelectionEditCancel: (requestId: string) => Promise<{ success: boolean }>
+  onSelectionEditStream: (cb: (event: { requestId: string; type: 'chunk' | 'done' | 'cancelled' | 'error'; text?: string; error?: string; model?: string }) => void) => () => void
   onAIStream: (cb: (token: string) => void) => () => void
   openPath: (targetPath: string) => Promise<void>
   showItemInFolder: (targetPath: string) => Promise<void>

@@ -266,6 +266,15 @@ Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name`
 - `.env*` files, keys, certificates, SSH and cloud credential folders, and secret or credential files never send inline completion context.
 - In split view, one inline provider serves both panes and all languages.
 
+### Edit selection with AI (#87)
+
+- Settings → Context & Rules → **Indexing** has two opt-ins, both off by default. **Edit selection with AI** (`selectionEditEnabled`) turns on `Ctrl+K` edits in the editor. **Allow non-local selection edit providers** (`selectionEditAllowRemote`) is a second opt-in needed before a hosted provider receives the selected code. Local providers such as Ollama, LM Studio, and llama.cpp work with only **Edit selection with AI**.
+- Put the cursor in the editor, select code (or leave no selection to edit the current line), and press `Ctrl+K`. A prompt bar opens at the selection. With the feature off, or when the editor is not focused, `Ctrl+K` toggles the command palette as before.
+- Type an instruction and press `Enter` or **Generate**. The diff streams into a preview with one card per hunk. Use **Accept hunk** / **Reject hunk** per hunk, or **Accept all** / **Reject all**. `Esc` or **Close** cancels a running generation.
+- Accepted edits apply as one undo stop, so `Ctrl+Z` restores the text before the edit. If the file changed while the diff was generating, the edit is refused and the bar shows `file changed, retry`.
+- Works in both editor panes. Requests run in the main process (`ai:selectionEdit` / `ai:selectionEditCancel`), stream to the sender window only, time out after 60 seconds, and send at most 12,000 characters of selection, 1,500 characters of context before and after, and a 2,000-character instruction. Output is capped at 24,000 characters.
+- `.env*` files, keys, certificates, SSH and cloud credential folders, and secret or credential files never send selection edit context.
+
 ---
 
 ## 6. Terminal
@@ -303,8 +312,9 @@ Undoing the last commit, discarding changes, and generating commit messages are 
 |----------|-------|
 | `Ctrl+P` | Command palette (opens in commands mode; press Tab for the file list) |
 | `Ctrl+Shift+P` | Command palette (commands mode) |
+| `Ctrl+K` | Command palette toggle; with **Edit selection with AI** on and the editor focused, opens the selection edit bar instead |
 
-`Ctrl+P`, `Ctrl+K`, and `Ctrl+Shift+P` all open the palette in commands mode. Press Tab to switch between commands and the file list. A dedicated quick-open mode is tracked in `#84`.
+`Ctrl+K` toggles the palette. In the editor, when **Edit selection with AI** is on, `Ctrl+K` opens the selection edit prompt bar and does not open the palette. Press Tab to switch between commands and the file list.
 
 Commands include panel navigation, toggling the terminal, **New Chat**, and **Go to Chat History**. Use ↑/↓ to move, Enter to run, and Escape to close.
 
@@ -381,6 +391,7 @@ Review the generated CSV before using it for production imports. Ambiguous field
 |----------|--------|
 | `Ctrl+P` | Command palette (Tab switches to the file list) |
 | `Ctrl+Shift+P` | Command palette (commands mode) |
+| `Ctrl+K` | Command palette; with **Edit selection with AI** on and the editor focused, edit selection bar |
 | `Ctrl+S` | Save file |
 | `Ctrl+W` | Close tab |
 | ``Ctrl+` `` | Toggle terminal |
