@@ -9,7 +9,7 @@
  * OpenAI-compatible + Anthropic, with per-key model discovery and per-model fallback.
  */
 import { ipcMain, BrowserWindow } from 'electron'
-import { resolveProviderApiKey } from './settings'
+import { loadRuntimeSettings, resolveProviderApiKey } from './settings'
 import { createHash } from 'crypto'
 import {
   buildModelAttemptList,
@@ -23,6 +23,7 @@ import type { TeamTokenBudget } from '../../src/types'
 import { toAnthropicContent } from '../../src/lib/vision'
 import { chatLocalModel } from '../localModels'
 import { DEFAULT_AI_REQUEST_TIMEOUT_MS, providerHttpError } from '../aiRequest'
+import { createInlineCompletionService } from '../inlineCompletion'
 
 type ChatConfig = {
   provider: string
@@ -319,4 +320,13 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
       return []
     }
   })
+
+  // Inline ghost-text completions (#86): one request per cursor pause, cancellable per request.
+  const inlineCompletions = createInlineCompletionService({
+    loadSettings: () => loadRuntimeSettings(),
+    resolveApiKey: (providerId, apiKey) => resolveProviderApiKey(providerId, apiKey),
+    chatLocal: (prompt, options) => chatLocalModel(prompt, undefined, options),
+  })
+  ipcMain.handle('ai:inlineComplete', async (event, request) => inlineCompletions.complete(request, event?.sender?.id))
+  ipcMain.handle('ai:inlineCancel', async (event, requestId) => ({ success: inlineCompletions.cancel(typeof requestId === 'string' ? requestId : '', event?.sender?.id) }))
 }

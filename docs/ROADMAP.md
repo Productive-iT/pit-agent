@@ -45,7 +45,6 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 
 | Issue | Area | Item |
 |-------|------|------|
-| #86 | Editor | Inline completions (ghost text) |
 | #87 | Editor | `Ctrl+K` edit selection with diff preview |
 | #88 | Agent | Local semantic codebase index |
 | #89 | Chat | `@`-mentions for files, symbols, folders, and git diff |
@@ -53,6 +52,8 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #91 | Chat | Side-by-side model compare |
 | #92 | Workspace | Multi-root workspaces |
 | #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
+
+**Pending merge:** #86 (inline ghost-text completions) is implemented on `feat/inline-ghost-completions-86`, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after its PR merges.
 
 **Pending merge:** #85 (split editor panes) is implemented on `feat/split-editor-panes-85` in PR #115 (https://github.com/Productive-iT/pit-agent/pull/115), commit `04f8012`, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #115 merges.
 

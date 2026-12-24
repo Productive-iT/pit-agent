@@ -93,6 +93,8 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     aiChat: vi.fn(),
     aiCancel: vi.fn().mockResolvedValue({ success: true }),
     aiListModels: vi.fn().mockResolvedValue([]),
+    aiInlineComplete: vi.fn().mockResolvedValue({ text: '' }),
+    aiInlineCancel: vi.fn().mockResolvedValue({ success: true }),
     onAIStream: vi.fn(() => () => {}),
      openPath: vi.fn(),
      showItemInFolder: vi.fn(),

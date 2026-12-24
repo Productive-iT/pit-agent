@@ -154,6 +154,10 @@ export interface Settings extends DataToolSettings {
   setupChecklistDismissed?: boolean
   autoUpdate?: boolean
   autocompleteEnabled?: boolean
+  /** Opt-in inline ghost-text completions in the editor. Off by default. */
+  inlineSuggestionsEnabled?: boolean
+  /** Second opt-in: allow inline completions to use a non-local provider. Off by default. */
+  inlineSuggestionsAllowRemote?: boolean
   indexingEnabled?: boolean
   responseEffort?: 'low' | 'medium' | 'high'
   goal?: string

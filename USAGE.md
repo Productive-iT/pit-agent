@@ -258,6 +258,14 @@ Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name`
 - The focused pane has a colored border. `Ctrl+S`, `Ctrl+W`, editor commands, and the unsaved-changes prompt apply to the focused pane only.
 - **Save all** saves every dirty tab once, as before.
 
+### Inline suggestions (#86)
+
+- Settings → Context & Rules → **Indexing** has two opt-ins, both off by default. **Inline suggestions** (`inlineSuggestionsEnabled`) shows ghost text from the active provider after you pause typing. **Allow non-local inline providers** (`inlineSuggestionsAllowRemote`) is a second opt-in needed before a hosted provider receives editor context. Local providers such as Ollama, LM Studio, and llama.cpp work with only **Inline suggestions**.
+- Press `Tab` to accept the ghost text and `Esc` to hide it.
+- The request runs in the main process, times out after 3 seconds, and is cancelled when you keep typing. At most 4,000 characters before the cursor and 2,000 characters after it are sent.
+- `.env*` files, keys, certificates, SSH and cloud credential folders, and secret or credential files never send inline completion context.
+- In split view, one inline provider serves both panes and all languages.
+
 ---
 
 ## 6. Terminal

@@ -81,3 +81,11 @@ export function getEditorModel(path: string): Monaco.editor.ITextModel | undefin
   }
   return model
 }
+
+/** Reverse lookup: the workspace path for a Monaco model instance. */
+export function getEditorModelPath(model: unknown): string | undefined {
+  for (const [path, entry] of models) {
+    if (entry === model) return path
+  }
+  return undefined
+}

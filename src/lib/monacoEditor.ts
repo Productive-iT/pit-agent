@@ -10,6 +10,8 @@
  * would not work offline). Lazy-loaded by CodeEditor so it stays out of startup.
  */
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api'
+// editor.api alone does not register inline completions, so ghost text stays invisible (#86).
+import 'monaco-editor/esm/vs/editor/contrib/inlineCompletions/browser/inlineCompletions.contribution'
 import { loader } from '@monaco-editor/react'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 
