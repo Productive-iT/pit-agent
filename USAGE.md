@@ -285,6 +285,17 @@ Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name`
 - When the index is enabled and ready, the agent's `repo_search` tool returns semantic top chunks (path, lines, snippet, score) instead of keyword hits. With the toggle off, `repo_search` keeps the existing keyword behavior.
 - IPC: `semanticIndex:status`, `semanticIndex:rebuild`, `semanticIndex:clear`, and `semanticIndex:query`, plus the `semantic-index:status` event. The main process loads settings and refuses rebuild, query, and clear while the feature is off.
 
+### Chat @-mentions (#89)
+
+- Type `@` in the chat composer to open the mention menu. Use Arrow Up/Down (or Tab) to move, Enter to pick, and Esc to close. Items are fuzzy ranked, grouped by kind (Rules, Files, Folders, Documents, Symbols, Git diff, Codebase, Web), and capped at 50 items.
+- Kinds: **Files**, **Folders**, **Documents** (docs such as `.md`), **Rules** (`AGENTS.md`), **Symbols** (definitions from the repository symbol graph), **Git diff** (working tree, staged, and single-file diffs from the existing git handlers), and **Codebase**.
+- **@codebase** appears in the `@` menu only when `semanticIndexEnabled` is on and the local semantic index is ready. It attaches the top 8 semantic chunks for the message text. While the index is off or not built, `@codebase` is hidden.
+- Picked mentions become removable chips above the input. Each chip shows the kind, name, estimated tokens (characters / 4), and a **trimmed** note when the content was shortened to fit the budget. Use the chip × button to remove a mention.
+- **Mention budget**: Settings → Context & Rules → **Rules** → **Mention budget (tokens)** (`mentionBudgetTokens`, default 12,000, range 100–200000). When resolved attachments exceed the budget, the largest trimmable file, document, rules, diff, or codebase chunk is shortened first and its chip shows **trimmed**. If the attachments still do not fit, send is blocked with a clear message and the input is kept.
+- **Folders** attach a tree listing (depth 2, at most 80 entries) and up to 8 top files only, never whole folders or file contents.
+- **Safety**: every mention is resolved in the main process through the workspace path guard (`contextMentions:resolve`). Paths outside the open workspace and excluded files (`.env*`, keys, certificates, `.ssh`/`.aws` and other secret paths) are rejected. Local mentions make no network calls. At most 20 mentions are allowed per message.
+- `@web` stays in the `@` menu and inserts `@web` into the message as before. IPC: `contextMentions:resolve` and `contextMentions:symbols`.
+
 ---
 
 ## 6. Terminal

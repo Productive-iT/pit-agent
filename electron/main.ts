@@ -40,6 +40,7 @@ import { registerDiagnosticsHandlers } from './handlers/diagnostics'
 import { registerLspHandlers } from './handlers/lsp'
 import { registerWorkspaceSearchHandlers } from './handlers/workspaceSearch'
 import { registerSemanticIndexHandlers } from './handlers/semanticIndex'
+import { registerMentionHandlers } from './handlers/mentions'
 import { registerPrerequisiteHandlers } from './handlers/prerequisites'
 import { registerConnectorHandlers } from './handlers/connectors'
 import { registerScheduledTaskHandlers } from './handlers/scheduledTasks'
@@ -507,6 +508,7 @@ app.whenReady().then(async () => {
     return [...providerKeys, ...environmentValues].filter((value): value is string => typeof value === 'string' && value.length >= 8)
   })
   semanticIndexApi = registerSemanticIndexHandlers(() => sharedState.get()?.workspacePath, getRendererWindows)
+  registerMentionHandlers(() => sharedState.get()?.workspacePath)
   registerSettingsHandlers({ onSaved: () => { void semanticIndexApi?.applySettings() } })
   registerConversationHandlers()
   registerWorkspaceStateHandlers(() => sharedState.get()?.workspacePath)

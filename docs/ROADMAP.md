@@ -42,12 +42,12 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #97 | #110 | Queued shared-state replay skips destroyed sender windows and guards trust-rejected sends |
 | #87 | #117 | `Ctrl+K` edit selection with diff preview: opt-in prompt bar at the selection or current line, streamed diff preview with per-hunk and bulk accept/reject, one undo stop per apply, stale-file refusal, and both editor panes |
 | #88 | #118 | Local semantic codebase index: opt-in toggle with size cap and status in Context & Rules, local embedding model only (keyword fallback when missing), ~60-line chunks with overlap, Float32 vectors and manifest under `userData/semantic-index`, 2 s debounced incremental updates, Clear index, and `repo_search` semantic mode |
+| #89 | TBD | Chat `@`-mentions: grouped fuzzy menu for files, folders, documents, rules, symbols, and git diff (working tree/staged/file), removable chips with kind/name/estimated tokens, mention budget (default 12,000 tokens) with trim note then send block, main-process guard rejecting outside-root and excluded files, folder tree + top files only, and `@codebase` only when the semantic index is enabled and ready (top 8 chunks) |
 
 ### Open
 
 | Issue | Area | Item |
 |-------|------|------|
-| #89 | Chat | `@`-mentions for files, symbols, folders, and git diff |
 | #90 | Chat | Folders and pinned conversations |
 | #91 | Chat | Side-by-side model compare |
 | #92 | Workspace | Multi-root workspaces |

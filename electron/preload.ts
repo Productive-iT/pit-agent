@@ -20,6 +20,7 @@ import type { RepoIndexStatus, RepoMcpConfigStatus, SharedAppState, WorkspaceRul
 import type { AgentActivityEvent } from '../src/lib/agentActivity'
 import type { SemanticIndexStatus } from '../src/lib/semanticIndexSettings'
 import type { SemanticIndexHit } from './semanticIndex'
+import type { ContextMentionRequest, ResolveContextMentionsResponse, SymbolMentionCandidate } from '../src/lib/contextMentions'
 
 /** Invoke with a timeout — prevents renderer from hanging if main process stalls */
 function invokeWithTimeout(channel: string, ...args: any[]): Promise<any> {
@@ -151,6 +152,8 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('semantic-index:status', listener)
     return () => { ipcRenderer.removeListener('semantic-index:status', listener) }
   },
+  resolveContextMentions: (payload: { mentions: ContextMentionRequest[]; query?: string }) => invokeWithTimeout('contextMentions:resolve', payload),
+  contextMentionSymbols: () => invokeWithTimeout('contextMentions:symbols'),
   vscodeStatus: (workspace: string) => invokeWithTimeout('vscode:status', workspace),
   vscodeInstallBridge: () => invokeWithTimeout('vscode:installBridge'),
   vscodeOpenWorkspace: (workspace: string) => invokeWithTimeout('vscode:openWorkspace', workspace),
@@ -464,6 +467,8 @@ export type ElectronAPI = {
   semanticIndexClear: () => Promise<{ ok: true; success: true; status: SemanticIndexStatus } | { ok: false; error: string }>
   semanticIndexQuery: (text: string, k?: number) => Promise<{ ok: true; hits: SemanticIndexHit[]; modelId?: string; root: string } | { ok: false; error: string }>
   onSemanticIndexStatus: (cb: (status: SemanticIndexStatus) => void) => () => void
+  resolveContextMentions: (payload: { mentions: ContextMentionRequest[]; query?: string }) => Promise<ResolveContextMentionsResponse>
+  contextMentionSymbols: () => Promise<{ symbols: SymbolMentionCandidate[] }>
   vscodeStatus: (workspace: string) => Promise<VsCodeBridgeStatus | { error: string }>
   vscodeInstallBridge: () => Promise<{ result?: string; error?: string }>
   vscodeOpenWorkspace: (workspace: string) => Promise<{ result?: string; error?: string }>

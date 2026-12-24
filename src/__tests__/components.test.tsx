@@ -561,16 +561,16 @@ describe('chat branching and composer polish', () => {
     await waitFor(() => expect(api.aiChat).toHaveBeenCalledTimes(2))
   })
 
-  it('removes the typed @query after a file pick and shows @web in the @ menu', () => {
+  it('removes the typed @query after a file pick and shows @web in the @ menu', async () => {
     useStore.getState().setWorkspacePath('C:\\work')
     useStore.setState({ allFiles: [{ name: 'app.ts', path: 'C:\\work\\src\\app.ts', isDirectory: false }] })
     render(<AgentChat />)
     const input = screen.getByLabelText('Chat message input')
 
     fireEvent.change(input, { target: { value: 'explain @ap' } })
-    fireEvent.click(screen.getByRole('menuitem', { name: /app\.ts/ }))
-    expect(input).toHaveValue('explain ')
-    expect(screen.getByLabelText('Attached context')).toHaveTextContent('app.ts')
+        fireEvent.click(screen.getAllByRole('menuitem', { name: /app\.ts/ })[0])
+    expect(input).toHaveValue('explain ') 
+    await waitFor(() => expect(screen.getByLabelText('Attached context')).toHaveTextContent('app.ts'))
 
     fireEvent.change(input, { target: { value: '@we' } })
     fireEvent.click(screen.getByRole('menuitem', { name: /@web/ }))

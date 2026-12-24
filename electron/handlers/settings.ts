@@ -20,6 +20,7 @@ import { closeBrowserSessions } from '../browserTool'
 import { normalizeDataToolSettings } from '../../src/lib/dataToolSettings'
 import { normalizeAdvancedSettings } from '../../src/lib/advancedSettings'
 import { normalizeSemanticIndexSettings } from '../../src/lib/semanticIndexSettings'
+import { normalizeMentionSettings } from '../../src/lib/contextMentions'
 import { listLocalOllamaModels, pullSmallOllamaModel } from '../ollamaModels'
 import { normalizeMcpSettings } from '../../src/lib/mcpSettings'
 import { normalizePricingTable } from '../../src/lib/costTable'
@@ -206,6 +207,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     Object.assign(parsed, normalizeDataToolSettings(parsed))
     Object.assign(parsed, normalizeAdvancedSettings(parsed))
     Object.assign(parsed, normalizeSemanticIndexSettings(parsed))
+    Object.assign(parsed, normalizeMentionSettings(parsed))
     parsed.setupChecklistDismissed = parsed.setupChecklistDismissed === true
     parsed.autoUpdate ??= false
     parsed.autoVerifyFix = parsed.autoVerifyFix === true
@@ -244,6 +246,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       ...normalizeDataToolSettings(),
       ...normalizeAdvancedSettings(),
       ...normalizeSemanticIndexSettings({}),
+      ...normalizeMentionSettings({}),
       setupChecklistDismissed: false,
       autoUpdate: false,
       autoVerifyFix: false,
@@ -342,6 +345,7 @@ export function registerSettingsHandlers(deps: { onSaved?: (settings: Record<str
         ...normalizeDataToolSettings(settings),
         ...normalizeAdvancedSettings(settings),
         ...normalizeSemanticIndexSettings(settings),
+        ...normalizeMentionSettings(settings),
         ...normalizePersonaSettings(settings),
         permissionMode: settings.permissionMode === 'ask-all-writes' ? 'always' : settings.permissionMode === 'trusted' ? 'auto' : settings.permissionMode,
         commandAllowlist: Array.isArray(settings.commandAllowlist) ? settings.commandAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
