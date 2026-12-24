@@ -371,6 +371,69 @@ describe('Ctrl+K selection edit with diff preview (#87)', () => {
     expect(window.api.aiSelectionEdit).not.toHaveBeenCalled()
   })
 
+  it('replays stream events that arrive before the invoke reply resolves, in order', async () => {
+    const [editor] = await setupEditor({ selectionEditEnabled: true })
+    let resolveInvoke: ((value: { requestId: string }) => void) | null = null
+    vi.mocked(window.api.aiSelectionEdit).mockImplementation(() => new Promise((resolve) => { resolveInvoke = resolve }))
+    selectRange(editor, { startLineNumber: 1, startColumn: 1, endLineNumber: 3, endColumn: 12 })
+    await openBar(editor)
+    await submitInstruction('rename a and c')
+
+    act(() => { streamListener?.({ requestId: 'req-late', type: 'chunk', text: 'const alpha = 1\n' }) })
+    act(() => { streamListener?.({ requestId: 'req-late', type: 'chunk', text: 'const b = 2\nconst gamma = 3' }) })
+    act(() => { streamListener?.({ requestId: 'req-late', type: 'done', text: 'const alpha = 1\nconst b = 2\nconst gamma = 3' }) })
+    await act(async () => { resolveInvoke?.({ requestId: 'req-late' }) })
+
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Accept hunk' })).toHaveLength(2))
+    const diff = screen.getByTestId('selection-edit-diff').textContent || ''
+    expect(diff).toContain('const alpha = 1')
+    expect(diff).toContain('const gamma = 3')
+    expect(getEditorModel(A)!.getValue()).toBe(CONTENT[A])
+  })
+
+  it('leaves streaming for an excluded path done event that arrives before the invoke reply', async () => {
+    const [editor] = await setupEditor({ selectionEditEnabled: true })
+    let resolveInvoke: ((value: { requestId: string }) => void) | null = null
+    vi.mocked(window.api.aiSelectionEdit).mockImplementation(() => new Promise((resolve) => { resolveInvoke = resolve }))
+    selectRange(editor, { startLineNumber: 1, startColumn: 1, endLineNumber: 3, endColumn: 12 })
+    await openBar(editor)
+    await submitInstruction('rename a')
+    expect(screen.getByText('Generating diff...')).toBeInTheDocument()
+
+    act(() => { streamListener?.({ requestId: 'req-early', type: 'done', text: '' }) })
+    await act(async () => { resolveInvoke?.({ requestId: 'req-early' }) })
+
+    await waitFor(() => expect(screen.queryByTestId('selection-edit-bar')).not.toBeInTheDocument())
+    expect(screen.queryByText('Generating diff...')).not.toBeInTheDocument()
+    expect(getEditorModel(A)!.getValue()).toBe(CONTENT[A])
+    expect(window.api.aiSelectionEditCancel).not.toHaveBeenCalled()
+  })
+
+  it('cancels exactly once and never applies when Escape closes the bar before the invoke reply', async () => {
+    const [editor] = await setupEditor({ selectionEditEnabled: true })
+    let resolveInvoke: ((value: { requestId: string }) => void) | null = null
+    vi.mocked(window.api.aiSelectionEdit).mockImplementation(() => new Promise((resolve) => { resolveInvoke = resolve }))
+    selectRange(editor, { startLineNumber: 1, startColumn: 1, endLineNumber: 3, endColumn: 12 })
+    await openBar(editor)
+    await submitInstruction('rename a')
+    expect(screen.getByText('Generating diff...')).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('selection-edit-bar')).not.toBeInTheDocument()
+    expect(window.api.aiSelectionEditCancel).not.toHaveBeenCalled()
+
+    await act(async () => { resolveInvoke?.({ requestId: 'req-late' }) })
+    await waitFor(() => expect(window.api.aiSelectionEditCancel).toHaveBeenCalledWith('req-late'))
+    expect(window.api.aiSelectionEditCancel).toHaveBeenCalledTimes(1)
+
+    act(() => { streamListener?.({ requestId: 'req-late', type: 'chunk', text: 'const alpha = 1' }) })
+    act(() => { streamListener?.({ requestId: 'req-late', type: 'done', text: 'const alpha = 1\nconst b = 2\nconst c = 3' }) })
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByTestId('selection-edit-bar')).not.toBeInTheDocument()
+    expect(getEditorModel(A)!.getValue()).toBe(CONTENT[A])
+    expect(window.api.aiSelectionEditCancel).toHaveBeenCalledTimes(1)
+  })
+
   it('works in pane 2 for the secondary pane file', async () => {
     const [, secondary] = await setupEditor({ selectionEditEnabled: true }, true)
     selectRange(secondary, { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 12 })

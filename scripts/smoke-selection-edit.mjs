@@ -26,6 +26,7 @@ fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(workspace, { recursive: true })
 const ORIGINAL = 'const a = 1\nconst b = 2\nconst c = 3'
 fs.writeFileSync(path.join(workspace, 'demo.ts'), ORIGINAL)
+fs.writeFileSync(path.join(workspace, '.env'), 'SECRET_KEY=demo\n')
 fs.writeFileSync(path.join(userData, 'recent-workspaces.json'), JSON.stringify({ version: 1, paths: [workspace] }, null, 2))
 
 const electronPath = createRequire(import.meta.url)('electron')
@@ -494,6 +495,36 @@ try {
   assert('(f) non-local provider with remote opt-in off sends 0 mock requests',
     mockRequests.length === beforeF && alertF.includes('Remote providers are off') && stateF?.value === ORIGINAL,
     `requests=${mockRequests.length - beforeF} alert=${JSON.stringify(alertF.slice(0, 80))} value=${JSON.stringify(stateF?.value)}`)
+  await page2.keyboard.press('Escape')
+  await waitForHidden(bar2)
+
+  // (h) Excluded file (.env). The file tree hides dotfiles, so open it through the QA
+  //     shared-state hook. Ctrl+K sends 0 requests and the bar leaves streaming (no hang).
+  const envPath = path.join(workspace, '.env')
+  const envOpened = await page2.evaluate((p) => window.api.qaSetDirtyState(p, 'SECRET_KEY=demo\n'), envPath)
+  assert('(h) setup: .env opens in the editor', envOpened?.success === true, `success=${envOpened?.success}`)
+  await pollEditor(page2, 'Editor pane 1', '.env', (editor) => editor.value.includes('SECRET_KEY'), 10_000)
+  const beforeH = mockRequests.length
+  await selectLines(page2, 'Editor pane 1', '.env', { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 16 })
+  await page2.keyboard.press('Control+k')
+  const barH = page2.locator('[aria-label="Editor pane 1"] [data-testid="selection-edit-bar"]')
+  await barH.waitFor({ state: 'visible', timeout: 8000 })
+  await barH.getByLabel('Selection edit instruction').fill('rename secret')
+  await page2.keyboard.press('Enter')
+  let hLeftStreaming = false
+  let hBarText = ''
+  const hDeadline = Date.now() + 5000
+  while (Date.now() < hDeadline) {
+    const visible = await barH.isVisible().catch(() => false)
+    if (!visible) { hLeftStreaming = true; hBarText = 'bar closed'; break }
+    const text = await barH.innerText().catch(() => '')
+    if (!text.includes('Generating diff...')) { hLeftStreaming = true; hBarText = text; break }
+    await sleep(50)
+  }
+  const afterH = await currentEditor(page2, 'Editor pane 1', '.env')
+  assert('(h) excluded .env file: Ctrl+K sends 0 requests and the bar does not hang',
+    hLeftStreaming && mockRequests.length === beforeH && afterH?.value.includes('SECRET_KEY') === true,
+    `leftStreaming=${hLeftStreaming} requests=${mockRequests.length - beforeH} bar=${JSON.stringify(hBarText.slice(0, 100))}`)
 
   await stopApp(app2)
   app2 = null

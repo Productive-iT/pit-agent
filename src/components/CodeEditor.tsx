@@ -128,6 +128,14 @@ type ClosePrompt = {
   resolveDelete?: (choice: 'keep' | 'close') => void
 }
 
+type SelectionEditStreamPayload = {
+  requestId: string
+  type: 'chunk' | 'done' | 'cancelled' | 'error'
+  text?: string
+  error?: string
+  model?: string
+}
+
 type SelectionEditSession = {
   stage: 'prompt' | 'streaming' | 'preview'
   instruction: string
@@ -178,6 +186,9 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
   const [saveAllStatus, setSaveAllStatus] = useState<string | null>(null)
   const [selectionEdit, setSelectionEdit] = useState<SelectionEditSession | null>(null)
   const selectionEditRequestRef = useRef<string | null>(null)
+  const selectionEditPendingRef = useRef(false)
+  const selectionEditTokenRef = useRef(0)
+  const selectionEditBufferRef = useRef<SelectionEditStreamPayload[]>([])
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null)
   const completionProviderRef = useRef<Monaco.IDisposable | null>(null)
   const completionWordsRef = useRef<string[]>([])
@@ -592,6 +603,9 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
         left = Math.max(4, Math.min(pos.left, 320))
       }
     } catch { /* keep the fallback anchor */ }
+    selectionEditTokenRef.current += 1
+    selectionEditPendingRef.current = false
+    selectionEditBufferRef.current = []
     selectionEditRequestRef.current = null
     setSelectionEdit({
       stage: 'prompt',
@@ -619,9 +633,41 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
 
   const closeSelectionEdit = useCallback(() => {
     const requestId = selectionEditRequestRef.current
+    selectionEditTokenRef.current += 1
+    selectionEditPendingRef.current = false
+    selectionEditBufferRef.current = []
     selectionEditRequestRef.current = null
     if (requestId) { void window.api.aiSelectionEditCancel?.(requestId) }
     setSelectionEdit(null)
+  }, [])
+
+  const applySelectionEditStreamEvent = useCallback((event: SelectionEditStreamPayload) => {
+    if (!event?.requestId) return
+    const requestId = event.requestId
+    if (event.type === 'done' || event.type === 'error' || event.type === 'cancelled') {
+      if (selectionEditRequestRef.current === requestId) selectionEditRequestRef.current = null
+    }
+    setSelectionEdit((current) => {
+      if (!current || current.requestId !== requestId) return current
+      if (event.type === 'chunk') {
+        const raw = current.raw + String(event.text || '')
+        const proposed = cleanSelectionEditText(raw)
+        return { ...current, raw, proposed, hunks: buildInlineEditHunks(current.before, proposed) }
+      }
+      if (event.type === 'done') {
+        const finalRaw = typeof event.text === 'string' && event.text.length > 0 ? event.text : current.raw
+        if (!String(finalRaw || '').trim()) return null
+        const proposed = cleanSelectionEditText(finalRaw)
+        return { ...current, stage: 'preview', requestId: null, raw: finalRaw, proposed, hunks: buildInlineEditHunks(current.before, proposed), error: '' }
+      }
+      if (event.type === 'error') {
+        return { ...current, stage: 'preview', requestId: null, error: (event.error || 'Selection edit failed.').slice(0, 300) }
+      }
+      if (event.type === 'cancelled') {
+        return null
+      }
+      return current
+    })
   }, [])
 
   const startSelectionEditRequest = useCallback(async (session: SelectionEditSession) => {
@@ -640,6 +686,11 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
       setSelectionEdit((current) => current ? { ...current, stage: 'prompt', error: 'Selection edits are not available for this file.' } : current)
       return
     }
+    const token = selectionEditTokenRef.current + 1
+    selectionEditTokenRef.current = token
+    selectionEditPendingRef.current = true
+    selectionEditBufferRef.current = []
+    selectionEditRequestRef.current = null
     setSelectionEdit({ ...session, stage: 'streaming', requestId: null, raw: '', proposed: session.before, hunks: [], error: '', stale: false })
     try {
       const result = await window.api.aiSelectionEdit({
@@ -651,18 +702,32 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
         instruction: session.instruction.trim(),
       })
       const requestId = String(result?.requestId || '')
+      if (token !== selectionEditTokenRef.current) {
+        // The bar closed or a new session started before the reply arrived: cancel and drop it.
+        if (requestId) { void window.api.aiSelectionEditCancel?.(requestId) }
+        return
+      }
       if (!requestId) {
+        selectionEditPendingRef.current = false
+        selectionEditBufferRef.current = []
         setSelectionEdit((current) => current && current.stage === 'streaming' ? { ...current, stage: 'prompt', error: 'Selection edit did not start.' } : current)
         return
       }
       selectionEditRequestRef.current = requestId
+      selectionEditPendingRef.current = false
       setSelectionEdit((current) => current && current.stage === 'streaming' ? { ...current, requestId } : current)
+      const buffered = selectionEditBufferRef.current
+      selectionEditBufferRef.current = []
+      for (const event of buffered) applySelectionEditStreamEvent(event)
     } catch (error) {
+      if (token !== selectionEditTokenRef.current) return
+      selectionEditPendingRef.current = false
+      selectionEditBufferRef.current = []
       setSelectionEdit((current) => current && current.stage === 'streaming'
         ? { ...current, stage: 'prompt', error: (error instanceof Error ? error.message : 'Selection edit failed.').slice(0, 300) }
         : current)
     }
-  }, [])
+  }, [applySelectionEditStreamEvent])
 
   const applySelectionEditText = useCallback((session: SelectionEditSession, text: string): boolean => {
     const model = editorRef.current?.getModel?.() as any
@@ -756,33 +821,18 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
   useEffect(() => {
     const unsubscribe = window.api.onSelectionEditStream?.((event) => {
       if (!event?.requestId) return
-      setSelectionEdit((current) => {
-        if (!current || current.requestId !== event.requestId) return current
-        if (event.type === 'chunk') {
-          const raw = current.raw + String(event.text || '')
-          const proposed = cleanSelectionEditText(raw)
-          return { ...current, raw, proposed, hunks: buildInlineEditHunks(current.before, proposed) }
-        }
-        if (event.type === 'done') {
-          selectionEditRequestRef.current = null
-          const finalRaw = typeof event.text === 'string' && event.text.length > 0 ? event.text : current.raw
-          if (!String(finalRaw || '').trim()) return null
-          const proposed = cleanSelectionEditText(finalRaw)
-          return { ...current, stage: 'preview', requestId: null, raw: finalRaw, proposed, hunks: buildInlineEditHunks(current.before, proposed), error: '' }
-        }
-        if (event.type === 'error') {
-          selectionEditRequestRef.current = null
-          return { ...current, stage: 'preview', requestId: null, error: (event.error || 'Selection edit failed.').slice(0, 300) }
-        }
-        if (event.type === 'cancelled') {
-          selectionEditRequestRef.current = null
-          return null
-        }
-        return current
-      })
+      const knownId = selectionEditRequestRef.current
+      if (knownId === null && selectionEditPendingRef.current) {
+        // Events can arrive before the invoke reply sets the requestId: hold them and replay in order.
+        const buffer = selectionEditBufferRef.current
+        if (buffer.length < 500) buffer.push(event)
+        return
+      }
+      if (knownId !== event.requestId) return
+      applySelectionEditStreamEvent(event)
     })
     return () => { unsubscribe?.() }
-  }, [])
+  }, [applySelectionEditStreamEvent])
 
   const selectionEditOpen = selectionEdit !== null
 
@@ -806,6 +856,9 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
 
   useEffect(() => () => {
     const requestId = selectionEditRequestRef.current
+    selectionEditTokenRef.current += 1
+    selectionEditPendingRef.current = false
+    selectionEditBufferRef.current = []
     selectionEditRequestRef.current = null
     if (requestId) { void window.api.aiSelectionEditCancel?.(requestId) }
   }, [])

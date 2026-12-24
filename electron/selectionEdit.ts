@@ -60,28 +60,32 @@ async function readSse(
   const decoder = new TextDecoder()
   let buffer = ''
   let full = ''
+  const handleLine = (line: string) => {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) return
+    const data = trimmed.slice(5).trim()
+    if (!data || data === '[DONE]') return
+    try {
+      const token = extract(JSON.parse(data))
+      if (token) {
+        full += token
+        onToken(token)
+      }
+    } catch {
+      // The provider can split JSON across reads; keep the rest for the next chunk.
+    }
+  }
   while (true) {
     const { done, value } = await reader.read()
     if (done) break
     buffer += decoder.decode(value, { stream: true })
     const lines = buffer.split('\n')
     buffer = lines.pop() || ''
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (!trimmed.startsWith('data:')) continue
-      const data = trimmed.slice(5).trim()
-      if (!data || data === '[DONE]') continue
-      try {
-        const token = extract(JSON.parse(data))
-        if (token) {
-          full += token
-          onToken(token)
-        }
-      } catch {
-        // The provider can split JSON across reads; keep the rest for the next chunk.
-      }
-    }
+    for (const line of lines) handleLine(line)
   }
+  // The stream can end without a trailing newline; process the last line once.
+  buffer += decoder.decode()
+  if (buffer.trim()) handleLine(buffer)
   return full
 }
 
@@ -210,6 +214,7 @@ export function createSelectionEditService(deps: SelectionEditDeps) {
       return false
     }
     try {
+      if (finishAborted()) return
       if (isInlineCompletionExcludedPath(input.path)) {
         emit(sender, { requestId, type: 'done', text: '' })
         return
@@ -298,7 +303,12 @@ export function createSelectionEditService(deps: SelectionEditDeps) {
       controller.abort()
     }, timeoutMs)
     const input = sanitizeSelectionEditRequest(rawRequest)
-    void run(requestId, key, input, sender, controller, state).finally(() => {
+    // Defer run() so the invoke reply with requestId reaches the renderer before any stream event.
+    void (async () => {
+      await Promise.resolve()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await run(requestId, key, input, sender, controller, state)
+    })().finally(() => {
       clearTimeout(timer)
       if (controllers.get(key) === controller) controllers.delete(key)
     })

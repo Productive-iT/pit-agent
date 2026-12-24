@@ -150,6 +150,46 @@ describe('main-process selection edit service (#87)', () => {
     expect(events).toEqual([{ channel: SELECTION_EDIT_STREAM_CHANNEL, requestId: 'req-1', type: 'done', text: '' }])
   })
 
+  it('defers run so an excluded path emits done only after start returns the requestId', async () => {
+    const fetchImpl = sseFetch(['never'])
+    const { sender, events } = makeSender()
+    const svc = service({ fetchImpl: fetchImpl as any })
+    const { requestId } = svc.start({ ...request, path: 'C:/workspace/.env' }, sender)
+    expect(requestId).toBe('req-1')
+    expect(events).toHaveLength(0)
+    await waitFor(() => events.length > 0)
+    expect(events).toEqual([{ channel: SELECTION_EDIT_STREAM_CHANNEL, requestId: 'req-1', type: 'done', text: '' }])
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('processes a final SSE data line that has no trailing newline', async () => {
+    const encoder = new TextEncoder()
+    const fetchImpl = vi.fn(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const first = `data: ${JSON.stringify({ choices: [{ delta: { content: 'first ' } }] })}\n\n`
+          const last = `data: ${JSON.stringify({ choices: [{ delta: { content: 'last' } }] })}`
+          controller.enqueue(encoder.encode(first + last))
+          controller.close()
+        },
+      })
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name: string) => name.toLowerCase() === 'content-type' ? 'text/event-stream' : null },
+        body,
+        text: async () => '',
+        json: async () => ({}),
+      } as any
+    })
+    const { sender, events } = makeSender()
+    const svc = service({ fetchImpl: fetchImpl as any })
+    svc.start(request, sender)
+    await waitFor(() => events.some((event) => event.type === 'done'))
+    expect(events.filter((event) => event.type === 'chunk').map((event) => (event as any).text)).toEqual(['first ', 'last'])
+    expect(events[events.length - 1]).toMatchObject({ type: 'done', text: 'first last' })
+  })
+
   it('aborts the in-flight request on cancel scoped by sender', async () => {
     let capturedSignal: AbortSignal | null = null
     const fetchImpl = vi.fn((_url: string, init: any) => new Promise((_resolve, reject) => {
