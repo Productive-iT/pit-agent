@@ -4,6 +4,8 @@ export function normalizeAdvancedSettings(settings: Record<string, unknown> = {}
     autocompleteEnabled: settings.autocompleteEnabled === true,
     inlineSuggestionsEnabled: settings.inlineSuggestionsEnabled === true,
     inlineSuggestionsAllowRemote: settings.inlineSuggestionsAllowRemote === true,
+    selectionEditEnabled: settings.selectionEditEnabled === true,
+    selectionEditAllowRemote: settings.selectionEditAllowRemote === true,
     indexingEnabled: settings.indexingEnabled === true,
     telemetryEnabled: settings.telemetryEnabled === true,
     updateChannel: settings.updateChannel === 'beta' ? 'beta' as const : 'stable' as const,

@@ -27,6 +27,14 @@ import {
   type WorkspaceReference,
 } from '../lib/editorIntelligence'
 import { buildInlineEditHunks, rejectInlineEditHunk, summarizeInlineEdit, type InlineEditHunk } from '../lib/inlineEdits'
+import {
+  activeSelectionEditProvider,
+  canRequestSelectionEdit,
+  cleanSelectionEditText,
+  resolveSelectionTarget,
+  selectionEditContext,
+  type SelectionRange,
+} from '../lib/selectionEdit'
 import { completionWords, filterCompletionWords } from '../lib/editorCompletions'
 import { resolveThemeMode } from '../lib/theme'
 import { attachDialogFocus } from '../lib/dialogFocus'
@@ -120,6 +128,36 @@ type ClosePrompt = {
   resolveDelete?: (choice: 'keep' | 'close') => void
 }
 
+type SelectionEditStreamPayload = {
+  requestId: string
+  type: 'chunk' | 'done' | 'cancelled' | 'error'
+  text?: string
+  error?: string
+  model?: string
+}
+
+type SelectionEditSession = {
+  stage: 'prompt' | 'streaming' | 'preview'
+  instruction: string
+  mode: 'selection' | 'line'
+  range: SelectionRange
+  before: string
+  contextBefore: string
+  contextAfter: string
+  path: string
+  language: string
+  versionId: number
+  originalContent: string
+  requestId: string | null
+  raw: string
+  proposed: string
+  hunks: InlineEditHunk[]
+  error: string
+  stale: boolean
+  top: number
+  left: number
+}
+
 type CodeEditorProps = { pane?: 'primary' | 'secondary' }
 
 export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
@@ -146,6 +184,11 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
   const [dismissedInlineHunks, setDismissedInlineHunks] = useState<Set<string>>(() => new Set())
   const [closePrompt, setClosePrompt] = useState<ClosePrompt | null>(null)
   const [saveAllStatus, setSaveAllStatus] = useState<string | null>(null)
+  const [selectionEdit, setSelectionEdit] = useState<SelectionEditSession | null>(null)
+  const selectionEditRequestRef = useRef<string | null>(null)
+  const selectionEditPendingRef = useRef(false)
+  const selectionEditTokenRef = useRef(0)
+  const selectionEditBufferRef = useRef<SelectionEditStreamPayload[]>([])
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null)
   const completionProviderRef = useRef<Monaco.IDisposable | null>(null)
   const completionWordsRef = useRef<string[]>([])
@@ -540,6 +583,295 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
     addTerminalEntry({ id: Date.now().toString(), type: 'success', content: `Rejected inline edit hunk in buffer: ${selectedFile}:${hunk.newStart}`, timestamp: Date.now() })
   }, [addTerminalEntry, applyTabEdit, editorContent, inlineEditHunks, latestInlineEdit, removeFileEdit, selectedFile])
 
+  const openSelectionEditBar = useCallback((): boolean => {
+    if (useStore.getState().settings.selectionEditEnabled !== true) return false
+    const editor = editorRef.current
+    const model = editor?.getModel?.()
+    if (!editor || !model || !selectedFile) return false
+    const target = resolveSelectionTarget(model as any, (editor.getSelection?.() ?? null) as SelectionRange | null)
+    if (!target) return false
+    const context = selectionEditContext(model as any, target.range)
+    let top = 8
+    let left = 8
+    try {
+      const pos = editor.getScrolledVisiblePosition?.({
+        lineNumber: target.range.startLineNumber,
+        column: target.range.startColumn,
+      } as any)
+      if (pos && Number.isFinite(pos.top) && Number.isFinite(pos.left)) {
+        top = Math.max(4, Math.min(pos.top + 18, 500))
+        left = Math.max(4, Math.min(pos.left, 320))
+      }
+    } catch { /* keep the fallback anchor */ }
+    selectionEditTokenRef.current += 1
+    selectionEditPendingRef.current = false
+    selectionEditBufferRef.current = []
+    selectionEditRequestRef.current = null
+    setSelectionEdit({
+      stage: 'prompt',
+      instruction: '',
+      mode: target.mode,
+      range: target.range,
+      before: target.text,
+      contextBefore: context.before,
+      contextAfter: context.after,
+      path: selectedFile,
+      language,
+      versionId: Number(model.getAlternativeVersionId?.() ?? 0),
+      originalContent: String(model.getValue?.() ?? ''),
+      requestId: null,
+      raw: '',
+      proposed: target.text,
+      hunks: [],
+      error: '',
+      stale: false,
+      top,
+      left,
+    })
+    return true
+  }, [language, selectedFile])
+
+  const closeSelectionEdit = useCallback(() => {
+    const requestId = selectionEditRequestRef.current
+    selectionEditTokenRef.current += 1
+    selectionEditPendingRef.current = false
+    selectionEditBufferRef.current = []
+    selectionEditRequestRef.current = null
+    if (requestId) { void window.api.aiSelectionEditCancel?.(requestId) }
+    setSelectionEdit(null)
+  }, [])
+
+  const applySelectionEditStreamEvent = useCallback((event: SelectionEditStreamPayload) => {
+    if (!event?.requestId) return
+    const requestId = event.requestId
+    if (event.type === 'done' || event.type === 'error' || event.type === 'cancelled') {
+      if (selectionEditRequestRef.current === requestId) selectionEditRequestRef.current = null
+    }
+    setSelectionEdit((current) => {
+      if (!current || current.requestId !== requestId) return current
+      if (event.type === 'chunk') {
+        const raw = current.raw + String(event.text || '')
+        const proposed = cleanSelectionEditText(raw)
+        return { ...current, raw, proposed, hunks: buildInlineEditHunks(current.before, proposed) }
+      }
+      if (event.type === 'done') {
+        const finalRaw = typeof event.text === 'string' && event.text.length > 0 ? event.text : current.raw
+        if (!String(finalRaw || '').trim()) return null
+        const proposed = cleanSelectionEditText(finalRaw)
+        return { ...current, stage: 'preview', requestId: null, raw: finalRaw, proposed, hunks: buildInlineEditHunks(current.before, proposed), error: '' }
+      }
+      if (event.type === 'error') {
+        return { ...current, stage: 'preview', requestId: null, error: (event.error || 'Selection edit failed.').slice(0, 300) }
+      }
+      if (event.type === 'cancelled') {
+        return null
+      }
+      return current
+    })
+  }, [])
+
+  const startSelectionEditRequest = useCallback(async (session: SelectionEditSession) => {
+    const settings = useStore.getState().settings
+    const gate = activeSelectionEditProvider(settings)
+    if (!gate.ok) {
+      const error = gate.reason === 'remote-not-allowed'
+        ? 'Remote providers are off. Turn on "Allow non-local selection edit providers" in Settings.'
+        : gate.reason === 'no-provider'
+          ? 'Select a model provider first.'
+          : 'Selection edit is off.'
+      setSelectionEdit((current) => current ? { ...current, stage: 'prompt', error } : current)
+      return
+    }
+    if (!canRequestSelectionEdit(settings, session.path)) {
+      setSelectionEdit((current) => current ? { ...current, stage: 'prompt', error: 'Selection edits are not available for this file.' } : current)
+      return
+    }
+    const token = selectionEditTokenRef.current + 1
+    selectionEditTokenRef.current = token
+    selectionEditPendingRef.current = true
+    selectionEditBufferRef.current = []
+    selectionEditRequestRef.current = null
+    setSelectionEdit({ ...session, stage: 'streaming', requestId: null, raw: '', proposed: session.before, hunks: [], error: '', stale: false })
+    try {
+      const result = await window.api.aiSelectionEdit({
+        path: session.path,
+        language: session.language,
+        selection: session.before,
+        before: session.contextBefore,
+        after: session.contextAfter,
+        instruction: session.instruction.trim(),
+      })
+      const requestId = String(result?.requestId || '')
+      if (token !== selectionEditTokenRef.current) {
+        // The bar closed or a new session started before the reply arrived: cancel and drop it.
+        if (requestId) { void window.api.aiSelectionEditCancel?.(requestId) }
+        return
+      }
+      if (!requestId) {
+        selectionEditPendingRef.current = false
+        selectionEditBufferRef.current = []
+        setSelectionEdit((current) => current && current.stage === 'streaming' ? { ...current, stage: 'prompt', error: 'Selection edit did not start.' } : current)
+        return
+      }
+      selectionEditRequestRef.current = requestId
+      selectionEditPendingRef.current = false
+      setSelectionEdit((current) => current && current.stage === 'streaming' ? { ...current, requestId } : current)
+      const buffered = selectionEditBufferRef.current
+      selectionEditBufferRef.current = []
+      for (const event of buffered) applySelectionEditStreamEvent(event)
+    } catch (error) {
+      if (token !== selectionEditTokenRef.current) return
+      selectionEditPendingRef.current = false
+      selectionEditBufferRef.current = []
+      setSelectionEdit((current) => current && current.stage === 'streaming'
+        ? { ...current, stage: 'prompt', error: (error instanceof Error ? error.message : 'Selection edit failed.').slice(0, 300) }
+        : current)
+    }
+  }, [applySelectionEditStreamEvent])
+
+  const applySelectionEditText = useCallback((session: SelectionEditSession, text: string): boolean => {
+    const model = editorRef.current?.getModel?.() as any
+    const stale = !model
+      || selectedFile !== session.path
+      || (typeof model.getValue === 'function' && String(model.getValue()) !== session.originalContent)
+      || (typeof model.getAlternativeVersionId === 'function' && Number(model.getAlternativeVersionId()) !== session.versionId)
+      || (typeof model.getValueInRange === 'function' && String(model.getValueInRange(session.range)) !== session.before)
+    if (stale) {
+      setSelectionEdit((current) => current && current.path === session.path
+        ? { ...current, stale: true, error: 'file changed, retry' }
+        : current)
+      return false
+    }
+    if (text === session.before) {
+      selectionEditRequestRef.current = null
+      setSelectionEdit(null)
+      return true
+    }
+    // One edit operation inside one undo stop: Ctrl+Z restores the pre-edit text.
+    if (typeof model.pushStackElement === 'function') model.pushStackElement()
+    if (typeof model.pushEditOperations === 'function') {
+      model.pushEditOperations([], [{ range: session.range, text, forceMoveMarkers: true }], () => null)
+    } else {
+      model.setValue?.(text)
+    }
+    if (typeof model.pushStackElement === 'function') model.pushStackElement()
+    applyTabEdit(session.path, String(model.getValue?.() ?? text))
+    ensureSelectedDirty(session.path)
+    selectionEditRequestRef.current = null
+    setSelectionEdit(null)
+    return true
+  }, [applyTabEdit, ensureSelectedDirty, selectedFile])
+
+  const acceptSelectionEditHunk = useCallback((hunk: InlineEditHunk) => {
+    if (!selectionEdit || selectionEdit.stage !== 'preview') return
+    const remaining = selectionEdit.hunks.filter((item) => item.id !== hunk.id)
+    if (remaining.length === 0) {
+      applySelectionEditText(selectionEdit, selectionEdit.proposed)
+      return
+    }
+    setSelectionEdit({ ...selectionEdit, hunks: remaining })
+  }, [applySelectionEditText, selectionEdit])
+
+  const rejectSelectionEditHunk = useCallback((hunk: InlineEditHunk) => {
+    if (!selectionEdit || selectionEdit.stage !== 'preview') return
+    const proposed = rejectInlineEditHunk(selectionEdit.proposed, hunk)
+    const remaining = selectionEdit.hunks.filter((item) => item.id !== hunk.id)
+    if (remaining.length === 0) {
+      applySelectionEditText(selectionEdit, proposed)
+      return
+    }
+    setSelectionEdit({ ...selectionEdit, proposed, hunks: remaining })
+  }, [applySelectionEditText, selectionEdit])
+
+  const acceptAllSelectionEditHunks = useCallback(() => {
+    if (!selectionEdit || selectionEdit.stage !== 'preview') return
+    applySelectionEditText(selectionEdit, selectionEdit.proposed)
+  }, [applySelectionEditText, selectionEdit])
+
+  const retrySelectionEdit = useCallback(() => {
+    if (!selectionEdit || !selectedFile) return
+    const editor = editorRef.current
+    const model = editor?.getModel?.()
+    if (!editor || !model) return
+    const target = resolveSelectionTarget(model as any, (editor.getSelection?.() ?? null) as SelectionRange | null)
+    if (!target) return
+    const context = selectionEditContext(model as any, target.range)
+    const fresh: SelectionEditSession = {
+      ...selectionEdit,
+      stage: 'prompt',
+      mode: target.mode,
+      range: target.range,
+      before: target.text,
+      contextBefore: context.before,
+      contextAfter: context.after,
+      path: selectedFile,
+      language,
+      versionId: Number(model.getAlternativeVersionId?.() ?? 0),
+      originalContent: String(model.getValue?.() ?? ''),
+      requestId: null,
+      raw: '',
+      proposed: target.text,
+      hunks: [],
+      error: '',
+      stale: false,
+    }
+    void startSelectionEditRequest(fresh)
+  }, [language, selectedFile, selectionEdit, startSelectionEditRequest])
+
+  useEffect(() => {
+    const unsubscribe = window.api.onSelectionEditStream?.((event) => {
+      if (!event?.requestId) return
+      const knownId = selectionEditRequestRef.current
+      if (knownId === null && selectionEditPendingRef.current) {
+        // Events can arrive before the invoke reply sets the requestId: hold them and replay in order.
+        const buffer = selectionEditBufferRef.current
+        if (buffer.length < 500) buffer.push(event)
+        return
+      }
+      if (knownId !== event.requestId) return
+      applySelectionEditStreamEvent(event)
+    })
+    return () => { unsubscribe?.() }
+  }, [applySelectionEditStreamEvent])
+
+  const selectionEditOpen = selectionEdit !== null
+
+  useEffect(() => {
+    if (!selectionEditOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      closeSelectionEdit()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [closeSelectionEdit, selectionEditOpen])
+
+  useEffect(() => {
+    if (!selectionEdit) return
+    if (selectionEdit.path === selectedFile) return
+    closeSelectionEdit()
+  }, [closeSelectionEdit, selectedFile, selectionEdit])
+
+  useEffect(() => () => {
+    const requestId = selectionEditRequestRef.current
+    selectionEditTokenRef.current += 1
+    selectionEditPendingRef.current = false
+    selectionEditBufferRef.current = []
+    selectionEditRequestRef.current = null
+    if (requestId) { void window.api.aiSelectionEditCancel?.(requestId) }
+  }, [])
+
+  useEffect(() => {
+    const onSelectionEditCommand = () => {
+      if (useStore.getState().activePane !== pane) return
+      openSelectionEditBar()
+    }
+    window.addEventListener('vd:code-selection-edit', onSelectionEditCommand)
+    return () => window.removeEventListener('vd:code-selection-edit', onSelectionEditCommand)
+  }, [openSelectionEditBar, pane])
+
   useEffect(() => {
     let cancelled = false
     if (pane !== 'primary') return
@@ -693,6 +1025,18 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
       aria-label={pane === 'primary' ? 'Editor pane 1' : 'Editor pane 2'}
       onMouseDownCapture={() => focusPane(pane)}
       onFocusCapture={() => focusPane(pane)}
+      onKeyDownCapture={(event) => {
+        // Ctrl+K with editor focus and Edit selection with AI on: open the prompt bar, not the palette.
+        if (event.defaultPrevented) return
+        if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+        if (event.key.toLowerCase() !== 'k') return
+        if (useStore.getState().settings.selectionEditEnabled !== true) return
+        if (editorRef.current?.hasTextFocus?.() !== true) return
+        event.preventDefault()
+        event.stopPropagation()
+        focusPane(pane)
+        openSelectionEditBar()
+      }}
       onDragOver={(event) => { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move' }}
       onDrop={handleDrop}
       style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
@@ -985,6 +1329,112 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
       )}
 
       {/* Monaco Editor (lazy-loaded) */}
+      <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      {selectionEdit && (
+        <div
+          data-testid="selection-edit-bar"
+          role="dialog"
+          aria-label="Selection edit"
+          style={{
+            position: 'absolute',
+            top: selectionEdit.top,
+            left: selectionEdit.left,
+            right: 10,
+            zIndex: 25,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+            padding: 8,
+            borderRadius: 8,
+            border: '1px solid var(--accent-border)',
+            background: 'var(--bg-secondary)',
+            boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+            maxHeight: '70%',
+            overflow: 'auto',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              {selectionEdit.mode === 'selection'
+                ? `Edit selection (${selectionEdit.range.startLineNumber === selectionEdit.range.endLineNumber ? `line ${selectionEdit.range.startLineNumber}` : `lines ${selectionEdit.range.startLineNumber}-${selectionEdit.range.endLineNumber}`})`
+                : `No selection: editing current line (line ${selectionEdit.range.startLineNumber})`}
+            </span>
+            <button type="button" className="btn btn-sm" aria-label="Close selection edit" onClick={closeSelectionEdit}>Close</button>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input
+              aria-label="Selection edit instruction"
+              placeholder="Describe the edit..."
+              value={selectionEdit.instruction}
+              disabled={selectionEdit.stage === 'streaming'}
+              autoFocus
+              onChange={(event) => {
+                const value = event.target.value
+                setSelectionEdit((current) => current ? { ...current, instruction: value, error: '' } : current)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSelectionEdit(); return }
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  if (selectionEdit.stage === 'prompt' && selectionEdit.instruction.trim()) void startSelectionEditRequest(selectionEdit)
+                }
+              }}
+              style={{ flex: 1, minWidth: 0, padding: '5px 8px', borderRadius: 5, border: '1px solid var(--border)', background: 'var(--bg-primary)', color: 'var(--text-primary)', fontSize: 12 }}
+            />
+            {selectionEdit.stage === 'prompt' && (
+              <button type="button" className="btn btn-sm btn-primary" disabled={!selectionEdit.instruction.trim()} onClick={() => { void startSelectionEditRequest(selectionEdit) }}>Generate</button>
+            )}
+            {selectionEdit.stage === 'streaming' && (
+              <button type="button" className="btn btn-sm" onClick={closeSelectionEdit}>Cancel</button>
+            )}
+          </div>
+          {selectionEdit.error && (
+            <div role="alert" style={{ fontSize: 12, color: selectionEdit.stale ? 'var(--warning)' : 'var(--error)', display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span>{selectionEdit.error}</span>
+              {selectionEdit.stale && <button type="button" className="btn btn-sm" onClick={retrySelectionEdit}>Retry</button>}
+            </div>
+          )}
+          {selectionEdit.stage !== 'prompt' && (
+            <div data-testid="selection-edit-diff" style={{ display: 'grid', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  {selectionEdit.stage === 'streaming'
+                    ? 'Generating diff...'
+                    : `${selectionEdit.hunks.length} hunk(s) remaining`}
+                </span>
+                {selectionEdit.stage === 'preview' && (
+                  <span style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" className="btn btn-sm btn-success" disabled={selectionEdit.stale || selectionEdit.hunks.length === 0} onClick={acceptAllSelectionEditHunks}>Accept all</button>
+                    <button type="button" className="btn btn-sm" onClick={closeSelectionEdit}>Reject all</button>
+                  </span>
+                )}
+              </div>
+              {selectionEdit.hunks.map((hunk) => (
+                <div key={hunk.id} style={{ border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-primary)', overflow: 'hidden' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', padding: '4px 7px', borderBottom: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      Lines {hunk.newEnd >= hunk.newStart ? `${hunk.newStart}-${hunk.newEnd}` : `${hunk.newStart}`}
+                    </span>
+                    {selectionEdit.stage === 'preview' && (
+                      <span style={{ display: 'flex', gap: 5 }}>
+                        <button type="button" className="btn btn-sm btn-success" disabled={selectionEdit.stale} onClick={() => acceptSelectionEditHunk(hunk)}>Accept hunk</button>
+                        <button type="button" className="btn btn-sm" disabled={selectionEdit.stale} onClick={() => rejectSelectionEditHunk(hunk)}>Reject hunk</button>
+                      </span>
+                    )}
+                  </div>
+                  <pre style={{
+                    margin: 0, maxHeight: 130, overflow: 'auto', padding: '6px 7px', color: 'var(--text-muted)',
+                    fontSize: 11, fontFamily: "'JetBrains Mono', monospace", whiteSpace: 'pre',
+                  }}>{hunk.preview}</pre>
+                </div>
+              ))}
+              {selectionEdit.stage === 'preview' && selectionEdit.hunks.length === 0 && !selectionEdit.stale && (
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No changes proposed.</div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {selectedFile && languageReady ? (
         <Suspense fallback={<div style={{ padding: 20, color: 'var(--text-muted)' }}>Loading editor...</div>}>
         <Editor
@@ -1048,6 +1498,7 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

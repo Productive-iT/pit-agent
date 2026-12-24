@@ -40,12 +40,12 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 | #83 | #112 | Drop the unused `react-markdown` dependency, remove the dead `markdown-vendor` chunk rule, and verify the Monaco bundle budget |
 | #93 | #105 | Agent checkpoint and undo timeline: per-edit pre-edit checkpoints, Sessions/Tasks timeline, workspace-guarded restore with stale-file refusal |
 | #97 | #110 | Queued shared-state replay skips destroyed sender windows and guards trust-rejected sends |
+| #87 | #117 | `Ctrl+K` edit selection with diff preview: opt-in prompt bar at the selection or current line, streamed diff preview with per-hunk and bulk accept/reject, one undo stop per apply, stale-file refusal, and both editor panes |
 
 ### Open
 
 | Issue | Area | Item |
 |-------|------|------|
-| #87 | Editor | `Ctrl+K` edit selection with diff preview |
 | #88 | Agent | Local semantic codebase index |
 | #89 | Chat | `@`-mentions for files, symbols, folders, and git diff |
 | #90 | Chat | Folders and pinned conversations |
