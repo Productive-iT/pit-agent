@@ -46,10 +46,11 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 
 ### Open
 
-| Issue | Area | Item |
-|-------|------|------|
-| #92 | Workspace | Multi-root workspaces |
-| #96 | Security | Opt-in sandbox for the live integrated terminal (PTY) |
+No open scoped items; #92 and #96 are implemented and pending merge below.
+
+**Pending merge:** #92 (multi-root workspaces) is implemented on `feat/multi-root-92` in PR #122 (https://github.com/Productive-iT/pit-agent/pull/122), commit `064e403`, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #122 merges.
+
+**Pending merge:** #96 (opt-in sandbox for the live integrated terminal, PTY) is implemented on `feat/terminal-sandbox-96` in PR #124 (https://github.com/Productive-iT/pit-agent/pull/124), commit `7dfddcd`, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #124 merges.
 
 **Pending merge:** #90 (chat folders and pinned conversations) is implemented on `feat/chat-folders-90` in PR #120 (https://github.com/Productive-iT/pit-agent/pull/120), commit `74e45f2`, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #120 merges.
 
