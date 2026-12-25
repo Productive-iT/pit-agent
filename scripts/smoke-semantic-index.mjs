@@ -187,6 +187,8 @@ try {
   check('(a) UI defaults: semantic index toggle is unchecked and status shows Off',
     !(await toggle.isChecked()) && (await statusLine.innerText()).trim() === 'Off',
     `checked=${await toggle.isChecked()} status=${JSON.stringify((await statusLine.innerText()).trim())}`)
+  const clearButtonOff = page.getByRole('button', { name: 'Clear index', exact: true })
+  check('(a) Clear index stays usable while the semantic index toggle is off', await clearButtonOff.isEnabled(), `enabled=${await clearButtonOff.isEnabled()}`)
   await toggle.click()
   const savedSettings = await waitFor('settings saved', async () => {
     const value = await page.evaluate(() => window.api.loadSettings())

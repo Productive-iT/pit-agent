@@ -167,6 +167,8 @@ export interface Settings extends DataToolSettings {
   semanticIndexEnabled?: boolean
   /** Stored vector size cap in MB for the semantic index. Default 200, range 50-1000. */
   semanticIndexMaxMb?: number
+  /** Estimated token budget for attached @-mentions in one message. Default 12000. */
+  mentionBudgetTokens?: number
   responseEffort?: 'low' | 'medium' | 'high'
   goal?: string
   layout?: LayoutPreferences

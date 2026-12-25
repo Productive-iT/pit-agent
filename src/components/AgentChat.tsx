@@ -57,10 +57,13 @@ import {
   type TeamReview,
 } from '../lib/multiAgent'
 import {
-  contextHint, filterComposerItems, getComposerMenuItems, isAllowedContextPath, isProtectedContextPath,
+  filterComposerItems, getComposerMenuItems, isAllowedContextPath, isProtectedContextPath,
   type ComposerMenuItem,
 } from '../lib/composerAddMenu'
-import { buildContextMentionItems } from '../lib/contextMentions'
+import {
+  MENTION_KIND_LABELS, buildMentionMenuItems, contextHintFromMentions, mentionId,
+  type ContextMentionItem, type ContextMentionRequest, type DiffMentionCandidate, type ResolvedContextMention, type ResolveContextMentionsResponse, type SymbolMentionCandidate,
+} from '../lib/contextMentions'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
 import { PERSONA_OFF_ID, normalizePersonaSettings, resolveChatPersona } from '../lib/personas'
 import { buildAgentSystemPrompt, loadMemoryNotes } from '../lib/agentPrompt'
@@ -80,7 +83,7 @@ type QueuedQuery = {
   status: QueryJobStatus
   createdAt: number
   userMessageId: string
-  contextPaths?: string[]
+  attachedContext?: string
   planMode?: boolean
 }
 
@@ -131,7 +134,23 @@ function toolArgsSummary(args: Record<string, any> = {}): string {
 }
 
 const WEB_MENTION_ITEM: ComposerMenuItem = {
-  id: 'mention:web', section: 'tools', label: '@web', description: 'Search the web with web_search', icon: '🌐',
+  id: 'mention:web', section: 'tools', group: 'Web', label: '@web', description: 'Search the web with web_search', icon: '🌐',
+}
+
+function mentionMenuItemId(candidate: ContextMentionItem): string {
+  return `mention:${candidate.kind}:${candidate.scope || ''}:${candidate.path || ''}:${candidate.line || ''}:${candidate.symbol || ''}`
+}
+
+function mentionIcon(kind: ContextMentionItem['kind']): string {
+  switch (kind) {
+    case 'rules': return '🛡️'
+    case 'folder': return '📂'
+    case 'document': return '📄'
+    case 'symbol': return '🔤'
+    case 'diff': return '🧾'
+    case 'codebase': return '🧠'
+    default: return '📄'
+  }
 }
 
 /** Removes the active trailing @query token so picking a menu item does not leave it in the input. */
@@ -514,7 +533,14 @@ export default function AgentChat() {
   const [addMenuQuery, setAddMenuQuery] = useState('')
   const [addMenuActiveIndex, setAddMenuActiveIndex] = useState(0)
   const [addMenuTrigger, setAddMenuTrigger] = useState<'plus' | 'slash' | 'at' | null>(null)
-  const [contextPaths, setContextPaths] = useState<string[]>([])
+  const [mentionRequests, setMentionRequests] = useState<ContextMentionRequest[]>([])
+  const [mentionChips, setMentionChips] = useState<ResolvedContextMention[]>([])
+  const mentionRequestsRef = useRef<ContextMentionRequest[]>([])
+  const [mentionBlocked, setMentionBlocked] = useState(false)
+  const [mentionError, setMentionError] = useState('')
+  const [mentionSymbols, setMentionSymbols] = useState<SymbolMentionCandidate[]>([])
+  const [mentionChangedFiles, setMentionChangedFiles] = useState<DiffMentionCandidate[]>([])
+  const [semanticIndexReady, setSemanticIndexReady] = useState(false)
   const [goalEditorOpen, setGoalEditorOpen] = useState(false)
   const [goalDraft, setGoalDraft] = useState('')
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null)
@@ -602,17 +628,29 @@ export default function AgentChat() {
       description: chatConnectors[connector.id] ? 'Enabled for this chat' : 'Enable for this chat', icon: connector.icon,
     })),
   ]
+  const semanticIndexOn = appSettings.semanticIndexEnabled === true
+  const mentionCandidates = buildMentionMenuItems({
+    files: allFiles,
+    workspacePath,
+    symbols: mentionSymbols,
+    changedFiles: mentionChangedFiles,
+    query: addMenuQuery,
+    semanticIndexEnabled: semanticIndexOn,
+    semanticIndexReady: semanticIndexOn && semanticIndexReady,
+  })
+  const mentionCandidateById = new Map<string, ContextMentionItem>()
+  for (const candidate of mentionCandidates) mentionCandidateById.set(mentionMenuItemId(candidate), candidate)
   const contextMenuItems: ComposerMenuItem[] = [
     ...filterComposerItems([WEB_MENTION_ITEM], addMenuQuery),
-    ...buildContextMentionItems(allFiles, workspacePath, addMenuQuery)
-      .map((file) => ({
-        id: `context:${file.path}`,
-        section: 'add' as const,
-        label: file.relativePath,
-        description: file.kind === 'rules' ? 'Workspace rules (AGENTS.md)' : file.isDirectory ? 'Workspace folder' : file.kind === 'document' ? 'Workspace document' : file.path,
-        icon: file.kind === 'rules' ? '🛡️' : file.isDirectory ? '📂' : '📄',
-        hint: file.path,
-      })),
+    ...mentionCandidates.map((candidate) => ({
+      id: mentionMenuItemId(candidate),
+      section: 'add' as const,
+      group: MENTION_KIND_LABELS[candidate.kind],
+      label: candidate.kind === 'symbol' ? `${candidate.name} — ${candidate.relativePath}` : candidate.kind === 'diff' ? candidate.name : candidate.kind === 'codebase' ? '@codebase' : candidate.relativePath,
+      description: candidate.description || (candidate.kind === 'rules' ? 'Workspace rules (AGENTS.md)' : candidate.kind === 'folder' ? 'Folder tree listing and top files' : candidate.kind === 'document' ? 'Workspace document' : candidate.kind === 'codebase' ? 'Semantic codebase search (top 8 chunks)' : candidate.path),
+      icon: mentionIcon(candidate.kind),
+      hint: candidate.kind === 'symbol' ? candidate.relativePath : candidate.path || undefined,
+    })),
   ]
   const visibleComposerItems = filterComposerItems(
     addMenuTrigger === 'at'
@@ -664,18 +702,54 @@ export default function AgentChat() {
     }
   }, [addMenuTrigger])
 
+  const commitMentions = useCallback(async (next: ContextMentionRequest[]): Promise<ResolveContextMentionsResponse | null> => {
+    if (next.length === 0) {
+      mentionRequestsRef.current = []
+      setMentionRequests([])
+      setMentionChips([])
+      setMentionBlocked(false)
+      setMentionError('')
+      return { ok: true, mentions: [], totalTokens: 0, budgetTokens: 0, blocked: false }
+    }
+    const response = await window.api.resolveContextMentions({ mentions: next, query: '' })
+    if (!response.ok) {
+      setMentionError(response.error)
+      return response
+    }
+    mentionRequestsRef.current = next
+    setMentionRequests(next)
+    setMentionChips(response.mentions)
+    setMentionBlocked(response.blocked)
+    setMentionError(response.blocked ? (response.message || 'Attached context is over the mention budget.') : '')
+    return response
+  }, [])
+
+  const addMention = useCallback(async (request: ContextMentionRequest) => {
+    const current = mentionRequestsRef.current
+    const id = mentionId(request)
+    if (current.some((existing) => mentionId(existing) === id)) return
+    await commitMentions([...current, request])
+  }, [commitMentions])
+
+  const removeMention = useCallback(async (id: string) => {
+    await commitMentions(mentionRequestsRef.current.filter((request) => mentionId(request) !== id))
+  }, [commitMentions])
+
   const selectComposerItem = useCallback(async (item: ComposerMenuItem) => {
-    if (item.id.startsWith('context:')) {
-      const path = item.id.slice('context:'.length)
-      if (isAllowedContextPath(path, workspacePath)) {
-        setContextPaths((paths) => [...new Set([...paths, path])])
-        if (workspacePath && appSettings.workspaceRulesEnabled === true) {
-          const rules = await window.api.workspaceRulesLoad(workspacePath, [path])
-          if (!('error' in rules)) setWorkspaceRules(rules.content)
-        }
-      }
+    if (item.id.startsWith('mention:') && item.id !== 'mention:web') {
+      const candidate = mentionCandidateById.get(item.id)
+      const request: ContextMentionRequest | null = candidate
+        ? {
+            kind: candidate.kind,
+            ...(candidate.path ? { path: candidate.path } : {}),
+            ...(candidate.line ? { line: candidate.line } : {}),
+            ...(candidate.symbol ? { symbol: candidate.symbol } : {}),
+            ...(candidate.scope ? { scope: candidate.scope } : {}),
+          }
+        : null
       if (addMenuTrigger === 'at') setInput((value) => stripActiveMention(value))
       closeAddMenu()
+      if (request) void addMention(request)
       return
     }
     if (item.id === 'context') {
@@ -687,7 +761,7 @@ export default function AgentChat() {
       const result = await window.api.pickContext(workspacePath)
       if (Array.isArray(result)) {
         const safe = result.filter((path) => isAllowedContextPath(path, workspacePath) && !isProtectedContextPath(path))
-        setContextPaths((paths) => [...new Set([...paths, ...safe])])
+        for (const path of safe) await addMention({ kind: 'file', path })
       } else if (result?.error) {
         setVoiceStatus(result.error)
       }
@@ -750,7 +824,7 @@ export default function AgentChat() {
       })
       closeAddMenu()
     }
-  }, [addMenuTrigger, appSettings, appSettings.composerGoal, appSettings.workspaceRulesEnabled, closeAddMenu, setActivePanel, setAppSettings, setWorkspaceRules, togglePlanMode, workspacePath, setVoiceStatus])
+  }, [addMenuTrigger, addMention, appSettings, appSettings.composerGoal, closeAddMenu, mentionCandidateById, setActivePanel, setAppSettings, togglePlanMode, workspacePath, setVoiceStatus])
 
   const syncQueryQueue = useCallback((updater: (jobs: QueuedQuery[]) => QueuedQuery[]) => {
     const next = updater(queryQueueRef.current)
@@ -762,13 +836,40 @@ export default function AgentChat() {
     syncQueryQueue((jobs) => jobs.map((job) => job.id === id ? { ...job, ...updates } : job))
   }, [syncQueryQueue])
 
-  const contentForQueuedQuery = useCallback((text: string, images: { data: string; name: string }[], paths: string[] = []) => {
+  const contentForQueuedQuery = useCallback((text: string, images: { data: string; name: string }[], attachedContext = '') => {
     return [
       text,
       images.length > 0 ? `[Attached images: ${images.map(img => img.name).join(', ')}]` : '',
-      contextHint(paths),
+      attachedContext,
     ].filter(Boolean).join('\n\n')
   }, [])
+
+  useEffect(() => {
+    if (showAddMenu && addMenuTrigger === 'at' && workspacePath) {
+      let stale = false
+      void Promise.resolve(window.api.contextMentionSymbols?.()).then((result) => {
+        if (!stale && result && Array.isArray(result.symbols)) setMentionSymbols(result.symbols)
+      }).catch(() => {})
+      void Promise.resolve(window.api.gitStatus(workspacePath)).then((status) => {
+        if (stale || !status || 'error' in status) return
+        const files: DiffMentionCandidate[] = []
+        for (const path of status.staged || []) files.push({ path, scope: 'staged' })
+        for (const path of [...(status.modified || []), ...(status.not_added || []), ...(status.deleted || [])]) files.push({ path, scope: 'working' })
+        setMentionChangedFiles(files)
+      }).catch(() => {})
+      return () => { stale = true }
+    }
+    return undefined
+  }, [showAddMenu, addMenuTrigger, workspacePath])
+
+  useEffect(() => {
+    if (appSettings.semanticIndexEnabled !== true) { setSemanticIndexReady(false); return undefined }
+    let stale = false
+    const apply = (status: { state?: string } | null | undefined) => { if (!stale) setSemanticIndexReady(status?.state === 'ready') }
+    void Promise.resolve(window.api.semanticIndexStatus?.()).then(apply).catch(() => {})
+    const unsubscribe = window.api.onSemanticIndexStatus?.((status) => apply(status))
+    return () => { stale = true; unsubscribe?.() }
+  }, [appSettings.semanticIndexEnabled, workspacePath])
 
   useEffect(() => {
     // scrollIntoView would also scroll the overflow-hidden panel ancestors and push the header off-screen.
@@ -1537,9 +1638,30 @@ export default function AgentChat() {
     setTimeout(() => pumpQueryQueue(), 0)
   }, [pendingPlan, pumpQueryQueue, syncQueryQueue, togglePlanMode])
 
-  const sendMessage = useCallback((scheduledText?: string) => {
+  const sendMessage = useCallback(async (scheduledText?: string): Promise<boolean> => {
     const text = (scheduledText ?? input).trim()
     if (!text) return false
+
+    let attachedContext = ''
+    const requestedMentions = mentionRequestsRef.current
+    if (requestedMentions.length > 0) {
+      const resolved = await window.api.resolveContextMentions({ mentions: requestedMentions, query: text })
+      if (!resolved.ok) {
+        setMentionError(resolved.error)
+        addMessage({ id: `${Date.now()}-mention-error`, role: 'system', content: resolved.error, timestamp: Date.now() })
+        return false
+      }
+      setMentionChips(resolved.mentions)
+      setMentionBlocked(resolved.blocked)
+      if (resolved.blocked) {
+        const message = resolved.message || `Attached context is ${resolved.totalTokens} tokens, over the ${resolved.budgetTokens}-token mention budget. Remove a mention or raise the mention budget in Settings.`
+        setMentionError(message)
+        addMessage({ id: `${Date.now()}-mention-budget`, role: 'system', content: message, timestamp: Date.now() })
+        return false
+      }
+      setMentionError('')
+      attachedContext = contextHintFromMentions(resolved.mentions)
+    }
 
     const provider = getActiveProvider()
     if (!providerIsConfigured(provider)) {
@@ -1566,8 +1688,7 @@ export default function AgentChat() {
       addMessage({ id: `${Date.now()}-image-error`, role: 'system', content: imageError, timestamp: Date.now() })
       return false
     }
-    const selectedContext = contextPaths.slice()
-    const userContent = contentForQueuedQuery(text, images, selectedContext)
+    const userContent = contentForQueuedQuery(text, images, attachedContext)
     const userMessage: ChatMessage = {
       id: `${Date.now()}-user`,
       role: 'user',
@@ -1582,7 +1703,7 @@ export default function AgentChat() {
       status: 'queued',
       createdAt: Date.now(),
       userMessageId: userMessage.id,
-      contextPaths: selectedContext,
+      attachedContext,
       planMode,
     }
 
@@ -1590,17 +1711,22 @@ export default function AgentChat() {
     syncQueryQueue((jobs) => [...jobs, job])
     setInput('')
     setPendingImages([])
-    setContextPaths([])
+    mentionRequestsRef.current = []
+    setMentionRequests([])
+    setMentionChips([])
+    setMentionBlocked(false)
+    setMentionError('')
     setTimeout(() => pumpQueryQueue(), 0)
     return true
-  }, [input, getActiveProvider, pendingImages, contextPaths, planMode, contentForQueuedQuery, addMessage, syncQueryQueue, pumpQueryQueue])
+  }, [input, getActiveProvider, pendingImages, planMode, contentForQueuedQuery, addMessage, syncQueryQueue, pumpQueryQueue])
 
   useEffect(() => {
     const listener = (event: Event) => {
       const payload = (event as CustomEvent<{ taskId: string; runId: string; taskName?: string; prompt: string }>).detail
       if (!payload) return
-      const accepted = sendMessage(payload.prompt)
-      void window.api.scheduledTaskComplete(payload.taskId, payload.runId, accepted ? 'completed' : 'failed', accepted ? 'Scheduled prompt queued; normal tool approvals remain active.' : 'Scheduled prompt was not accepted by the active chat.')
+      void sendMessage(payload.prompt).then((accepted) => {
+        void window.api.scheduledTaskComplete(payload.taskId, payload.runId, accepted ? 'completed' : 'failed', accepted ? 'Scheduled prompt queued; normal tool approvals remain active.' : 'Scheduled prompt was not accepted by the active chat.')
+      })
     }
     window.addEventListener('scheduled-task-execute-ui', listener)
     return () => window.removeEventListener('scheduled-task-execute-ui', listener)
@@ -1609,7 +1735,7 @@ export default function AgentChat() {
   const editQueuedQuery = useCallback((job: QueuedQuery, text: string) => {
     if (job.status !== 'queued') return
     const clean = text.trimStart()
-    const userContent = contentForQueuedQuery(clean, job.images, job.contextPaths)
+    const userContent = contentForQueuedQuery(clean, job.images, job.attachedContext)
     updateQueuedQuery(job.id, { text: clean, userContent })
     updateMessage(job.userMessageId, { content: userContent })
   }, [contentForQueuedQuery, updateMessage, updateQueuedQuery])
@@ -1736,7 +1862,7 @@ export default function AgentChat() {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      sendMessage()
+      void sendMessage()
     }
   }
 
@@ -1986,7 +2112,7 @@ export default function AgentChat() {
                         }
                       })}
                       {msg.role === 'system' && lastFailedPrompt && /timed out|rate limit|did not respond|retry/i.test(msg.content) && (
-                        <button className="btn btn-sm btn-primary" style={{ marginTop: 8 }} onClick={() => { const prompt = lastFailedPrompt; setLastFailedPrompt(null); sendMessage(prompt) }}>
+                        <button className="btn btn-sm btn-primary" style={{ marginTop: 8 }} onClick={() => { const prompt = lastFailedPrompt; setLastFailedPrompt(null); void sendMessage(prompt) }}>
                           Retry
                         </button>
                       )}
@@ -2159,21 +2285,30 @@ export default function AgentChat() {
           </div>
         )}
         {appSettings.memoryEnabled === true && (projectMemory.trim() || projectNotes.trim()) && <span className="vd-context-chip" role="status">Memory used</span>}
-        {contextPaths.length > 0 && (
+        {mentionChips.length > 0 && (
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 7 }} aria-label="Attached context">
-            {contextPaths.map((path) => (
-              <span key={path} className="badge badge-blue" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 260 }} title={path}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{path.split(/[/\\]/).pop() || path}</span>
+            {mentionChips.map((chip) => (
+              <span key={chip.id} className="badge badge-blue" data-kind={chip.kind} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 340 }} title={`${chip.relativePath} · ~${chip.tokens} tokens`}>
+                <span style={{ fontWeight: 600 }}>{chip.kind}</span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{chip.name}</span>
+                <span>{`~${chip.tokens.toLocaleString()} tok`}</span>
+                {chip.trimmed && <span className="badge badge-yellow" data-testid="mention-trimmed">trimmed</span>}
                 <button
-                  onClick={() => setContextPaths((paths) => paths.filter((candidate) => candidate !== path))}
-                  aria-label={`Remove attached context ${path}`}
-                  title="Remove attached context"
+                  onClick={() => void removeMention(chip.id)}
+                  aria-label={`Remove mention ${chip.name}`}
+                  title="Remove mention"
                   style={{ border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0, lineHeight: 1 }}
                 >×</button>
               </span>
             ))}
           </div>
         )}
+        {mentionRequests.length > 0 && !mentionError && !mentionBlocked && (
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 5 }}>
+            {`Attached context: ${mentionChips.reduce((sum, chip) => sum + chip.tokens, 0).toLocaleString()} tokens`}{mentionChips.some((chip) => chip.trimmed) ? ' · trimmed to fit the mention budget' : ''}
+          </div>
+        )}
+        {mentionError && <div role="alert" data-testid="mention-error" style={{ fontSize: 11, color: 'var(--danger, #f87171)', marginBottom: 6 }}>{mentionError}</div>}
         {pendingPlan && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, padding: '7px 9px', border: '1px solid var(--accent)', borderRadius: 7, background: 'var(--accent-soft)' }}>
             <span style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>Plan ready. No tools ran.</span>
@@ -2369,8 +2504,8 @@ export default function AgentChat() {
           />
           <button
             className="btn btn-primary"
-            onClick={() => sendMessage()}
-            disabled={!input.trim()}
+            onClick={() => void sendMessage()}
+            disabled={!input.trim() || mentionBlocked}
             style={{ alignSelf: 'flex-end', height: 42, minWidth: 42, borderRadius: 12 }}
           >
             {chatLoading ? 'Queue' : '➤'}

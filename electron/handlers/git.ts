@@ -48,6 +48,18 @@ function applyPatch(repoPath: string, patch: string, opts: { reverse?: boolean; 
   })
 }
 
+/** Shared diff reader for @-mention context (#89); reuses the same git instances as the git handlers. */
+export async function gitDiffForMention(repoPath: string, scope: 'working' | 'staged' | 'file', filePath?: string): Promise<string | { error: string }> {
+  try {
+    const git = getGit(repoPath)
+    if (scope === 'staged') return await git.diff(['--cached'])
+    if (scope === 'file') return filePath ? await git.diff(['--', filePath]) : await git.diff()
+    return await git.diff()
+  } catch (err: any) {
+    return { error: err?.message || 'Could not read the git diff.' }
+  }
+}
+
 export function registerGitHandlers() {
   ipcMain.handle('git:status', async (_event, repoPath: string) => {
     try {

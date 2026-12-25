@@ -73,6 +73,23 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     semanticIndexClear: vi.fn().mockResolvedValue({ success: true, status: { state: 'idle', root: '', files: 0, maxMb: 200 } }),
     semanticIndexQuery: vi.fn().mockResolvedValue({ hits: [], root: '' }),
     onSemanticIndexStatus: vi.fn(() => () => {}),
+    resolveContextMentions: vi.fn(async (payload: { mentions?: Array<any>; query?: string } = {}) => ({
+      ok: true,
+      mentions: (payload.mentions || []).map((mention: any, index: number) => ({
+        id: `${mention.kind || 'file'}:${mention.path || mention.symbol || index}`,
+        kind: mention.kind || 'file',
+        name: mention.name || String(mention.path || mention.symbol || 'mention').split(/[\\/]/).pop(),
+        relativePath: mention.path || mention.symbol || 'context',
+        tokens: 10,
+        trimmed: false,
+        content: `[${mention.kind || 'file'}] ${mention.path || mention.symbol || 'context'}`,
+        request: mention,
+      })),
+      totalTokens: (payload.mentions || []).length * 10,
+      budgetTokens: 12000,
+      blocked: false,
+    })),
+    contextMentionSymbols: vi.fn().mockResolvedValue({ symbols: [] }),
     vscodeStatus: vi.fn().mockResolvedValue({
       connected: false,
       bridgeFile: '',

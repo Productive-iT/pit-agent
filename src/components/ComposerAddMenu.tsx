@@ -128,7 +128,7 @@ export default function ComposerAddMenu(props: Props) {
       </div>
       {items.length === 0 && <div style={{ padding: 12, fontSize: 12, color: 'var(--text-muted)' }}>No matching capabilities.</div>}
       {items.map((item, index) => {
-        const section = item.section === 'add' ? 'Add' : 'Tools'
+        const section = item.group || (item.section === 'add' ? 'Add' : 'Tools')
         const heading = section !== lastSection
         lastSection = section
         return (

@@ -8,6 +8,8 @@ export type ComposerMenuItem = {
   icon: string
   hint?: string
   capabilities?: string[]
+  /** Optional menu group heading; falls back to the section label. */
+  group?: string
 }
 
 export const COMPOSER_ADD_ITEMS: ComposerMenuItem[] = [

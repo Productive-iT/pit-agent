@@ -20,6 +20,7 @@ import { maskProviderForRenderer } from '../lib/providerKeys'
 import ModelsNativePage from './ModelsNativePage'
 import { CONNECTOR_CATALOG } from '../lib/connectorsCatalog'
 import { SEMANTIC_INDEX_DEFAULT_MAX_MB, clampSemanticIndexMaxMb, semanticIndexStatusText, type SemanticIndexStatus } from '../lib/semanticIndexSettings'
+import { MENTION_BUDGET_DEFAULT_TOKENS, clampMentionBudgetTokens } from '../lib/contextMentions'
 import './settingsPanel.css'
 
 type Row = SettingsSearchItem & { control: ReactNode; group: string }
@@ -66,6 +67,7 @@ export default function SettingsPanel() {
   const [semanticStatus, setSemanticStatus] = useState<{ available: boolean; modelId?: string; notice?: string }>({ available: false })
   const [semanticIndex, setSemanticIndex] = useState<SemanticIndexStatus>({ state: 'off', root: '', files: 0, maxMb: SEMANTIC_INDEX_DEFAULT_MAX_MB })
   const [semanticMaxDraft, setSemanticMaxDraft] = useState(String(settings.semanticIndexMaxMb ?? SEMANTIC_INDEX_DEFAULT_MAX_MB))
+  const [mentionBudgetDraft, setMentionBudgetDraft] = useState(String(settings.mentionBudgetTokens ?? MENTION_BUDGET_DEFAULT_TOKENS))
   const [localModelState, setLocalModelState] = useState<{ models?: Array<{ id: string; name: string }> }>({})
   const advancedSettingsRequested = useStore((state) => state.advancedSettingsRequested)
   const requestAdvancedSettings = useStore((state) => state.requestAdvancedSettings)
@@ -96,6 +98,7 @@ export default function SettingsPanel() {
     void window.api.semanticIndexStatus?.().then(setSemanticIndex).catch(() => {})
   }, [page, workspacePath, settings.semanticIndexEnabled, settings.semanticIndexMaxMb])
   useEffect(() => { setSemanticMaxDraft(String(settings.semanticIndexMaxMb ?? SEMANTIC_INDEX_DEFAULT_MAX_MB)) }, [settings.semanticIndexMaxMb])
+  useEffect(() => { setMentionBudgetDraft(String(settings.mentionBudgetTokens ?? MENTION_BUDGET_DEFAULT_TOKENS)) }, [settings.mentionBudgetTokens])
   useEffect(() => { if (settings.memoryEnabled === true) void window.api.globalNotesLoad().then((notes) => setGlobalNotes(notes.content)).catch(() => {}) }, [settings.memoryEnabled])
   useEffect(() => { if (page === 'Memory') { void window.api.memoryList(undefined, workspacePath).then(setMemoryEntries).catch(() => {}); void window.api.memorySemanticStatus().then(setSemanticStatus).catch(() => setSemanticStatus({ available: false })); void window.api.localModelsStatus().then(setLocalModelState).catch(() => setLocalModelState({})) } }, [page, workspacePath])
   const lastUserContent = lastUserMessageContent(messages)
@@ -274,6 +277,7 @@ export default function SettingsPanel() {
   addRow(rows, 'Context & Rules', 'Rules', 'Custom rules', 'Instructions appended to every system prompt.', <textarea aria-label="Custom rules" value={settings.customRules || ''} rows={4} onChange={(event) => { void save({ customRules: event.target.value }) }} />)
   addRow(rows, 'Context & Rules', 'Rules', 'Load AGENTS.md rules into chat context', 'Opt in to bounded, redacted workspace rules.', toggle('workspaceRulesEnabled', 'Load AGENTS.md rules into chat context'))
   addRow(rows, 'Context & Rules', 'Rules', 'Workspace rules', 'Review AGENTS.md context currently loaded.', <details><summary>View</summary><pre>{workspaceRules || 'No rules loaded.'}</pre></details>)
+  addRow(rows, 'Context & Rules', 'Rules', 'Mention budget (tokens)', 'Maximum estimated tokens for attached @-mentions in one chat message. Range 100 to 200000. Default: 12,000. Over budget trims the largest file first, then blocks send.', <input type="number" aria-label="Mention budget" min={100} max={200000} value={mentionBudgetDraft} onChange={(event) => setMentionBudgetDraft(event.target.value)} onBlur={() => { const value = clampMentionBudgetTokens(mentionBudgetDraft); setMentionBudgetDraft(String(value)); if (value !== (settings.mentionBudgetTokens ?? MENTION_BUDGET_DEFAULT_TOKENS)) void save({ mentionBudgetTokens: value }) }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); const value = clampMentionBudgetTokens(mentionBudgetDraft); setMentionBudgetDraft(String(value)); if (value !== (settings.mentionBudgetTokens ?? MENTION_BUDGET_DEFAULT_TOKENS)) void save({ mentionBudgetTokens: value }) } }} />)
   addRow(rows, 'Context & Rules', 'Indexing', 'Automatic indexing', 'Opt in to local repository indexing.', toggle('indexingEnabled', 'Automatic indexing'))
   addRow(rows, 'Context & Rules', 'Indexing', 'Index status', 'Files currently indexed for repository search.', <span>{useStore.getState().repoIndexStatus.files} indexed</span>)
   addRow(rows, 'Context & Rules', 'Indexing', 'Semantic codebase index', 'Opt in to a local semantic index for workspace search. Uses the local embedding model; files stay on this device. Off by default.', <input type="checkbox" aria-label="Semantic codebase index" checked={settings.semanticIndexEnabled === true} onChange={async (event) => { const ok = await save({ semanticIndexEnabled: event.target.checked }); if (ok) void window.api.semanticIndexStatus?.().then(setSemanticIndex).catch(() => {}) }} />)
