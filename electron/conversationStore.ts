@@ -12,6 +12,7 @@ import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { sanitizeAgentActivityRun, type AgentActivityRun } from '../src/lib/agentActivity'
+import type { ComparedReply } from '../src/types'
 
 export const CONVERSATION_VERSION = 2
 export const MAX_STORED_MESSAGES = 1000
@@ -35,6 +36,8 @@ export interface StoredMessage {
   content: string
   timestamp: number
   activity?: AgentActivityRun
+  /** Losing side-by-side model replies kept with the picked winner (#91). */
+  compared?: ComparedReply[]
 }
 
 export interface StoredBranch {
@@ -119,17 +122,52 @@ function deriveTitle(messages: StoredMessage[]): string {
   return line ? line.slice(0, 80) : 'Untitled chat'
 }
 
+function normalizeCompared(value: unknown): ComparedReply[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const replies = value.flatMap((item: any) => {
+    if (!item || typeof item !== 'object') return []
+    if (typeof item.providerId !== 'string' || !item.providerId || typeof item.model !== 'string' || !item.model) return []
+    const status: ComparedReply['status'] = item.status === 'error' || item.status === 'cancelled' ? item.status : 'done'
+    const finite = (input: unknown) => typeof input === 'number' && Number.isFinite(input)
+    return [{
+      providerId: item.providerId.slice(0, 80),
+      model: item.model.slice(0, 200),
+      content: typeof item.content === 'string' ? item.content.slice(0, 32_000) : '',
+      status,
+      ...(typeof item.error === 'string' && item.error ? { error: item.error.slice(0, 300) } : {}),
+      ...(finite(item.firstTokenMs) ? { firstTokenMs: item.firstTokenMs as number } : {}),
+      ...(finite(item.totalMs) ? { totalMs: item.totalMs as number } : {}),
+      ...(finite(item.inputTokens) ? { inputTokens: item.inputTokens as number } : {}),
+      ...(finite(item.outputTokens) ? { outputTokens: item.outputTokens as number } : {}),
+      ...(finite(item.cost) ? { cost: item.cost as number } : {}),
+      ...(item.winner === true ? { winner: true } : {}),
+    } as ComparedReply]
+  }).slice(0, 3)
+  return replies.length > 0 ? replies : undefined
+}
+
+function redactCompared(replies: ComparedReply[] | undefined, secrets: string[]): ComparedReply[] | undefined {
+  if (!replies) return undefined
+  return replies.map((reply) => ({
+    ...reply,
+    content: redactSecrets(reply.content, secrets),
+    ...(reply.error ? { error: redactSecrets(reply.error, secrets) } : {}),
+  }))
+}
+
 function normalizeMessages(value: unknown, id: string, fallbackTime: number, secrets: string[] = []): StoredMessage[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((m: any, i) => {
     if (!m || typeof m !== 'object' || typeof m.content !== 'string' || !ROLES.has(m.role)) return []
     const activity = sanitizeAgentActivityRun(m.activity, secrets)
+    const compared = normalizeCompared(m.compared)
     return [{
       id: typeof m.id === 'string' && m.id ? m.id : `${id}-${i}`,
       role: m.role,
       content: m.content.slice(0, MAX_STORED_MESSAGE_CHARS),
       timestamp: toTimestamp(m.timestamp, fallbackTime),
       ...(activity ? { activity } : {}),
+      ...(compared ? { compared } : {}),
     }]
   }).slice(-MAX_STORED_MESSAGES)
 }
@@ -239,13 +277,13 @@ export async function saveConversation(
   const record: StoredConversation = {
     ...normalized,
     title: redactSecrets(normalized.title, secrets),
-    messages: normalized.messages.map((m) => ({ ...m, content: redactSecrets(m.content, secrets) })),
+    messages: normalized.messages.map((m) => ({ ...m, content: redactSecrets(m.content, secrets), ...(m.compared ? { compared: redactCompared(m.compared, secrets) } : {}) })),
     branches: normalized.branches?.map((branch) => ({
       ...branch,
-      messages: branch.messages.map((m) => ({ ...m, content: redactSecrets(m.content, secrets) })),
+      messages: branch.messages.map((m) => ({ ...m, content: redactSecrets(m.content, secrets), ...(m.compared ? { compared: redactCompared(m.compared, secrets) } : {}) })),
     })),
     activeBranchId: normalized.activeBranchId,
-    earlierMessages: normalized.earlierMessages?.map((m) => ({ ...m, content: redactSecrets(m.content, secrets) })),
+    earlierMessages: normalized.earlierMessages?.map((m) => ({ ...m, content: redactSecrets(m.content, secrets), ...(m.compared ? { compared: redactCompared(m.compared, secrets) } : {}) })),
     pinnedSummary: input.pinnedSummary ? redactSecrets(input.pinnedSummary.slice(0, 12_000), secrets) : undefined,
     parentSessionId: input.parentSessionId,
     forkedFromMessageId: input.forkedFromMessageId,

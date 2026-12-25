@@ -144,8 +144,9 @@ function isPersistable(messages: ChatMessage[]) {
 }
 
 function toStoredMessages(messages: ChatMessage[]) {
-  return messages.map(({ id, role, content, timestamp, activity }) => ({
+  return messages.map(({ id, role, content, timestamp, activity, compared }) => ({
     id, role, content, timestamp,
+    ...(compared && compared.length > 0 ? { compared } : {}),
     ...(activity ? {
       activity: {
         ...activity,

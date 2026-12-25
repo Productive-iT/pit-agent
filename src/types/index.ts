@@ -162,6 +162,8 @@ export interface Settings extends DataToolSettings {
   selectionEditEnabled?: boolean
   /** Second opt-in: allow selection edits to use a non-local provider. Off by default. */
   selectionEditAllowRemote?: boolean
+  /** Opt-in side-by-side model compare in the chat composer (#91). Off by default. */
+  modelCompareEnabled?: boolean
   indexingEnabled?: boolean
   /** Opt-in local semantic codebase index (#88). Off by default. */
   semanticIndexEnabled?: boolean
@@ -207,6 +209,21 @@ export interface Settings extends DataToolSettings {
   computerUseScreenshotAlwaysAllow?: boolean
 }
 
+/** One compared model reply kept with the picked winner (#91). */
+export interface ComparedReply {
+  providerId: string
+  model: string
+  content: string
+  status: 'done' | 'error' | 'cancelled'
+  error?: string
+  firstTokenMs?: number | null
+  totalMs?: number
+  inputTokens?: number
+  outputTokens?: number
+  cost?: number | null
+  winner?: boolean
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant' | 'system'
@@ -217,6 +234,8 @@ export interface ChatMessage {
   streaming?: boolean
   /** Bounded, redacted run progress attached to the completed assistant response. */
   activity?: AgentActivityRun
+  /** Side-by-side compare record saved with the winner message (#91). */
+  compared?: ComparedReply[]
 }
 
 /** One conversation path inside a session. In-chat edit and regenerate add sibling branches. */

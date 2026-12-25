@@ -296,6 +296,16 @@ Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name`
 - **Safety**: every mention is resolved in the main process through the workspace path guard (`contextMentions:resolve`). Paths outside the open workspace and excluded files (`.env*`, keys, certificates, `.ssh`/`.aws` and other secret paths) are rejected. Local mentions make no network calls. At most 20 mentions are allowed per message.
 - `@web` stays in the `@` menu and inserts `@web` into the message as before. IPC: `contextMentions:resolve` and `contextMentions:symbols`.
 
+### Side-by-side model compare (#91)
+
+- **Off by default.** Turn it on in Settings → Models → **Model compare** (`modelCompareEnabled`). While it is off, the chat composer has no **Compare** button.
+- Type a prompt, then click **⇄ Compare** in the composer toolbar. A picker lists configured providers and their models (the configured default model plus any discovered catalog models). Pick **2 or 3** models; the hard cap is 3, and extra checkboxes are disabled at 3.
+- **Remote confirmation.** Each selected model is classified as local (loopback URL or built-in `pit_local`, the same rule as inline suggestions) or remote. If any selected model is remote, one dialog lists those remote models with an estimated cost for this prompt (`unknown` when the provider has no pricing entry in your local pricing table). **No request is sent to any model until you confirm.** Cancel sends nothing. There is no “don't ask again” option.
+- **Panes.** The same prompt, recent chat history, and any attached `@`-mention context are sent to every model in parallel (`ai:compareStart`). Each pane shows the model name, local/remote badge, status, streaming text, first-token and total latency, estimated input/output tokens, and cost when pricing exists (`unknown` otherwise). **Stop all** aborts every stream (`ai:compareCancel`); one failed or timed-out stream does not stop the others. Each stream has its own 120 s timeout.
+- **Pick a winner.** When a pane finishes, click **Use this**. The user prompt and the winning reply are appended to the conversation, the chat model switches to the winning provider and model (saved in Settings), and the composer input clears. The other replies stay with the message as a collapsed **Compared N models · used …** record (model and text, including failed or stopped replies). They are not added as separate chat history messages.
+- **Persistence.** The compare record is saved on that message in the same conversation file as #90 (`compared` on stored messages) and is restored on reload; old conversations without the field are unchanged. Compare mode runs without tools.
+- IPC: `ai:compareStart`, `ai:compareCancel`, and the sender-scoped `ai:compareStream` event (tagged by compare id and stream index).
+
 ---
 
 ## 6. Terminal

@@ -6,6 +6,7 @@ export function normalizeAdvancedSettings(settings: Record<string, unknown> = {}
     inlineSuggestionsAllowRemote: settings.inlineSuggestionsAllowRemote === true,
     selectionEditEnabled: settings.selectionEditEnabled === true,
     selectionEditAllowRemote: settings.selectionEditAllowRemote === true,
+    modelCompareEnabled: settings.modelCompareEnabled === true,
     indexingEnabled: settings.indexingEnabled === true,
     telemetryEnabled: settings.telemetryEnabled === true,
     updateChannel: settings.updateChannel === 'beta' ? 'beta' as const : 'stable' as const,

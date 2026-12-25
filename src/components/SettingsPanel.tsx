@@ -257,6 +257,7 @@ export default function SettingsPanel() {
   addRow(rows, 'Models', 'Model policy', 'Allow paid models', 'Include paid IDs alongside tagged free models in Auto.', toggle('allowPaidModels', 'Allow paid models'))
   addRow(rows, 'Models', 'Model policy', 'Response effort', 'Default reasoning effort for agent replies.', select('responseEffort', 'Response effort', settings.responseEffort || 'medium', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]))
   addRow(rows, 'Models', 'Model policy', 'Local pricing table', 'Edit local cost estimates in the provider cards below.', <span>Configure below</span>)
+  addRow(rows, 'Models', 'Model policy', 'Model compare', 'Compare answers from 2-3 models side by side in the chat composer. Off by default. Remote models ask for confirmation before any request is sent.', toggle('modelCompareEnabled', 'Model compare'))
 
   addRow(rows, 'MCP', 'Servers', 'Enable MCP servers', 'Connect only to servers you configure. Off by default.', <input type="checkbox" aria-label="Enable MCP servers" checked={settings.mcp?.enabled === true} onChange={(event) => { void save({ mcp: normalizeMcpSettings({ ...settings.mcp, enabled: event.target.checked }) }) }} />)
 
