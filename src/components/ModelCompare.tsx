@@ -83,7 +83,7 @@ export default function ModelCompare({ prompt, context, history, conversationId,
   onCloseRef.current = onClose
 
   const candidates = useMemo<CompareModelCandidate[]>(() => listCompareCandidates(settings), [settings])
-  const providers = settings.providers || []
+  const providers = useMemo(() => settings.providers || [], [settings.providers])
   const inputTokensEstimate = estimateCompareTokens(prompt + (context ? `\n\n${context}` : ''))
 
   const selectedRefs = useMemo<CompareModelRef[]>(() => {
@@ -218,6 +218,12 @@ export default function ModelCompare({ prompt, context, history, conversationId,
     await Promise.resolve(window.api.aiCompareCancel(id)).catch(() => {})
   }, [])
 
+  const stopPane = useCallback(async (streamIndex: number) => {
+    const id = compareIdRef.current
+    if (!id) return
+    await Promise.resolve(window.api.aiCompareCancel(id, streamIndex)).catch(() => {})
+  }, [])
+
   const close = useCallback(() => {
     if (phase === 'running') void stopAll()
     onCloseRef.current()
@@ -234,8 +240,8 @@ export default function ModelCompare({ prompt, context, history, conversationId,
     return () => document.removeEventListener('keydown', onKey)
   }, [close])
 
-  const useThis = useCallback(async (pane: Pane) => {
-    if (pane.status !== 'done' || !pane.text.trim()) return
+  const chooseWinner = useCallback(async (pane: Pane) => {
+    if ((pane.status !== 'done' && pane.status !== 'cancelled') || !pane.text.trim()) return
     const compared: ComparedReply[] = panes.map((item) => ({
       providerId: item.providerId,
       model: item.model,
@@ -262,7 +268,7 @@ export default function ModelCompare({ prompt, context, history, conversationId,
             <button className="btn btn-sm" onClick={close}>Close</button>
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Pick {MIN_COMPARE_MODELS} or {MAX_COMPARE_MODELS} models. Each gets the same prompt and attached context.</div>
-          {error && <div role="alert" data-testid="compare-error" style={{ fontSize: 12, color: 'var(--danger, #f87171)' }}>{error}</div>}
+          {error && <div role="alert" data-testid="compare-error" style={{ fontSize: 12, color: 'var(--error)' }}>{error}</div>}
           {candidates.length < MIN_COMPARE_MODELS
             ? <div data-testid="compare-no-candidates" style={{ fontSize: 12, color: 'var(--text-muted)' }}>Configure at least 2 providers (or 2 models on one provider) before comparing.</div>
             : (
@@ -341,10 +347,11 @@ export default function ModelCompare({ prompt, context, history, conversationId,
             <button className="btn btn-sm" onClick={close}>Close</button>
           </div>
         </div>
-        {error && <div role="alert" style={{ fontSize: 12, color: 'var(--danger, #f87171)' }}>{error}</div>}
+        {error && <div role="alert" style={{ fontSize: 12, color: 'var(--error)' }}>{error}</div>}
         <div className="vd-compare-panes">
           {panes.map((pane) => {
             const done = pane.status === 'done'
+            const selectable = (done || pane.status === 'cancelled') && pane.text.trim().length > 0
             return (
               <div
                 key={pane.streamIndex}
@@ -356,9 +363,19 @@ export default function ModelCompare({ prompt, context, history, conversationId,
               >
                 <div className="vd-compare-pane-head">
                   <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{pane.providerName} · {pane.model}</span>
-                  <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{pane.local ? 'local' : 'remote'} · {statusLabel(pane.status)}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{pane.local ? 'local' : 'remote'} · {statusLabel(pane.status)}</span>
+                    {pane.status === 'streaming' && (
+                      <button
+                        className="btn btn-sm btn-error"
+                        data-testid={`compare-stop-${pane.streamIndex}`}
+                        aria-label={`Stop ${pane.model}`}
+                        onClick={() => void stopPane(pane.streamIndex)}
+                      >Stop</button>
+                    )}
+                  </div>
                 </div>
-                <div className="vd-compare-pane-body" aria-live="polite">
+                <div className="vd-compare-pane-body" aria-live="polite" style={pane.status === 'error' ? { color: 'var(--error)' } : undefined}>
                   {pane.status === 'error' ? (pane.error || 'Request failed.') : (pane.text || (pane.status === 'queued' ? 'Waiting…' : pane.status === 'streaming' ? '…' : pane.status === 'cancelled' ? 'Stopped.' : ''))}
                 </div>
                 {(pane.status === 'done' || pane.status === 'error' || pane.status === 'cancelled') && (
@@ -367,13 +384,12 @@ export default function ModelCompare({ prompt, context, history, conversationId,
                     {pane.status === 'done' && (
                       <span>Tokens: {pane.inputTokens ?? 0} in / {pane.outputTokens ?? 0} out · Cost: {formatCompareCost(pane.cost ?? null)}</span>
                     )}
-                    {done && (
+                    {selectable && (
                       <button
                         className="btn btn-sm btn-primary"
                         data-testid={`compare-use-${pane.streamIndex}`}
-                        disabled={!pane.text.trim()}
                         title={`Use this reply from ${pane.providerName} · ${pane.model}`}
-                        onClick={() => void useThis(pane)}
+                        onClick={() => void chooseWinner(pane)}
                       >Use this</button>
                     )}
                   </div>

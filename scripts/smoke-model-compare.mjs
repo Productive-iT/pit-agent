@@ -116,7 +116,8 @@ function startFakeServer(modelId) {
           serverState.barrierHit = serverState.barrierReceived >= 3
         }
         if (entry.aborted) return
-        if (prompt.includes('STOP')) {
+        // PANESTOP: only alpha is slow so the other two can finish while alpha is stopped.
+        if (prompt.includes('STOP') && (!prompt.includes('PANESTOP') || modelId === 'alpha-model')) {
           let count = 0
           interval = setInterval(() => {
             if (entry.aborted || entry.finished) { clearInterval(interval); return }
@@ -340,9 +341,54 @@ try {
     return states.length === 3 && states.every((pane) => pane.status === 'cancelled') ? states : null
   }, 8000)
   assert('(c) Stop all aborts all three servers\' requests', !!abortedAll && !!stoppedStates
-    && (await page.getByTestId('compare-use-0').count()) === 0
-    && stoppedStates.every((pane) => pane.text.includes('Stopped')),
+    && (await page.getByTestId('compare-use-0').count()) === 1
+    && stoppedStates.every((pane) => pane.text.includes('Stopped'))
+    && stoppedStates.every((pane) => pane.text.includes('slow part')),
     `aborted=${requestsForPrompt('STOP').filter((entry) => entry.aborted).length}`)
+  await panes(page).getByRole('button', { name: 'Close', exact: true }).click()
+  await panes(page).waitFor({ state: 'hidden', timeout: 8000 })
+
+  // ── (f) Per-pane Stop aborts exactly 1 of 3 requests; the other two finish ──
+  await openPicker(page, 'PANESTOP compare prompt')
+  await selectModels(page, ['Ollama (Local) · alpha-model', 'LM Studio (Local) · beta-model', 'llama.cpp Server · gamma-model'])
+  await startCompare(page)
+  const paneStopStreaming = await waitFor('pane stop run streaming', async () => {
+    const states = await paneStatuses(page)
+    const alpha = states.find((pane) => pane.model === 'alpha-model')
+    const rest = states.filter((pane) => pane.model !== 'alpha-model')
+    return states.length === 3 && alpha?.status === 'streaming' && /slow part/.test(alpha.text)
+      && rest.every((pane) => pane.status === 'done' || pane.status === 'streaming') ? states : null
+  }, 10_000, 50)
+  const paneStopRequestsBefore = requestsForPrompt('PANESTOP')
+  assert('(f) the alpha pane is slow-streaming before the per-pane Stop while all three servers have a request',
+    !!paneStopStreaming && paneStopRequestsBefore.length === 3,
+    `requests=${paneStopRequestsBefore.length}`)
+  await page.getByRole('button', { name: 'Stop alpha-model', exact: true }).click()
+  const oneAborted = await waitFor('one pane request aborted, two finished', async () => {
+    const entries = requestsForPrompt('PANESTOP')
+    if (entries.length !== 3) return null
+    const alpha = entries.filter((entry) => entry.model === 'alpha-model')
+    const rest = entries.filter((entry) => entry.model !== 'alpha-model')
+    return alpha.length === 1 && alpha[0].aborted && !alpha[0].finished
+      && rest.every((entry) => entry.finished && !entry.aborted) ? entries : null
+  }, 10_000)
+  const paneStopStates = await waitFor('alpha stopped, beta and gamma done', async () => {
+    const states = await paneStatuses(page)
+    if (states.length !== 3) return null
+    const alpha = states.find((pane) => pane.model === 'alpha-model')
+    const rest = states.filter((pane) => pane.model !== 'alpha-model')
+    return alpha?.status === 'cancelled' && rest.every((pane) => pane.status === 'done') ? states : null
+  }, 10_000)
+  assert('(f) per-pane Stop aborts exactly 1 of 3 server requests and the other two finish',
+    !!oneAborted && !!paneStopStates
+      && oneAborted.filter((entry) => entry.aborted && entry.model === 'alpha-model').length === 1
+      && (await page.getByTestId('compare-use-0').count()) === 1,
+    `aborted=${oneAborted ? oneAborted.filter((entry) => entry.aborted).map((entry) => entry.model).join(',') : 'none'}`)
+  const alphaPaneText = (paneStopStates || []).find((pane) => pane.model === 'alpha-model')?.text || ''
+  check('(f) stopped pane shows Stopped with partial text and hides its Stop button',
+    /Stopped/.test(alphaPaneText) && /slow part/.test(alphaPaneText)
+      && (await page.getByRole('button', { name: 'Stop alpha-model', exact: true }).count()) === 0,
+    alphaPaneText.replace(/\s+/g, ' ').slice(0, 110))
   await panes(page).getByRole('button', { name: 'Close', exact: true }).click()
   await panes(page).waitFor({ state: 'hidden', timeout: 8000 })
 

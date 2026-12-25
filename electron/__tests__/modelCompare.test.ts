@@ -235,6 +235,75 @@ describe('main-process model compare service (#91)', () => {
     expect(other.events).toHaveLength(0)
   })
 
+  it('cancelPane aborts only the chosen pane, validates the index, and the other panes still finish', async () => {
+    const encoder = new TextEncoder()
+    const gates: Array<() => void> = []
+    const calls: Array<{ model: string; signal: AbortSignal }> = []
+    const impl = vi.fn(async (_url: string, init: any) => {
+      const body = JSON.parse(String(init.body || '{}'))
+      calls.push({ model: body.model, signal: init.signal })
+      let closed = false
+      const bodyStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const send = (text: string) => {
+            if (!closed) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`))
+          }
+          send(`${body.model}-part `)
+          gates.push(() => {
+            if (closed) return
+            closed = true
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+            controller.close()
+          })
+          init.signal.addEventListener('abort', () => {
+            try { controller.error(Object.assign(new Error('Aborted'), { name: 'AbortError' })) } catch { /* already closed */ }
+          })
+        },
+      })
+      return {
+        ok: true, status: 200,
+        headers: { get: (name: string) => name.toLowerCase() === 'content-type' ? 'text/event-stream' : null },
+        body: bodyStream, text: async () => '', json: async () => ({}),
+      } as any
+    })
+    const svc = service({ fetchImpl: impl as unknown as typeof fetch })
+    const { sender, events } = makeSender(1)
+    const other = makeSender(2)
+    const result = await svc.start(request([
+      { providerId: 'ollama', model: 'alpha' },
+      { providerId: 'lmstudio', model: 'beta' },
+      { providerId: 'llamacpp', model: 'gamma' },
+    ]), sender)
+    expect('compareId' in result).toBe(true)
+    if (!('compareId' in result)) return
+    await waitFor(() => calls.length === 3 && gates.length === 3 && events.filter((event) => event.type === 'chunk').length === 3)
+
+    // Invalid index forms and other senders never abort anything.
+    expect(svc.cancelPane(result.compareId, 1.5, sender.id)).toBe(false)
+    expect(svc.cancelPane(result.compareId, -1, sender.id)).toBe(false)
+    expect(svc.cancelPane(result.compareId, 3, sender.id)).toBe(false)
+    expect(svc.cancelPane(result.compareId, 0, other.sender.id)).toBe(false)
+    expect(svc.cancelPane('missing-compare', 0, sender.id)).toBe(false)
+    expect(calls.every((call) => !call.signal.aborted)).toBe(true)
+
+    expect(svc.cancelPane(result.compareId, 1, sender.id)).toBe(true)
+    await waitFor(() => terminalFor(events, 1)?.type === 'cancelled')
+    expect(calls[1].signal.aborted).toBe(true)
+    expect(calls.filter((call) => call.signal.aborted)).toHaveLength(1)
+    expect(terminalFor(events, 1)).toMatchObject({ type: 'cancelled', text: 'beta-part ' })
+    expect(svc.activeCount()).toBe(1)
+    expect(svc.cancelPane(result.compareId, 1, sender.id)).toBe(false)
+
+    gates[0]()
+    gates[2]()
+    await waitFor(() => terminalFor(events, 0)?.type === 'done' && terminalFor(events, 2)?.type === 'done')
+    expect(terminalFor(events, 0)).toMatchObject({ type: 'done', text: 'alpha-part ' })
+    expect(terminalFor(events, 2)).toMatchObject({ type: 'done', text: 'gamma-part ' })
+    expect([0, 1, 2].every((index) => events.some((event) => event.streamIndex === index))).toBe(true)
+    expect(other.events).toHaveLength(0)
+    await waitFor(() => svc.activeCount() === 0)
+  })
+
   it('times out a stalled stream per stream without stopping the others', async () => {
     const fetcher = fakeFetch({ alpha: 'hang', beta: ['B1'] })
     const svc = service({ fetchImpl: fetcher.impl, timeoutMs: 40 })
