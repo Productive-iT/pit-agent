@@ -31,6 +31,7 @@ export type SemanticIndexApiDeps = {
   getWorkspacePath: () => string | null | undefined
   loadSettings: () => Promise<Record<string, any>>
   broadcastStatus?: (status: SemanticIndexStatus) => void
+  isPackaged?: boolean
 }
 
 export type SemanticIndexQueryResponse = { ok: true; hits: SemanticIndexHit[]; modelId?: string; root: string } | { ok: false; error: string }
@@ -52,7 +53,7 @@ export function createSemanticIndexApi(deps: SemanticIndexApiDeps) {
       enabled: settings.semanticIndexEnabled === true,
     }
   }
-  const indexOptions = (maxMb: number): SemanticIndexOptions => ({ userDataDir: deps.userDataDir, maxMb, onStatus: deps.broadcastStatus })
+  const indexOptions = (maxMb: number): SemanticIndexOptions => ({ userDataDir: deps.userDataDir, maxMb, onStatus: deps.broadcastStatus, isPackaged: deps.isPackaged })
   const activateWatcher = (root: string, options: SemanticIndexOptions) => {
     setSemanticIndexWatchEnabled(root, true, options)
     void startRepoIndexWatcher(root).catch(() => {})
@@ -74,8 +75,8 @@ export function createSemanticIndexApi(deps: SemanticIndexApiDeps) {
   }
 
   async function clear(): Promise<SemanticIndexStatusResponse & { success?: true }> {
-    const { maxMb, root, enabled } = await optionsFor()
-    if (!enabled) return { ok: false, error: SEMANTIC_INDEX_DISABLED_MESSAGE }
+    // Deleting local index data is always allowed, even when the toggle is off.
+    const { maxMb, root } = await optionsFor()
     if (!root) return { ok: false, error: SEMANTIC_INDEX_NO_WORKSPACE_MESSAGE }
     const cleared = await clearSemanticIndex(root, indexOptions(maxMb))
     return { ok: true, success: true, status: cleared }
@@ -128,6 +129,7 @@ export async function searchRepoWithSemantic(options: {
   limit?: number
   settings: { semanticIndexEnabled?: boolean; semanticIndexMaxMb?: number }
   userDataDir: string
+  isPackaged?: boolean
 }): Promise<{ result: string; mode: 'semantic' | 'keyword'; fallbackReason?: string }> {
   const root = options.root
   const query = String(options.query || '').trim()
@@ -136,7 +138,7 @@ export async function searchRepoWithSemantic(options: {
   if (options.settings.semanticIndexEnabled === true && query) {
     try {
       const maxMb = clampSemanticIndexMaxMb(options.settings.semanticIndexMaxMb ?? SEMANTIC_INDEX_DEFAULT_MAX_MB)
-      const indexOptions: SemanticIndexOptions = { userDataDir: options.userDataDir, maxMb }
+      const indexOptions: SemanticIndexOptions = { userDataDir: options.userDataDir, maxMb, isPackaged: options.isPackaged }
       setSemanticIndexWatchEnabled(root, true, indexOptions)
       const ensured = await ensureSemanticIndex(root, indexOptions)
       if (ensured.state === 'error') {

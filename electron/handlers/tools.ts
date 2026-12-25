@@ -612,6 +612,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
               limit: Number(tool.args.limit || 30),
               settings: { semanticIndexEnabled: policySettings.semanticIndexEnabled === true, semanticIndexMaxMb: policySettings.semanticIndexMaxMb },
               userDataDir: app.getPath('userData'),
+              isPackaged: app.isPackaged,
             })
             return { result: search.result }
           }

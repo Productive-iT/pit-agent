@@ -62,6 +62,8 @@ export type SemanticIndexOptions = {
   debounceMs?: number
   yieldBetweenFiles?: boolean
   maxFiles?: number
+  /** Set from app.isPackaged by the main process; gates the QA hash embedder. */
+  isPackaged?: boolean
 }
 
 export type SemanticIndexManifestChunk = { startLine: number; endLine: number; preview: string }
@@ -104,6 +106,7 @@ type SemanticIndexRuntime = {
   debounceMs: number
   yieldBetweenFiles: boolean
   watchEnabled: boolean
+  isPackaged?: boolean
   embedderOverride?: SemanticIndexEmbedder
   onStatus?: (status: SemanticIndexStatus) => void
   manifestCache?: { manifest: SemanticIndexManifest; vectors: Float32Array; offsets: Map<string, number> }
@@ -173,9 +176,16 @@ export function createHashEmbedder(dimension = 64): SemanticIndexEmbedder {
   return { modelId: 'qa-hash-embedder', dimension, embedDocument: embed, embedQuery: embed }
 }
 
-async function resolveEmbedder(root: string): Promise<SemanticIndexEmbedder> {
+/** QA hash embedder is for unpacked dev builds and tests; packaged builds always use the real model. */
+export function shouldUseQaHashEmbedder(isPackaged?: boolean): boolean {
+  if (isPackaged === true) return false
+  if (isPackaged === false) return true
+  return process.env.NODE_ENV === 'test'
+}
+
+async function resolveEmbedder(root: string, isPackaged?: boolean): Promise<SemanticIndexEmbedder> {
   if (testEmbedderProvider) return testEmbedderProvider({ root })
-  if (process.env[SEMANTIC_QA_EMBEDDER_ENV] === SEMANTIC_QA_HASH_EMBEDDER) return createHashEmbedder()
+  if (process.env[SEMANTIC_QA_EMBEDDER_ENV] === SEMANTIC_QA_HASH_EMBEDDER && shouldUseQaHashEmbedder(isPackaged)) return createHashEmbedder()
   const { acquireSemanticEmbedding } = await import('./localModels')
   const access = await acquireSemanticEmbedding()
   return { modelId: access.modelId, embedDocument: access.embedDocument, embedQuery: access.embedQuery }
@@ -278,6 +288,7 @@ function getRuntime(root: string, options: RuntimeOptions): SemanticIndexRuntime
   }
   if (options.onStatus) runtime.onStatus = options.onStatus
   if (options.embedder) runtime.embedderOverride = options.embedder
+  if (options.isPackaged !== undefined) runtime.isPackaged = options.isPackaged
   if (options.debounceMs !== undefined) runtime.debounceMs = Math.max(0, options.debounceMs)
   if (options.yieldBetweenFiles !== undefined) runtime.yieldBetweenFiles = options.yieldBetweenFiles
   if (options.maxBytes !== undefined || options.maxMb !== undefined) runtime.maxBytes = resolveMaxBytes(options)
@@ -506,7 +517,7 @@ async function runFullScan(runtime: SemanticIndexRuntime, force: boolean, option
   emitStatus(runtime, { state: 'indexing', files: 0, total: 0, maxMb: maxBytes / (1024 * 1024), error: undefined, message: undefined, capReached: false })
   let embedder: SemanticIndexEmbedder
   try {
-    embedder = options.embedder || runtime.embedderOverride || await resolveEmbedder(root)
+    embedder = options.embedder || runtime.embedderOverride || await resolveEmbedder(root, runtime.isPackaged)
   } catch (error) {
     emitError(runtime, errorMessage(error), 0)
     return
@@ -614,7 +625,7 @@ async function runIncremental(runtime: SemanticIndexRuntime, relPaths: string[],
   emitStatus(runtime, { state: 'indexing', files: 0, total: relPaths.length, maxMb, error: undefined, message: undefined })
   let embedder: SemanticIndexEmbedder
   try {
-    embedder = options.embedder || runtime.embedderOverride || await resolveEmbedder(root)
+    embedder = options.embedder || runtime.embedderOverride || await resolveEmbedder(root, runtime.isPackaged)
   } catch (error) {
     emitError(runtime, errorMessage(error))
     return
@@ -868,7 +879,7 @@ export async function querySemanticIndex(root: string, text: string, k = SEMANTI
   }
   let embedder: SemanticIndexEmbedder
   try {
-    embedder = options.embedder || runtime.embedderOverride || await resolveEmbedder(runtime.root)
+    embedder = options.embedder || runtime.embedderOverride || await resolveEmbedder(runtime.root, runtime.isPackaged)
   } catch (error) {
     return { error: errorMessage(error) }
   }
