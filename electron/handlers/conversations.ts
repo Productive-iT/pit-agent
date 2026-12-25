@@ -12,6 +12,7 @@ import { app, dialog, ipcMain } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { deleteConversation, isValidSessionId, listConversations, normalizeConversation, readConversation, redactSecrets, saveConversation } from '../conversationStore'
+import { createFolder, deleteFolder, listFolders, moveConversation, pinConversation, pinFolder, renameFolder } from '../conversationFolders'
 import { loadConfiguredApiKeys } from './settings'
 import { APP_NAME } from '../../shared/brand'
 
@@ -26,6 +27,8 @@ export function registerConversationHandlers() {
     branches?: unknown[]
     activeBranchId?: string
     pinned?: boolean
+    pinnedAt?: number
+    folderId?: string | null
     personaId?: string
     summary?: string
     resume?: Record<string, unknown>
@@ -42,8 +45,77 @@ export function registerConversationHandlers() {
     try {
       const existing = await readConversation(conversationsDir(), id)
       if (!existing) throw new Error('Conversation not found')
-      const saved = await saveConversation(conversationsDir(), { ...existing, ...patch }, await loadConfiguredApiKeys())
+      const next = { ...existing, ...patch }
+      if (patch.pinned === true && !existing.pinned) next.pinnedAt = Date.now()
+      const saved = await saveConversation(conversationsDir(), next, await loadConfiguredApiKeys())
       return saved
+    } catch (err: any) {
+      return { error: err.message }
+    }
+  })
+
+  // Chat folders and pins (#90). The folder store is validated and migrated in conversationFolders.ts.
+  ipcMain.handle('conversations:foldersList', async () => {
+    try {
+      return await listFolders(conversationsDir())
+    } catch (err: any) {
+      return { error: err.message }
+    }
+  })
+
+  ipcMain.handle('conversations:folderCreate', async (_event, input: { name?: unknown; pinned?: unknown } | string) => {
+    try {
+      const name = typeof input === 'string' ? input : input?.name
+      const pinned = typeof input === 'object' && input !== null ? input.pinned === true : false
+      return await createFolder(conversationsDir(), name, { pinned })
+    } catch (err: any) {
+      return { error: err.message }
+    }
+  })
+
+  ipcMain.handle('conversations:folderRename', async (_event, id: string, name: unknown) => {
+    try {
+      return await renameFolder(conversationsDir(), id, name)
+    } catch (err: any) {
+      return { error: err.message }
+    }
+  })
+
+  ipcMain.handle('conversations:folderPin', async (_event, id: string, pinned: unknown) => {
+    try {
+      return await pinFolder(conversationsDir(), id, pinned)
+    } catch (err: any) {
+      return { error: err.message }
+    }
+  })
+
+  ipcMain.handle('conversations:folderDelete', async (_event, id: string, mode: 'keep-chats' | 'delete-chats' = 'keep-chats') => {
+    try {
+      const result = await deleteFolder(conversationsDir(), id, mode, await loadConfiguredApiKeys())
+      if ('success' in result && result.mode === 'delete-chats') {
+        for (const conversationId of result.conversationIds) {
+          await fs.promises.rm(path.join(app.getPath('userData'), 'checkpoints', conversationId), { recursive: true, force: true })
+        }
+      }
+      return result
+    } catch (err: any) {
+      return { error: err.message }
+    }
+  })
+
+  ipcMain.handle('conversations:move', async (_event, id: string, folderId: string | null) => {
+    try {
+      const result = await moveConversation(conversationsDir(), id, folderId, await loadConfiguredApiKeys())
+      return 'success' in result ? { success: true } : result
+    } catch (err: any) {
+      return { error: err.message }
+    }
+  })
+
+  ipcMain.handle('conversations:pin', async (_event, id: string, pinned: boolean) => {
+    try {
+      const result = await pinConversation(conversationsDir(), id, pinned, { secrets: await loadConfiguredApiKeys() })
+      return 'success' in result ? { success: true } : result
     } catch (err: any) {
       return { error: err.message }
     }
