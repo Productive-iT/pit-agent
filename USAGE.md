@@ -283,7 +283,7 @@ Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name`
 - Text is split into ~60-line chunks with a 10-line overlap. Vectors are stored as Float32 binary files plus a JSON manifest with file mtime, size, and hash under `<userData>/semantic-index/<sha256(workspace root)>/`. Nothing is written to the workspace, and no network calls are made.
 - Updates are incremental. File watcher events and editor saves are debounced by 2 seconds, one worker runs at a time, and only changed files are re-embedded. Removed files lose their chunks. The index stops adding files at the size cap and shows **Cap reached**. **Clear index** deletes the folder for the open workspace.
 - When the index is enabled and ready, the agent's `repo_search` tool returns semantic top chunks (path, lines, snippet, score) instead of keyword hits. With the toggle off, `repo_search` keeps the existing keyword behavior.
-- IPC: `semanticIndex:status`, `semanticIndex:rebuild`, `semanticIndex:clear`, and `semanticIndex:query`, plus the `semantic-index:status` event. The main process loads settings and refuses rebuild, query, and clear while the feature is off.
+- IPC: `semanticIndex:status`, `semanticIndex:rebuild`, `semanticIndex:clear`, and `semanticIndex:query`, plus the `semantic-index:status` event. The main process loads settings and refuses rebuild and query while the feature is off. **Clear index** stays usable whenever a workspace is open, even when the toggle is off, so local index data can always be deleted.
 
 ### Chat @-mentions (#89)
 

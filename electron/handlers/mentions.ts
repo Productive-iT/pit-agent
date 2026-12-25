@@ -36,7 +36,7 @@ export function registerMentionHandlers(getWorkspacePath: () => string | null | 
         if (!semanticEnabled) {
           codebase = async () => ({ error: '@codebase needs the local semantic codebase index. Enable it in Settings → Context & Rules → Indexing.' })
         } else {
-          const options = { userDataDir: app.getPath('userData'), maxMb }
+          const options = { userDataDir: app.getPath('userData'), maxMb, isPackaged: app.isPackaged }
           setSemanticIndexWatchEnabled(workspace, true, options)
           const ensured = await ensureSemanticIndex(workspace, options)
           if (ensured.state === 'error') {

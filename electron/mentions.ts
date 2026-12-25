@@ -172,6 +172,152 @@ async function resolveSymbolBlock(workspace: string, request: ContextMentionRequ
   return { ok: true, block: { kind: 'symbol', name: symbol, relativePath: `${target.relative}:${lineNumber}`, tokens: 0, trimmed: false, content, request } }
 }
 
+function unquoteGitPath(rawValue: string): string | null {
+  const raw = rawValue.trim()
+  if (!raw.startsWith('"')) return raw
+  let out = ''
+  for (let index = 1; index < raw.length; index++) {
+    const ch = raw[index]
+    if (ch === '"') return out
+    if (ch !== '\\') { out += ch; continue }
+    const next = raw[++index]
+    if (next === undefined) return null
+    if (next === 'n') out += '\n'
+    else if (next === 't') out += '\t'
+    else if (next === 'r') out += '\r'
+    else if (next === 'b') out += '\b'
+    else if (next === 'f') out += '\f'
+    else if (next === 'v') out += '\v'
+    else if (next === 'a') out += '\x07'
+    else if (next === '\\' || next === '"') out += next
+    else if (/[0-7]/.test(next)) {
+      let octal = next
+      for (let count = 0; count < 2 && raw[index + 1] !== undefined && /[0-7]/.test(raw[index + 1]); count++) octal += raw[++index]
+      out += String.fromCharCode(parseInt(octal, 8))
+    } else out += next
+  }
+  return null
+}
+
+function findClosingQuote(value: string): number {
+  for (let index = 1; index < value.length; index++) {
+    if (value[index] === '\\') { index += 1; continue }
+    if (value[index] === '"') return index
+  }
+  return -1
+}
+
+function stripDiffPrefix(raw: string): string | null {
+  const value = unquoteGitPath(raw)
+  if (value === null) return null
+  if (value.startsWith('a/') || value.startsWith('b/')) return value.slice(2)
+  return value
+}
+
+function diffHeaderPathCandidates(header: string): string[] | null {
+  const rest = header.slice('diff --git '.length).trim()
+  if (!rest) return null
+  const candidates: string[] = []
+  const push = (raw: string): boolean => {
+    const pathValue = stripDiffPrefix(raw)
+    if (pathValue === null) return false
+    candidates.push(pathValue)
+    return true
+  }
+  if (rest.startsWith('"')) {
+    const end = findClosingQuote(rest)
+    if (end < 0 || !push(rest.slice(0, end + 1))) return null
+    const after = rest.slice(end + 1).trimStart()
+    if (!after) return null
+    if (after.startsWith('"')) {
+      const end2 = findClosingQuote(after)
+      if (end2 < 0 || !push(after.slice(0, end2 + 1))) return null
+    } else if (!push(after)) return null
+    return candidates
+  }
+  let found = false
+  for (let index = rest.indexOf(' b/'); index >= 0; index = rest.indexOf(' b/', index + 1)) {
+    found = true
+    if (!push(rest.slice(0, index)) || !push(rest.slice(index + 1))) return null
+  }
+  return found ? candidates : null
+}
+
+function diffSectionPaths(section: string): { paths: string[]; valid: boolean } {
+  const lines = section.split('\n')
+  const paths: string[] = []
+  const header = lines[0] || ''
+  if (!header.startsWith('diff --git ')) return { paths, valid: false }
+  const headerPaths = diffHeaderPathCandidates(header)
+  if (!headerPaths) return { paths, valid: false }
+  paths.push(...headerPaths)
+  let valid = true
+  const renamePrefixes = ['rename from ', 'rename to ', 'copy from ', 'copy to ']
+  for (const line of lines.slice(1)) {
+    const prefix = renamePrefixes.find((item) => line.startsWith(item))
+    if (prefix) {
+      const value = unquoteGitPath(line.slice(prefix.length))
+      if (value === null) valid = false
+      else paths.push(value)
+      continue
+    }
+    if (line.startsWith('--- ') || line.startsWith('+++ ')) {
+      const raw = line.slice(4).split('\t')[0]
+      if (raw === '/dev/null') continue
+      const value = stripDiffPrefix(raw)
+      if (value === null) valid = false
+      else paths.push(value)
+      continue
+    }
+    const binary = /^Binary files (.+) and (.+) differ$/.exec(line)
+    if (binary) {
+      const oldPath = stripDiffPrefix(binary[1])
+      const newPath = stripDiffPrefix(binary[2])
+      if (oldPath === null || newPath === null) valid = false
+      else {
+        if (oldPath !== '/dev/null') paths.push(oldPath)
+        if (newPath !== '/dev/null') paths.push(newPath)
+      }
+    }
+  }
+  return { paths, valid }
+}
+
+function isDiffSectionAllowed(workspace: string, section: string): boolean {
+  const { paths, valid } = diffSectionPaths(section)
+  if (!valid || paths.length === 0) return false
+  for (const relPath of paths) {
+    const absolute = path.resolve(workspace, relPath.replace(/\\/g, '/'))
+    if (!isPathInsideWorkspace(workspace, absolute)) return false
+    if (isExcludedMentionPath(workspace, absolute)) return false
+  }
+  return true
+}
+
+export function filterDiffSections(workspace: string, diff: string): { kept: string; omitted: number } {
+  const lines = diff.replace(/\r\n/g, '\n').split('\n')
+  const sections: string[][] = []
+  let current: string[] | null = null
+  for (const line of lines) {
+    if (line.startsWith('diff --git ')) {
+      if (current) sections.push(current)
+      current = [line]
+    } else if (current) {
+      current.push(line)
+    }
+  }
+  if (current) sections.push(current)
+  if (sections.length === 0) return diff.trim() ? { kept: '', omitted: 1 } : { kept: '', omitted: 0 }
+  const kept: string[] = []
+  let omitted = 0
+  for (const section of sections) {
+    const text = section.join('\n').trimEnd()
+    if (isDiffSectionAllowed(workspace, text)) kept.push(text)
+    else omitted += 1
+  }
+  return { kept: kept.join('\n'), omitted }
+}
+
 async function resolveDiffBlock(workspace: string, request: ContextMentionRequest, readGitDiff?: MentionResolveInput['readGitDiff']): Promise<ResolveOutcome> {
   if (!readGitDiff) return { ok: false, error: 'Git diff is unavailable.' }
   const scope = request.scope === 'staged' ? 'staged' : request.scope === 'file' ? 'file' : 'working'
@@ -185,7 +331,17 @@ async function resolveDiffBlock(workspace: string, request: ContextMentionReques
   }
   const diff = await readGitDiff(scope, filePath)
   if (typeof diff !== 'string') return { ok: false, error: diff.error || 'Could not read the git diff.' }
-  const text = diff.trim() ? truncateText(diff, MENTION_MAX_DIFF_CHARS) : `(no ${label} changes)`
+  const filtered = filterDiffSections(workspace, diff)
+  const omittedNote = filtered.omitted > 0
+    ? `${filtered.omitted} excluded ${filtered.omitted === 1 ? 'file' : 'files'} omitted`
+    : ''
+  let text: string
+  if (!filtered.kept.trim()) {
+    text = omittedNote ? `(no ${label} changes; ${omittedNote})` : `(no ${label} changes)`
+  } else {
+    const prefix = omittedNote ? `(${omittedNote})\n` : ''
+    text = truncateText(prefix + filtered.kept, MENTION_MAX_DIFF_CHARS)
+  }
   const content = [`[git diff] ${label}`, '```diff', text, '```'].join('\n')
   const name = scope === 'staged' ? 'Staged diff' : scope === 'working' ? 'Working tree diff' : `${filePath} (diff)`
   const relativePath = scope === 'file' ? String(filePath) : label

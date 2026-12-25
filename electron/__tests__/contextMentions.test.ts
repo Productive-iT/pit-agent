@@ -73,7 +73,8 @@ describe('resolveContextMentions', () => {
     const calls: Array<{ scope: string; filePath?: string }> = []
     const readGitDiff = async (scope: 'working' | 'staged' | 'file', filePath?: string) => {
       calls.push({ scope, filePath })
-      return `diff --git a/${filePath || 'all'} (${scope})\n+MARK`
+      const target = filePath || 'src/app.ts'
+      return `diff --git a/${target} b/${target}\n--- a/${target}\n+++ b/${target}\n@@ -1 +1 @@\n+MARK (${scope})`
     }
     const result = await resolveContextMentions({
       workspace,
@@ -94,6 +95,133 @@ describe('resolveContextMentions', () => {
     ])
     expect(result.mentions.map((mention) => mention.name)).toEqual(['Working tree diff', 'Staged diff', 'src/app.ts (diff)'])
     expect(result.mentions[2].content).toContain('+MASK'.replace('MASK', 'MARK'))
+  })
+
+  it('omits excluded files from working and staged diff mentions and shows a count only', async () => {
+    const envDiff = [
+      'diff --git a/.env b/.env',
+      'index 1111111..2222222 100644',
+      '--- a/.env',
+      '+++ b/.env',
+      '@@ -1 +1 @@',
+      '-SECRET_TOKEN=old_secret_value',
+      '+SECRET_TOKEN=new_secret_value',
+    ].join('\n')
+    const sourceDiff = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      'index 3333333..4444444 100644',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1,2 @@',
+      ' export function greet(name: string) {',
+      '+export const added = 1',
+    ].join('\n')
+    for (const scope of ['working', 'staged'] as const) {
+      const result = await resolveContextMentions({
+        workspace,
+        mentions: [{ kind: 'diff', scope }],
+        budgetTokens: 12000,
+        readGitDiff: async () => `${envDiff}\n${sourceDiff}`,
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const content = result.mentions[0].content
+      expect(content).toContain(`[git diff] ${scope === 'staged' ? 'staged' : 'working tree'}`)
+      expect(content).toContain('+export const added = 1')
+      expect(content).toContain('(1 excluded file omitted)')
+      expect(content).not.toContain('.env')
+      expect(content).not.toContain('SECRET_TOKEN')
+      expect(content).not.toContain('new_secret_value')
+    }
+  })
+
+  it('omits a rename into an excluded file using rename from/to lines', async () => {
+    const renameDiff = [
+      'diff --git a/src/old.ts b/.env',
+      'similarity index 90%',
+      'rename from src/old.ts',
+      'rename to .env',
+      'index 5555555..6666666 100644',
+      '--- a/src/old.ts',
+      '+++ b/.env',
+      '@@ -1 +1 @@',
+      '-export const old = 1',
+      '+SECRET_TOKEN=renamed_secret_value',
+    ].join('\n')
+    const sourceDiff = 'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n+export const added = 2'
+    const result = await resolveContextMentions({
+      workspace,
+      mentions: [{ kind: 'diff', scope: 'working' }],
+      budgetTokens: 12000,
+      readGitDiff: async () => `${renameDiff}\n${sourceDiff}`,
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const content = result.mentions[0].content
+    expect(content).toContain('+export const added = 2')
+    expect(content).toContain('(1 excluded file omitted)')
+    expect(content).not.toContain('.env')
+    expect(content).not.toContain('renamed_secret_value')
+    expect(content).not.toContain('src/old.ts')
+  })
+
+  it('omits binary and outside-root diff sections but keeps allowed binary sections', async () => {
+    const sections = [
+      [
+        'diff --git a/.ssh/id_rsa b/.ssh/id_rsa',
+        'index 1111111..2222222 100644',
+        'Binary files a/.ssh/id_rsa and b/.ssh/id_rsa differ',
+      ].join('\n'),
+      [
+        'diff --git a/server.key b/server.key',
+        'index 3333333..4444444 100644',
+        'Binary files a/server.key and b/server.key differ',
+      ].join('\n'),
+      [
+        'diff --git a/../outside.ts b/../outside.ts',
+        'index 5555555..6666666 100644',
+        '--- a/../outside.ts',
+        '+++ b/../outside.ts',
+        '@@ -1 +1 @@',
+        '+OUTSIDE_SECRET_MARKER',
+      ].join('\n'),
+      [
+        'diff --git a/src/logo.png b/src/logo.png',
+        'index 7777777..8888888 100644',
+        'Binary files /dev/null and b/src/logo.png differ',
+      ].join('\n'),
+    ]
+    const result = await resolveContextMentions({
+      workspace,
+      mentions: [{ kind: 'diff', scope: 'working' }],
+      budgetTokens: 12000,
+      readGitDiff: async () => sections.join('\n'),
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const content = result.mentions[0].content
+    expect(content).toContain('(3 excluded files omitted)')
+    expect(content).toContain('Binary files /dev/null and b/src/logo.png differ')
+    expect(content).not.toContain('OUTSIDE_SECRET_MARKER')
+    expect(content).not.toContain('id_rsa')
+    expect(content).not.toContain('server.key')
+    expect(content).not.toContain('outside.ts')
+  })
+
+  it('reports no changes plus the omitted count when only excluded files changed', async () => {
+    const envDiff = 'diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-SECRET_TOKEN=old\n+SECRET_TOKEN=secret_only_change'
+    const result = await resolveContextMentions({
+      workspace,
+      mentions: [{ kind: 'diff', scope: 'working' }],
+      budgetTokens: 12000,
+      readGitDiff: async () => envDiff,
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const content = result.mentions[0].content
+    expect(content).toContain('(no working tree changes; 1 excluded file omitted)')
+    expect(content).not.toContain('.env')
+    expect(content).not.toContain('secret_only_change')
   })
 
   it('uses @codebase semantic top 8 chunks when the index is available', async () => {

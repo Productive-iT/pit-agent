@@ -59,13 +59,15 @@ try {
   git('config user.name "Smoke Test"')
   git('config core.autocrlf false')
   git('add -A')
+  git('add -f .env')
   git('commit -q -m "fixture baseline"')
 } catch (error) {
   console.error(`ERROR  could not prepare git fixture: ${error instanceof Error ? error.message : String(error)}`)
   process.exit(1)
 }
-// Working tree change so the working-tree diff mention has content.
+// Working tree changes so the working-tree diff mention has content, including a tracked .env change.
 fs.writeFileSync(path.join(workspace, 'src', 'math.ts'), `${MATH_SOURCE}export function subtractNumbers(a: number, b: number) { return a - b }\n`)
+fs.writeFileSync(path.join(workspace, '.env'), 'SECRET_TOKEN=rotated_secret_value_9f3a\n')
 fs.writeFileSync(path.join(userData, 'recent-workspaces.json'), JSON.stringify({ version: 1, paths: [workspace] }, null, 2))
 
 const electronPath = createRequire(import.meta.url)('electron')
@@ -291,7 +293,10 @@ try {
       && sentRequest.userContent.includes('binarySearch(sorted: number[]')
       && sentRequest.userContent.includes('[git diff] working tree')
       && sentRequest.userContent.includes('subtractNumbers')
+      && sentRequest.userContent.includes('(1 excluded file omitted)')
+      && !sentRequest.userContent.includes('.env')
       && !sentRequest.userContent.includes('SECRET_TOKEN')
+      && !sentRequest.userContent.includes('rotated_secret_value_9f3a')
       && !sentRequest.userContent.includes('largeValue0'),
     `length=${sentRequest?.userContent.length} hasFolder=${sentRequest?.userContent.includes('[folder] src')} hasSymbol=${sentRequest?.userContent.includes('[symbol] binarySearch')} hasDiff=${sentRequest?.userContent.includes('[git diff] working tree')}`)
   await waitFor('chips cleared after send', async () => !(await page.getByLabel('Attached context', { exact: true }).count()), 5000)
