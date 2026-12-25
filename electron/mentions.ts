@@ -21,6 +21,8 @@ import {
 } from '../src/lib/contextMentions'
 import { isSemanticIndexExcluded } from './semanticIndex'
 import { isPathInsideWorkspace, resolvesInsideWorkspace } from './toolPolicy'
+import { resolveAgentPath } from './lib/multiRoot'
+import type { WorkspaceRootInfo } from '../src/lib/workspaceRoots'
 
 export const MENTION_MAX_FILE_CHARS = 48000
 export const MENTION_MAX_FOLDER_ENTRIES = 80
@@ -38,6 +40,9 @@ export type MentionCodebaseHit = { path: string; startLine: number; endLine: num
 
 export type MentionResolveInput = {
   workspace: string
+  /** Multi-root workspace roots (#92); absent keeps single-root behavior. */
+  roots?: WorkspaceRootInfo[]
+  primaryRootId?: string
   mentions: ContextMentionRequest[]
   query?: string
   budgetTokens: number
@@ -58,14 +63,37 @@ function posixRelative(workspace: string, target: string): string {
 export function isExcludedMentionPath(workspace: string, absolutePath: string): boolean {
   const relative = posixRelative(workspace, absolutePath)
   if (!relative || relative.startsWith('..')) return true
+  return isExcludedRelative(relative)
+}
+
+function isExcludedRelative(relative: string): boolean {
+  if (!relative || relative.startsWith('..')) return true
   const segments = relative.split('/')
   if (segments.some((segment) => segment.startsWith('.'))) return true
   return isSemanticIndexExcluded(relative)
 }
 
-async function resolveInsideWorkspace(workspace: string, inputPath: string | undefined): Promise<{ ok: true; absolute: string; relative: string } | { ok: false; error: string }> {
+type MentionTarget =
+  | { ok: true; absolute: string; relative: string; rootPath: string; prefix: string }
+  | { ok: false; error: string }
+
+async function resolveInsideWorkspace(
+  workspace: string,
+  inputPath: string | undefined,
+  roots?: WorkspaceRootInfo[],
+  primaryRootId?: string,
+): Promise<MentionTarget> {
   const raw = String(inputPath || '').trim()
   if (!raw) return { ok: false, error: 'Blocked mention: a workspace path is required.' }
+  if (roots && roots.length) {
+    const resolved = await resolveAgentPath(raw, roots, primaryRootId)
+    if (!resolved.ok || !resolved.rel) return { ok: false, error: 'Blocked mention: the path is outside the open workspace.' }
+    if (isExcludedRelative(resolved.rel)) return { ok: false, error: 'Blocked mention: excluded files (.env, keys, certificates, SSH/cloud credentials, secret files) cannot be attached.' }
+    const primary = roots.find((root) => root.id === primaryRootId) || roots[0]
+    const prefix = resolved.root.id === primary.id ? '' : resolved.root.name
+    const relative = prefix ? `${prefix}/${resolved.rel}` : resolved.rel
+    return { ok: true, absolute: resolved.absolute, relative, rootPath: resolved.root.path, prefix }
+  }
   const absolute = path.resolve(workspace, raw)
   if (!isPathInsideWorkspace(workspace, absolute) || !(await resolvesInsideWorkspace(workspace, absolute))) {
     return { ok: false, error: 'Blocked mention: the path is outside the open workspace.' }
@@ -73,7 +101,7 @@ async function resolveInsideWorkspace(workspace: string, inputPath: string | und
   const relative = posixRelative(workspace, absolute)
   if (!relative || relative.startsWith('..')) return { ok: false, error: 'Blocked mention: the path is outside the open workspace.' }
   if (isExcludedMentionPath(workspace, absolute)) return { ok: false, error: 'Blocked mention: excluded files (.env, keys, certificates, SSH/cloud credentials, secret files) cannot be attached.' }
-  return { ok: true, absolute, relative }
+  return { ok: true, absolute, relative, rootPath: workspace, prefix: '' }
 }
 
 function languageFor(filePath: string): string {
@@ -88,8 +116,8 @@ function truncateText(text: string, maxChars: number): string {
   return lastNewline > maxChars * 0.6 ? slice.slice(0, lastNewline) : slice
 }
 
-async function resolveFileBlock(workspace: string, request: ContextMentionRequest): Promise<ResolveOutcome> {
-  const target = await resolveInsideWorkspace(workspace, request.path)
+async function resolveFileBlock(workspace: string, request: ContextMentionRequest, roots?: WorkspaceRootInfo[], primaryRootId?: string): Promise<ResolveOutcome> {
+  const target = await resolveInsideWorkspace(workspace, request.path, roots, primaryRootId)
   if (!target.ok) return target
   const stat = await fs.promises.stat(target.absolute).catch(() => null)
   if (!stat || !stat.isFile()) return { ok: false, error: 'Blocked mention: the file does not exist.' }
@@ -103,9 +131,11 @@ async function resolveFileBlock(workspace: string, request: ContextMentionReques
   return { ok: true, block: { kind, name: path.basename(target.relative), relativePath: target.relative, tokens: 0, trimmed: false, content, request } }
 }
 
-async function resolveFolderBlock(workspace: string, request: ContextMentionRequest, readDirectory?: MentionResolveInput['readDirectory']): Promise<ResolveOutcome> {
-  const target = await resolveInsideWorkspace(workspace, request.path)
+async function resolveFolderBlock(workspace: string, request: ContextMentionRequest, readDirectory?: MentionResolveInput['readDirectory'], roots?: WorkspaceRootInfo[], primaryRootId?: string): Promise<ResolveOutcome> {
+  const target = await resolveInsideWorkspace(workspace, request.path, roots, primaryRootId)
   if (!target.ok) return target
+  const targetRootPath = target.rootPath
+  const targetPrefix = target.prefix
   const stat = await fs.promises.stat(target.absolute).catch(() => null)
   if (!stat || !stat.isDirectory()) return { ok: false, error: 'Blocked mention: the folder does not exist.' }
   const read = readDirectory || (async (dirPath: string) => {
@@ -122,7 +152,8 @@ async function resolveFolderBlock(workspace: string, request: ContextMentionRequ
       if (entryCount >= MENTION_MAX_FOLDER_ENTRIES) return
       if (entry.name.startsWith('.') || FOLDER_SKIP_DIRS.has(entry.name)) continue
       const absolute = path.join(dir, entry.name)
-      const relative = posixRelative(workspace, absolute)
+      const relative = posixRelative(targetRootPath, absolute)
+      const displayRelative = targetPrefix ? `${targetPrefix}/${relative}` : relative
       if (isSemanticIndexExcluded(relative)) continue
       if (entry.isDirectory) {
         lines.push(`${'  '.repeat(depth)}${entry.name}/`)
@@ -134,7 +165,7 @@ async function resolveFolderBlock(workspace: string, request: ContextMentionRequ
         const size = fileStat?.size ?? 0
         lines.push(`${'  '.repeat(depth)}${entry.name}${size ? ` (${size} bytes)` : ''}`)
         entryCount += 1
-        topFiles.push({ relative, size })
+        topFiles.push({ relative: displayRelative, size })
       }
     }
   }
@@ -150,10 +181,10 @@ async function resolveFolderBlock(workspace: string, request: ContextMentionRequ
   return { ok: true, block: { kind: 'folder', name: path.basename(target.relative) || target.relative, relativePath: target.relative, tokens: 0, trimmed: false, content, request } }
 }
 
-async function resolveSymbolBlock(workspace: string, request: ContextMentionRequest): Promise<ResolveOutcome> {
+async function resolveSymbolBlock(workspace: string, request: ContextMentionRequest, roots?: WorkspaceRootInfo[], primaryRootId?: string): Promise<ResolveOutcome> {
   const symbol = String(request.symbol || '').trim()
   if (!/^[A-Za-z_$][\w$]*$/.test(symbol)) return { ok: false, error: 'Blocked mention: an invalid symbol name was requested.' }
-  const target = await resolveInsideWorkspace(workspace, request.path)
+  const target = await resolveInsideWorkspace(workspace, request.path, roots, primaryRootId)
   if (!target.ok) return target
   const stat = await fs.promises.stat(target.absolute).catch(() => null)
   if (!stat || !stat.isFile()) return { ok: false, error: 'Blocked mention: the symbol file does not exist.' }
@@ -318,13 +349,13 @@ export function filterDiffSections(workspace: string, diff: string): { kept: str
   return { kept: kept.join('\n'), omitted }
 }
 
-async function resolveDiffBlock(workspace: string, request: ContextMentionRequest, readGitDiff?: MentionResolveInput['readGitDiff']): Promise<ResolveOutcome> {
+async function resolveDiffBlock(workspace: string, request: ContextMentionRequest, readGitDiff?: MentionResolveInput['readGitDiff'], roots?: WorkspaceRootInfo[], primaryRootId?: string): Promise<ResolveOutcome> {
   if (!readGitDiff) return { ok: false, error: 'Git diff is unavailable.' }
   const scope = request.scope === 'staged' ? 'staged' : request.scope === 'file' ? 'file' : 'working'
   let filePath: string | undefined
   let label = scope === 'staged' ? 'staged' : 'working tree'
   if (scope === 'file') {
-    const target = await resolveInsideWorkspace(workspace, request.path)
+    const target = await resolveInsideWorkspace(workspace, request.path, roots, primaryRootId)
     if (!target.ok) return target
     filePath = target.relative
     label = target.relative
@@ -348,7 +379,7 @@ async function resolveDiffBlock(workspace: string, request: ContextMentionReques
   return { ok: true, block: { kind: 'diff', name, relativePath, tokens: 0, trimmed: false, content, request } }
 }
 
-async function resolveCodebaseBlock(workspace: string, request: ContextMentionRequest, query: string, codebase?: MentionResolveInput['codebase']): Promise<ResolveOutcome> {
+async function resolveCodebaseBlock(workspace: string, request: ContextMentionRequest, query: string, codebase?: MentionResolveInput['codebase'], roots?: WorkspaceRootInfo[], primaryRootId?: string): Promise<ResolveOutcome> {
   const trimmedQuery = String(query || '').trim()
   if (!trimmedQuery) {
     const content = `[codebase] Local semantic index will be searched with the message text (top ${MENTION_CODEBASE_TOP_K} chunks).`
@@ -357,10 +388,17 @@ async function resolveCodebaseBlock(workspace: string, request: ContextMentionRe
   if (!codebase) return { ok: false, error: '@codebase needs the local semantic codebase index. Enable it in Settings → Context & Rules → Indexing.' }
   const result = await codebase(trimmedQuery, MENTION_CODEBASE_TOP_K)
   if ('error' in result) return { ok: false, error: result.error }
-  const hits = result.hits.filter((hit) => {
+  const allowed: MentionCodebaseHit[] = []
+  for (const hit of result.hits) {
+    if (roots && roots.length) {
+      const resolved = await resolveAgentPath(hit.path, roots, primaryRootId)
+      if (resolved.ok && resolved.rel && !isExcludedRelative(resolved.rel)) allowed.push(hit)
+      continue
+    }
     const absolute = path.resolve(workspace, hit.path)
-    return isPathInsideWorkspace(workspace, absolute) && !isExcludedMentionPath(workspace, absolute)
-  }).slice(0, MENTION_CODEBASE_TOP_K)
+    if (isPathInsideWorkspace(workspace, absolute) && !isExcludedMentionPath(workspace, absolute)) allowed.push(hit)
+  }
+  const hits = allowed.slice(0, MENTION_CODEBASE_TOP_K)
   const lines = [`[codebase] "${trimmedQuery.slice(0, 120)}" (top ${hits.length} chunks from the local semantic index)`]
   for (const hit of hits) {
     lines.push(`${hit.path}:${hit.startLine}-${hit.endLine} (score ${hit.score})`)
@@ -423,19 +461,19 @@ export async function resolveContextMentions(input: MentionResolveInput): Promis
       case 'file':
       case 'document':
       case 'rules':
-        outcome = await resolveFileBlock(workspace, request)
+        outcome = await resolveFileBlock(workspace, request, input.roots, input.primaryRootId)
         break
       case 'folder':
-        outcome = await resolveFolderBlock(workspace, request, input.readDirectory)
+        outcome = await resolveFolderBlock(workspace, request, input.readDirectory, input.roots, input.primaryRootId)
         break
       case 'symbol':
-        outcome = await resolveSymbolBlock(workspace, request)
+        outcome = await resolveSymbolBlock(workspace, request, input.roots, input.primaryRootId)
         break
       case 'diff':
-        outcome = await resolveDiffBlock(workspace, request, input.readGitDiff)
+        outcome = await resolveDiffBlock(workspace, request, input.readGitDiff, input.roots, input.primaryRootId)
         break
       case 'codebase':
-        outcome = await resolveCodebaseBlock(workspace, request, input.query || '', input.codebase)
+        outcome = await resolveCodebaseBlock(workspace, request, input.query || '', input.codebase, input.roots, input.primaryRootId)
         break
       default:
         return { ok: false, error: 'Unsupported mention kind.' }

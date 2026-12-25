@@ -165,7 +165,7 @@ function applySharedState(snapshot: SharedAppState): void {
 
 export default function App() {
   const {
-    setSettings, settings, workspacePath, setWorkspacePath, setProjectMemory, setProjectNotes, setWorkspaceRules,
+    setSettings, settings, workspacePath, setWorkspacePath, setWorkspaceRoots, setProjectMemory, setProjectNotes, setWorkspaceRules,
     activePanel,
     setIsRepo, setGitStatus, setFiles, setAllFiles, setRepoIndexStatus, setActivePanel, toggleCommandPalette,
   } = useStore()
@@ -193,6 +193,27 @@ export default function App() {
     setSettings(nextSettings)
     void window.api.saveSettings(nextSettings)
   }
+
+  useEffect(() => {
+    let cancelled = false
+    type RootListPayload = { workspace?: { id: string; primaryRootId: string; roots: Array<{ id: string; path: string; name: string }> } | null } | null | undefined
+    const applyWorkspace = (payload: RootListPayload) => {
+      const workspace = payload && typeof payload === 'object' && 'workspace' in payload ? payload.workspace : null
+      if (cancelled || !workspace || !Array.isArray(workspace.roots) || workspace.roots.length === 0) return
+      setWorkspaceRoots(workspace.roots)
+      const primary = workspace.roots.find((root) => root.id === workspace.primaryRootId) || workspace.roots[0]
+      if (primary && !useStore.getState().workspacePath) setWorkspacePath(primary.path)
+    }
+    try {
+      void Promise.resolve(window.api.workspaceGet?.()).then(applyWorkspace).catch(() => {})
+    } catch { /* API mocks without workspace support */ }
+    let unsubscribe: (() => void) | undefined
+    try { unsubscribe = window.api.onWorkspaceChanged?.((payload) => applyWorkspace(payload)) } catch { /* optional */ }
+    return () => {
+      cancelled = true
+      if (typeof unsubscribe === 'function') unsubscribe()
+    }
+  }, [setWorkspacePath, setWorkspaceRoots, workspacePath])
 
   useEffect(() => {
     let current = true

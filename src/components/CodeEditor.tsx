@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { lazy, Suspense } from 'react'
 import type * as Monaco from 'monaco-editor'
 import { useStore } from '../store'
+import { rootBadgeForPath } from '../lib/workspaceRoots'
 import {
   findWorkspaceReferences,
   isValidIdentifier,
@@ -165,7 +166,7 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
     selectedFile: focusedFile, setSelectedFile, fileContent, setFileContent,
     fileDirty, openFiles, openTabs, addOpenFile, closeOpenFile,
     ensureOpenTab, applyTabEdit, markTabSaved, setTabSavedAltVersion, getDirtyFiles,
-    allFiles, addTerminalEntry, workspacePath, fileEditHistory, removeFileEdit, settings,
+    allFiles, addTerminalEntry, workspacePath, workspaceRoots, fileEditHistory, removeFileEdit, settings,
     paneFiles, activePane, focusPane, setPaneFile,
   } = useStore()
   // Each pane shows its own file from the shared tab list; selectedFile mirrors the focused pane.
@@ -1113,6 +1114,14 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {filePath.split(/[/\\]/).pop()}
                 </span>
+                {(() => {
+                  const badge = rootBadgeForPath(filePath, workspaceRoots || [], openFiles)
+                  return badge ? <span
+                    className="vd-tab-root-badge"
+                    title={`Workspace root: ${badge}`}
+                    style={{ fontSize: 10, padding: '0 4px', borderRadius: 4, background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}
+                  >{badge}</span> : null
+                })()}
                 {dirty && <span aria-label="Unsaved changes" title="Unsaved changes" style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--warning)' }} />}
                 <button
                   type="button"

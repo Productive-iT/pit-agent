@@ -11,15 +11,16 @@ export type SaveDirtyResult =
 
 export async function saveDirtyFileSnapshots(
   dirty: DirtyFileSnapshot[],
-  workspacePath: string,
+  workspaces: string | string[],
   assertInWorkspace: (target: string, roots: string[]) => Promise<string>,
   writeFile: (target: string, content: string, encoding: 'utf8') => Promise<void>,
 ): Promise<SaveDirtyResult> {
-  if (!workspacePath || dirty.length === 0) return { ok: false, path: '', error: 'Nothing to save.', saved: [] }
+  const roots = (Array.isArray(workspaces) ? workspaces : [workspaces]).filter((root) => typeof root === 'string' && root.trim())
+  if (roots.length === 0 || dirty.length === 0) return { ok: false, path: '', error: 'Nothing to save.', saved: [] }
   const saved: DirtyFileSnapshot[] = []
   for (const file of dirty) {
     try {
-      const target = await assertInWorkspace(file.path, [workspacePath])
+      const target = await assertInWorkspace(file.path, roots)
       await writeFile(target, file.content, 'utf8')
       saved.push(file)
     } catch (error) {

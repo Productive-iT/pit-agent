@@ -15,10 +15,14 @@ import { ensureSemanticIndex, isSemanticIndexExcluded, querySemanticIndex, setSe
 import { clampMentionBudgetTokens, type ContextMentionRequest } from '../../src/lib/contextMentions'
 import { SEMANTIC_INDEX_DEFAULT_MAX_MB, clampSemanticIndexMaxMb } from '../../src/lib/semanticIndexSettings'
 import { isPathInsideWorkspace } from '../toolPolicy'
+import { resolveAgentPath, toRootModels, type WorkspaceRootLike } from '../lib/multiRoot'
 
 type MentionSymbol = { symbol: string; path: string; line: number }
 
-export function registerMentionHandlers(getWorkspacePath: () => string | null | undefined) {
+export function registerMentionHandlers(
+  getWorkspacePath: () => string | null | undefined,
+  getWorkspaceRoots: () => WorkspaceRootLike[] = () => [],
+) {
   let symbolCache: { root: string; at: number; symbols: MentionSymbol[] } | null = null
 
   ipcMain.handle('contextMentions:resolve', async (_event, payload: { mentions?: ContextMentionRequest[]; query?: string }) => {
@@ -31,34 +35,52 @@ export function registerMentionHandlers(getWorkspacePath: () => string | null | 
       const semanticEnabled = settings.semanticIndexEnabled === true
       const requests = Array.isArray(payload?.mentions) ? payload.mentions : []
       const wantsCodebase = requests.some((item) => item?.kind === 'codebase')
+      const rootModels = toRootModels(getWorkspaceRoots())
+      const models = rootModels.length ? rootModels : toRootModels([workspace])
+      const primaryRootId = (models.find((root) => root.path === path.resolve(workspace)) || models[0])?.id
       let codebase: ((query: string, k: number) => Promise<{ hits: MentionCodebaseHit[] } | { error: string }>) | undefined
       if (wantsCodebase) {
         if (!semanticEnabled) {
           codebase = async () => ({ error: '@codebase needs the local semantic codebase index. Enable it in Settings → Context & Rules → Indexing.' })
         } else {
           const options = { userDataDir: app.getPath('userData'), maxMb, isPackaged: app.isPackaged }
-          setSemanticIndexWatchEnabled(workspace, true, options)
-          const ensured = await ensureSemanticIndex(workspace, options)
-          if (ensured.state === 'error') {
-            codebase = async () => ({ error: ensured.error || ensured.message || 'The local semantic index is unavailable.' })
-          } else if (ensured.state === 'ready' || ensured.state === 'cap-reached') {
-            codebase = async (query, k) => {
-              const result = await querySemanticIndex(workspace, query, k, options)
-              return 'error' in result ? { error: result.error } : { hits: result.hits }
+          // One index per root (sha256(root) key); @codebase merges the top chunks across roots.
+          codebase = async (query, k) => {
+            const merged: MentionCodebaseHit[] = []
+            let firstError: string | null = null
+            for (const root of models) {
+              setSemanticIndexWatchEnabled(root.path, true, options)
+              const ensured = await ensureSemanticIndex(root.path, options)
+              if (ensured.state === 'error') { firstError = firstError || ensured.error || ensured.message || 'The local semantic index is unavailable.'; continue }
+              if (ensured.state === 'idle' || ensured.state === 'off') { firstError = firstError || 'The local semantic codebase index is not built yet. Rebuild it in Settings → Context & Rules → Indexing.'; continue }
+              const result = await querySemanticIndex(root.path, query, k, options)
+              if ('error' in result) { firstError = firstError || result.error; continue }
+              for (const hit of result.hits) {
+                merged.push(models.length > 1 && !hit.path.startsWith(`${root.name}/`) ? { ...hit, path: `${root.name}/${hit.path}` } : hit)
+              }
             }
-          } else {
-            codebase = async () => ({ error: 'The local semantic codebase index is not built yet. Rebuild it in Settings → Context & Rules → Indexing.' })
+            if (merged.length === 0) return { error: firstError || 'The local semantic index is unavailable.' }
+            merged.sort((left, right) => right.score - left.score)
+            return { hits: merged.slice(0, Math.max(1, k)) }
           }
         }
       }
       return await resolveContextMentions({
         workspace,
+        roots: models,
+        primaryRootId,
         mentions: requests,
         query: typeof payload?.query === 'string' ? payload.query : '',
         budgetTokens,
         maxMb,
         codebase,
-        readGitDiff: (scope, filePath) => gitDiffForMention(workspace, scope, filePath),
+        readGitDiff: async (scope, filePath) => {
+          const primary = models.find((root) => root.id === primaryRootId) || models[0]
+          if (!filePath) return gitDiffForMention(primary.path, scope)
+          const resolved = await resolveAgentPath(filePath, models, primaryRootId)
+          if (!resolved.ok) return { error: 'Blocked mention: the diff path is outside the open workspace.' }
+          return gitDiffForMention(resolved.root.path, scope, resolved.rel)
+        },
       })
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
