@@ -214,6 +214,7 @@ contextBridge.exposeInMainWorld('api', {
   computerUseEnable: () => invokeWithTimeout('computerUse:enable'),
   computerUseState: () => invokeWithTimeout('computerUse:state'),
   terminalSandboxPrepareImage: () => invokeWithTimeout('terminalSandbox:prepareImage'),
+  terminalSandboxInfo: () => invokeWithTimeout('terminalSandbox:info'),
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:approval-needed', listener); return () => ipcRenderer.removeListener('scheduled-task:approval-needed', listener) },
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:execute', listener); return () => ipcRenderer.removeListener('scheduled-task:execute', listener) },
 
@@ -468,7 +469,7 @@ export type ElectronAPI = {
   gitCreateWorktree: (repoPath: string, branch: string, startPoint?: string) => Promise<{ success: boolean; path?: string; branch?: string } | { error: string }>
   gitRemoveWorktree: (repoPath: string, worktreePath: string) => Promise<{ success: boolean } | { error: string }>
   gitCreateDraftPr: (request: { repoPath: string; branch: string; base: string; title: string; body: string }) => Promise<{ success: boolean; url?: string } | { error: string }>
-  terminalCreate: (termId: string, cwd: string) => Promise<{ success: boolean } | { error: string }>
+  terminalCreate: (termId: string, cwd: string) => Promise<{ success: boolean; sandbox?: { requested: boolean; isolated: boolean; backend: string; banner?: string } } | { error: string }>
   terminalWrite: (termId: string, data: string) => Promise<void>
   terminalResize: (termId: string, cols: number, rows: number) => Promise<void>
   terminalKill: (termId: string) => Promise<void>
@@ -531,6 +532,7 @@ export type ElectronAPI = {
   computerUseEnable: () => Promise<{ success: boolean }>
   computerUseState: () => Promise<{ stopped: boolean }>
   terminalSandboxPrepareImage: () => Promise<{ success: boolean; error?: string }>
+  terminalSandboxInfo: () => Promise<{ setting: string; detected: { backend: string; available: boolean; isolated: boolean; guarantee: string; distro?: string }; available: string[]; platform: string; dockerSocketMounted: boolean }>
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => Promise<{ success: true } | { error: string }>

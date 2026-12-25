@@ -13,7 +13,7 @@
  * - xterm.js with fit addon and web links
  * - Per-instance cleanup on close
  */
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef, useCallback, useState } from 'react'
 import { Terminal } from 'xterm'
 import { FitAddon } from 'xterm-addon-fit'
 import { WebLinksAddon } from 'xterm-addon-web-links'
@@ -39,6 +39,7 @@ export default function MultiTerminal() {
   const containerRef = useRef<HTMLDivElement>(null)
   const instancesRef = useRef<Map<string, TermInstance>>(new Map())
   const termCounterRef = useRef(1)
+  const [sandboxBanners, setSandboxBanners] = useState<Record<string, string>>({})
 
   const readTerminalTheme = useCallback((): ITheme => {
     const style = window.getComputedStyle(document.documentElement)
@@ -103,10 +104,16 @@ export default function MultiTerminal() {
     // relative fallback using its own platform-specific working directory.
     const cwd = workspacePath || '.'
 
-    window.api.terminalCreate(termId, cwd)
-
     // The IPC listeners outlive the terminal, so ignore output after dispose.
     let disposed = false
+    Promise.resolve(window.api.terminalCreate(termId, cwd)).then((result: any) => {
+      if (disposed || !result || !result.sandbox) return
+      const banner = typeof result.sandbox.banner === 'string' ? result.sandbox.banner : ''
+      if (banner) {
+        term.writeln(`\x1b[33m${banner}\x1b[0m`)
+        setSandboxBanners((prev) => ({ ...prev, [tabId]: banner }))
+      }
+    }).catch(() => {})
     const dataHandler = (id: string, data: string) => {
       if (!disposed && id === termId) term.write(data)
     }
@@ -337,6 +344,12 @@ export default function MultiTerminal() {
           +
         </button>
       </div>
+
+      {/* Sandbox status banner: shown whenever the shell is not isolated (never claims isolation). */}
+      {activeTerminalTab && sandboxBanners[activeTerminalTab] ? <div
+        role="status"
+        className="vd-terminal-sandbox-banner"
+      >{sandboxBanners[activeTerminalTab]}</div> : null}
 
       {/* Terminal container */}
       <div

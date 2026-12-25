@@ -11,6 +11,10 @@ Opt-in OS isolation for approved `run_command` tasks. Settings → Tools & Appro
 
 Implementation: `electron/terminalSandbox.ts`, wired through `electron/agentCommandRunner.ts`.
 
+## Integrated terminal (live PTY) sandbox (#96)
+
+Separate setting: Settings → Tools & Approvals → **Integrated terminal sandbox** (`terminalSandbox`: `off` default, `auto`, `docker`, `bwrap`, `wsl-bwrap`, `sandbox-exec`), handled by `electron/handlers/terminal.ts`. It reuses the same mount and network policy through `buildTerminalShellPlan`: the workspace is bind-mounted at `/workspace`, the sandbox temp folder at `/tmp`, network is off, `terminalFilterEnv` is always applied to sandboxed shells, and there is no home mount, no `--privileged`, and no Docker socket. `off` returns the exact legacy spawn (`powershell.exe` / `bash`, no args, same env object). Docker uses `docker run -it --rm --pull never --name pit-term-<id> --init --network none --user 1000:1000 --memory 1g --cpus 1 -v <workspace>:/workspace -v <temp>:/tmp -w /workspace alpine:3.20 sh`. Windows Job Object and `none` never claim isolation; an unavailable backend or failed detection falls back to the normal shell with a visible `Not sandboxed: <reason>` banner. Containers are force-removed on `terminal:kill`, PTY exit, and `before-quit`; stale `pit-term-*` containers are removed when the terminal handlers register. `terminalSandbox:info` returns the setting, cached detection result (60 s TTL, spawnSync timeouts), and available backends for the settings page. Local check: `node scripts/smoke-terminal-sandbox.mjs` (part (c) prints SKIPPED when no isolated backend exists on the machine).
+
 ## Backend selection
 
 | Platform | Preference order | Isolated? |

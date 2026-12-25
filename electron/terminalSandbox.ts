@@ -134,6 +134,212 @@ export function prepareSandbox(policy: TerminalSandboxPolicy, command: string, d
 }
 export function defaultSandboxTemp(): string { return path.join(os.tmpdir(), 'pit-agent-sandbox') }
 
+export type TerminalSandboxSetting = 'off' | 'auto' | 'docker' | 'bwrap' | 'wsl-bwrap' | 'sandbox-exec'
+export const TERMINAL_SANDBOX_SETTINGS: readonly TerminalSandboxSetting[] = ['off', 'auto', 'docker', 'bwrap', 'wsl-bwrap', 'sandbox-exec']
+export const TERMINAL_SANDBOX_DETECTION_TTL_MS = 60_000
+
+export function normalizeTerminalSandboxSetting(value: unknown): TerminalSandboxSetting {
+  return typeof value === 'string' && (TERMINAL_SANDBOX_SETTINGS as readonly string[]).includes(value)
+    ? value as TerminalSandboxSetting
+    : 'off'
+}
+
+let detectionCache: { at: number; value: SandboxDetection } | null = null
+
+/** Detection is cached and bounded by spawnSync timeouts; failures degrade to an unisolated result. */
+export function detectTerminalSandboxCached(options: { refresh?: boolean; ttlMs?: number } = {}): SandboxDetection {
+  const now = Date.now()
+  const ttl = options.ttlMs ?? TERMINAL_SANDBOX_DETECTION_TTL_MS
+  if (!options.refresh && detectionCache && now - detectionCache.at < ttl) return detectionCache.value
+  let value: SandboxDetection
+  try {
+    value = detectTerminalSandbox()
+  } catch {
+    value = { backend: 'none', available: false, isolated: false, guarantee: 'Sandbox detection failed or timed out.' }
+  }
+  detectionCache = { at: Date.now(), value }
+  return value
+}
+
+export function resetTerminalSandboxDetectionCache(): void {
+  detectionCache = null
+}
+
+/** Every backend this machine can use for the integrated terminal (for the settings page). */
+export function availableTerminalSandboxBackends(): TerminalSandboxBackend[] {
+  const detected = detectTerminalSandboxCached()
+  const list: TerminalSandboxBackend[] = []
+  if (detected.available) list.push(detected.backend)
+  if (process.platform === 'win32') {
+    if (!list.includes('docker') && dockerAvailable()) list.push('docker')
+    if (!list.includes('wsl-bwrap') && wslBwrapDistro()) list.push('wsl-bwrap')
+    if (!list.includes('windows-job-object')) list.push('windows-job-object')
+  }
+  if (process.platform === 'linux' && !list.includes('bubblewrap') && commandExists('bwrap')) list.push('bubblewrap')
+  if (process.platform === 'darwin' && !list.includes('sandbox-exec') && commandExists('sandbox-exec')) list.push('sandbox-exec')
+  if (!list.includes('docker') && process.platform !== 'win32' && dockerAvailable()) list.push('docker')
+  return list
+}
+
+export function defaultShellFor(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'powershell.exe' : 'bash'
+}
+
+export function terminalContainerName(termId: string): string {
+  const safe = String(termId || '').replace(/[^A-Za-z0-9_.-]/g, '-').replace(/^-+/, '').slice(0, 48)
+  return `pit-term-${safe || 'terminal'}`
+}
+
+export type TerminalShellPlan = {
+  command: string
+  args: string[]
+  cwd: string
+  env: NodeJS.ProcessEnv
+  backend: TerminalSandboxBackend
+  isolated: boolean
+  sandboxRequested: boolean
+  banner?: string
+  containerName?: string
+}
+
+export type TerminalShellPlanInput = {
+  setting: TerminalSandboxSetting
+  termId: string
+  workspace?: string | null
+  tempDir?: string
+  network?: boolean
+  /** Legacy interactive cwd (used when the shell is not sandboxed). */
+  shellCwd?: string
+  filterEnv?: boolean
+  env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
+  /** Test seam: skip live detection and use this backend result. */
+  detected?: SandboxDetection
+}
+
+/** Explicit backend setting or auto; an unavailable explicit backend is never silently replaced. */
+export function selectTerminalSandboxBackend(
+  setting: TerminalSandboxSetting,
+  detected: SandboxDetection,
+): { backend: SandboxDetection; reason?: string } {
+  if (setting === 'auto') return { backend: detected }
+  const wanted: Partial<Record<TerminalSandboxSetting, TerminalSandboxBackend>> = {
+    docker: 'docker',
+    bwrap: 'bubblewrap',
+    'wsl-bwrap': 'wsl-bwrap',
+    'sandbox-exec': 'sandbox-exec',
+  }
+  const backend = wanted[setting]
+  if (!backend) return { backend: detected }
+  if (detected.backend === backend && detected.available && detected.isolated) return { backend: detected }
+  return {
+    backend: { backend, available: false, isolated: false, guarantee: `Requested backend ${setting} is not available.` },
+    reason: `requested backend ${setting} is not available`,
+  }
+}
+
+function unsandboxedReason(backend: SandboxDetection): string {
+  if (backend.backend === 'windows-job-object') return 'no OS isolation backend is available on Windows (Docker or WSL with bubblewrap is required)'
+  if (backend.backend === 'none') return 'no OS isolation backend is detected'
+  return `${backend.backend} is not available`
+}
+
+function bwrapInteractiveArgs(workspace: string, tempDir: string, network: boolean): string[] {
+  const args = [
+    '--die-with-parent', '--unshare-all', '--new-session',
+    '--ro-bind', '/usr', '/usr', '--ro-bind', '/bin', '/bin', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64',
+    '--proc', '/proc', '--dev', '/dev',
+    '--bind', workspace, '/workspace', '--bind', tempDir, '/tmp',
+  ]
+  if (network) args.push('--share-net', '--ro-bind', '/etc/resolv.conf', '/etc/resolv.conf')
+  else args.push('--unshare-net')
+  args.push('--chdir', '/workspace', '--', 'sh')
+  return args
+}
+
+function macInteractiveProfile(workspace: string, tempDir: string, network: boolean): string {
+  return `(version 1) (deny default) (allow process*) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/lib") (subpath "/System")) (allow file-write* (subpath ${JSON.stringify(workspace)}) (subpath ${JSON.stringify(tempDir)})) ${network ? '(allow network*)' : '(deny network*)'}`
+}
+
+/**
+ * Build the PTY command for the integrated terminal (#96). Setting 'off' returns the exact
+ * legacy spawn (shell path, no args, same env reference when filtering is off). Any requested
+ * sandbox that cannot isolate falls back to the normal shell with an explicit banner.
+ */
+export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalShellPlan {
+  const env = input.env || process.env
+  const platform = input.platform || process.platform
+  const filterEnv = input.filterEnv === true
+  const legacy = (requested: boolean, backend: TerminalSandboxBackend, banner?: string): TerminalShellPlan => ({
+    command: defaultShellFor(platform),
+    args: [],
+    cwd: input.shellCwd || env.HOME || process.cwd(),
+    env: filterEnv ? filterTerminalEnv(env) : env,
+    backend,
+    isolated: false,
+    sandboxRequested: requested,
+    ...(banner ? { banner } : {}),
+  })
+  const setting = normalizeTerminalSandboxSetting(input.setting)
+  if (setting === 'off') return legacy(false, 'none')
+
+  const detected = input.detected || detectTerminalSandboxCached()
+  const selected = selectTerminalSandboxBackend(setting, detected)
+  const backend = selected.backend
+  if (!backend.available || !backend.isolated) return legacy(true, backend.backend, `Not sandboxed: ${selected.reason || unsandboxedReason(backend)}`)
+
+  const workspaceRaw = typeof input.workspace === 'string' ? input.workspace.trim() : ''
+  if (!workspaceRaw) return legacy(true, backend.backend, 'Not sandboxed: no workspace folder is open')
+  const workspace = path.resolve(workspaceRaw)
+  if (!fs.existsSync(workspace)) return legacy(true, backend.backend, 'Not sandboxed: the workspace folder is unavailable')
+  const tempDir = path.resolve(input.tempDir || defaultSandboxTemp())
+  if (!fs.existsSync(tempDir)) {
+    try { fs.mkdirSync(tempDir, { recursive: true }) } catch { return legacy(true, backend.backend, 'Not sandboxed: the temporary folder is unavailable') }
+  }
+  const network = input.network === true
+  const base = { cwd: workspace, env: filterTerminalEnv(env), backend: backend.backend, isolated: true, sandboxRequested: true }
+  if (backend.backend === 'docker') {
+    const name = terminalContainerName(input.termId)
+    return {
+      ...base,
+      command: 'docker',
+      containerName: name,
+      args: [
+        'run', '-it', '--rm', '--pull', 'never', '--name', name, '--init',
+        '--network', network ? 'bridge' : 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
+        '-v', `${workspace}:/workspace`, '-v', `${tempDir}:/tmp`, '-w', '/workspace', 'alpine:3.20', 'sh',
+      ],
+    }
+  }
+  if (backend.backend === 'bubblewrap') {
+    return { ...base, command: 'bwrap', args: bwrapInteractiveArgs(workspace, tempDir, network) }
+  }
+  if (backend.backend === 'wsl-bwrap' && backend.distro) {
+    return { ...base, command: 'wsl.exe', args: ['-d', backend.distro, '--', 'bwrap', ...bwrapInteractiveArgs(wslPath(workspace), wslPath(tempDir), network)] }
+  }
+  if (backend.backend === 'sandbox-exec') {
+    return { ...base, command: 'sandbox-exec', args: ['-p', macInteractiveProfile(workspace, tempDir, network), '/bin/sh'] }
+  }
+  return legacy(true, backend.backend, `Not sandboxed: ${unsandboxedReason(backend)}`)
+}
+
+/** Remove one terminal sandbox container (no-op when it does not exist). */
+export function removeTerminalContainer(name: string): void {
+  if (!name || !name.startsWith('pit-term-')) return
+  if (!commandExists('docker')) return
+  try { spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore', timeout: 5000 }) } catch { /* Docker is optional. */ }
+}
+
+/** Remove every stale pit-term-* container (startup and app quit). */
+export function cleanupTerminalSandboxContainers(): void {
+  if (!commandExists('docker')) return
+  try {
+    const listed = spawnSync('docker', ['ps', '-aq', '--filter', 'name=^pit-term-'], { encoding: 'utf8', timeout: 3000 }).stdout || ''
+    const ids = listed.split(/\r?\n/).map((id) => id.trim()).filter(Boolean)
+    if (ids.length) spawnSync('docker', ['rm', '-f', ...ids], { stdio: 'ignore', timeout: 5000 })
+  } catch { /* Docker is optional. */ }
+}
+
 export function cleanupSandboxContainers(): void {
   if (!commandExists('docker')) return
   try {

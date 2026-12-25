@@ -29,6 +29,7 @@ import { normalizeMemorySettings } from '../../src/lib/memorySettings'
 import { normalizePersonaSettings } from '../../src/lib/personas'
 import { getActiveWorkspaceRegistry } from '../lib/workspaceRegistry'
 import { untrustedSettingsWorkspaceError } from '../lib/workspaceTrust'
+import { normalizeTerminalSandboxSetting } from '../terminalSandbox'
 
 /** Resolve settings after app.setPath('userData') has been applied by the launcher. */
 export function settingsPath(): string { return path.join(app.getPath('userData'), 'settings.json') }
@@ -202,6 +203,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     if (parsed.permissionMode === 'trusted') parsed.permissionMode = 'auto'
     parsed.restrictedCommandMode ??= false
     parsed.terminalSandboxMode = ['off', 'prefer', 'require'].includes(parsed.terminalSandboxMode) ? parsed.terminalSandboxMode : 'off'
+    parsed.terminalSandbox = normalizeTerminalSandboxSetting(parsed.terminalSandbox)
     parsed.terminalFilterEnv = parsed.terminalFilterEnv === true
     parsed.browserToolEnabled = parsed.browserToolEnabled === true
     Object.assign(parsed, normalizeDataToolSettings(parsed))
@@ -241,6 +243,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       neverRunCommands: [],
       restrictedCommandMode: false,
       terminalSandboxMode: 'off',
+      terminalSandbox: 'off',
       terminalFilterEnv: false,
       browserToolEnabled: false,
       ...normalizeDataToolSettings(),
@@ -352,6 +355,7 @@ export function registerSettingsHandlers(deps: { onSaved?: (settings: Record<str
         neverRunCommands: Array.isArray(settings.neverRunCommands) ? settings.neverRunCommands.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
         mcpToolAllowlist: Array.isArray(settings.mcpToolAllowlist) ? settings.mcpToolAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
         browserToolEnabled: settings.browserToolEnabled === true,
+        terminalSandbox: normalizeTerminalSandboxSetting(settings.terminalSandbox),
         terminalFilterEnv: settings.terminalFilterEnv === true,
         setupChecklistDismissed: settings.setupChecklistDismissed === true,
         workspaceRulesEnabled: settings.workspaceRulesEnabled === true,

@@ -498,7 +498,7 @@ app.whenReady().then(async () => {
     (workspacePath) => workspaceRegistry.remember(workspacePath),
   )
   registerGitHandlers()
-  registerTerminalHandlers(getRendererWindows)
+  registerTerminalHandlers(getRendererWindows, () => sharedState.get()?.workspacePath)
   registerToolHandlers(() => sharedState.get()?.workspacePath)
   registerRepoMcpHandlers(() => sharedState.get()?.workspacePath)
   registerAgentActivityBridge(getRendererWindows, cancelActiveAgentCommands, async () => {

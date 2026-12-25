@@ -6,16 +6,28 @@
  */
 /**
  * Terminal PTY IPC Handlers
- * Real terminal management using node-pty (PowerShell on Windows, bash on Mac/Linux)
+ * Real terminal management using node-pty (PowerShell on Windows, bash on Mac/Linux).
+ * The opt-in terminal sandbox (#96) wraps the live shell in Docker, bubblewrap,
+ * WSL + bubblewrap, or macOS sandbox-exec. Setting 'off' keeps the legacy spawn unchanged.
  */
-import { ipcMain, BrowserWindow } from 'electron'
+import { app, ipcMain, BrowserWindow } from 'electron'
 import { spawn as ptySpawn } from 'node-pty'
-import { filterTerminalEnv } from '../terminalSandbox'
+import {
+  availableTerminalSandboxBackends,
+  buildTerminalShellPlan,
+  cleanupTerminalSandboxContainers,
+  defaultSandboxTemp,
+  detectTerminalSandboxCached,
+  filterTerminalEnv,
+  normalizeTerminalSandboxSetting,
+  removeTerminalContainer,
+} from '../terminalSandbox'
 import { loadRuntimeSettings } from './settings'
 
 interface IPtyInstance {
   pty: any
   buffer: string
+  containerName?: string
 }
 
 /** Resolve PTY env from the current setting; disabled keeps the same object reference. */
@@ -26,26 +38,47 @@ export function resolveTerminalSpawnEnv(
   return filterEnabled ? filterTerminalEnv(env) : env
 }
 
-export function registerTerminalHandlers(getWindows: () => BrowserWindow[]) {
+export function registerTerminalHandlers(
+  getWindows: () => BrowserWindow[],
+  getWorkspacePath: () => string | null | undefined = () => null,
+) {
   const send = (channel: string, ...args: unknown[]) => {
     for (const window of getWindows()) if (!window.isDestroyed()) window.webContents.send(channel, ...args)
   }
   const terminals: Map<string, IPtyInstance> = new Map()
+  const cleanupContainer = (term: IPtyInstance) => {
+    if (term.containerName) {
+      removeTerminalContainer(term.containerName)
+      term.containerName = undefined
+    }
+  }
+
+  // Remove stale pit-term-* containers left by a previous crash before any new shell starts.
+  cleanupTerminalSandboxContainers()
 
   ipcMain.handle('terminal:create', async (_event, termId: string, cwd: string) => {
     try {
       const settings = await loadRuntimeSettings()
-      const env = resolveTerminalSpawnEnv(settings.terminalFilterEnv === true, process.env)
-      const shellPath = process.platform === 'win32' ? 'powershell.exe' : 'bash'
-      const pty = ptySpawn(shellPath, [], {
+      const plan = buildTerminalShellPlan({
+        setting: normalizeTerminalSandboxSetting(settings.terminalSandbox),
+        termId,
+        workspace: getWorkspacePath() || cwd,
+        tempDir: defaultSandboxTemp(),
+        network: false,
+        shellCwd: cwd,
+        filterEnv: settings.terminalFilterEnv === true,
+      })
+      // Never inherit a stale container with the same name.
+      if (plan.containerName) removeTerminalContainer(plan.containerName)
+      const pty = ptySpawn(plan.command, plan.args, {
         name: 'xterm-256color',
         cols: 120,
         rows: 30,
-        cwd: cwd || process.env.HOME || process.cwd(),
-        env: env as Record<string, string>,
+        cwd: plan.cwd,
+        env: plan.env as Record<string, string>,
       })
 
-      const termInstance: IPtyInstance = { pty, buffer: '' }
+      const termInstance: IPtyInstance = { pty, buffer: '', containerName: plan.containerName }
       terminals.set(termId, termInstance)
 
       pty.onData((data: string) => {
@@ -54,11 +87,20 @@ export function registerTerminalHandlers(getWindows: () => BrowserWindow[]) {
       })
 
       pty.onExit(({ exitCode }: { exitCode: number }) => {
+        cleanupContainer(termInstance)
         send('terminal:exit', termId, exitCode)
         terminals.delete(termId)
       })
 
-      return { success: true }
+      return {
+        success: true,
+        sandbox: {
+          requested: plan.sandboxRequested,
+          isolated: plan.isolated,
+          backend: plan.backend,
+          ...(plan.banner ? { banner: plan.banner } : {}),
+        },
+      }
     } catch (err: any) {
       return { error: err.message }
     }
@@ -77,8 +119,30 @@ export function registerTerminalHandlers(getWindows: () => BrowserWindow[]) {
   ipcMain.handle('terminal:kill', async (_event, termId: string) => {
     const term = terminals.get(termId)
     if (term) {
-      term.pty.kill()
+      try { term.pty.kill() } catch { /* already gone */ }
+      cleanupContainer(term)
       terminals.delete(termId)
     }
+  })
+
+  ipcMain.handle('terminalSandbox:info', async () => {
+    const settings = await loadRuntimeSettings()
+    return {
+      setting: normalizeTerminalSandboxSetting(settings.terminalSandbox),
+      detected: detectTerminalSandboxCached(),
+      available: availableTerminalSandboxBackends(),
+      platform: process.platform,
+      dockerSocketMounted: false,
+    }
+  })
+
+  // Kill every PTY and remove every sandbox container on app quit (no orphan shells/containers).
+  app.on?.('before-quit', () => {
+    for (const term of terminals.values()) {
+      try { term.pty.kill() } catch { /* already gone */ }
+      cleanupContainer(term)
+    }
+    terminals.clear()
+    cleanupTerminalSandboxContainers()
   })
 }
