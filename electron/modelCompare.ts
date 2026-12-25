@@ -45,7 +45,7 @@ export type ModelCompareDeps = {
   randomId?: () => string
 }
 
-type CompareEntry = { controllers: AbortController[] }
+type CompareEntry = { controllers: Map<number, AbortController>; paneCount: number }
 
 export function createModelCompareService(deps: ModelCompareDeps) {
   const fetchImpl = deps.fetchImpl ?? fetch
@@ -69,7 +69,20 @@ export function createModelCompareService(deps: ModelCompareDeps) {
     const entry = active.get(key)
     if (!entry) return false
     active.delete(key)
-    for (const controller of entry.controllers) controller.abort()
+    for (const controller of entry.controllers.values()) controller.abort()
+    return true
+  }
+
+  /** Abort one pane only. The pane index must be an integer inside the compare's pane count. */
+  const cancelPane = (compareId: string, paneIndex: number, senderId?: CompareSender['id']): boolean => {
+    if (typeof compareId !== 'string' || !compareId.trim()) return false
+    if (typeof paneIndex !== 'number' || !Number.isInteger(paneIndex)) return false
+    const entry = active.get(keyFor(compareId.trim(), senderId))
+    if (!entry) return false
+    if (paneIndex < 0 || paneIndex >= entry.paneCount) return false
+    const controller = entry.controllers.get(paneIndex)
+    if (!controller) return false
+    controller.abort()
     return true
   }
 
@@ -90,7 +103,7 @@ export function createModelCompareService(deps: ModelCompareDeps) {
     const startedAt = Date.now()
     let firstTokenMs: number | null = null
     let text = ''
-    let apiKey = ''
+    let apiKey: string
     const finishAborted = () => {
       if (!controller.signal.aborted) return false
       if (state.timedOut) emit(sender, { ...base, type: 'error', error: `Model timed out after ${Math.ceil(timeoutMs / 1000)}s.`, totalMs: Date.now() - startedAt })
@@ -168,9 +181,8 @@ export function createModelCompareService(deps: ModelCompareDeps) {
       const message = [...String(error?.message || error || 'Compare request failed.')].slice(0, 300).join('')
       emit(sender, { ...base, type: 'error', error: message, totalMs: Date.now() - startedAt })
     } finally {
-      const index = entry.controllers.indexOf(controller)
-      if (index >= 0) entry.controllers.splice(index, 1)
-      if (entry.controllers.length === 0 && active.get(key) === entry) active.delete(key)
+      entry.controllers.delete(streamIndex)
+      if (entry.controllers.size === 0 && active.get(key) === entry) active.delete(key)
     }
   }
 
@@ -198,7 +210,7 @@ export function createModelCompareService(deps: ModelCompareDeps) {
 
     const compareId = newId()
     const key = keyFor(compareId, sender?.id)
-    const entry: CompareEntry = { controllers: [] }
+    const entry: CompareEntry = { controllers: new Map(), paneCount: resolved.length }
     active.set(key, entry)
     const inputTokens = estimateCompareTokens(buildCompareMessages(request).map((message) => message.content).join(''))
     const streams = resolved.map(({ ref, provider }, streamIndex) => ({
@@ -210,7 +222,7 @@ export function createModelCompareService(deps: ModelCompareDeps) {
 
     resolved.forEach(({ ref, provider }, streamIndex) => {
       const controller = new AbortController()
-      entry.controllers.push(controller)
+      entry.controllers.set(streamIndex, controller)
       const state = { timedOut: false }
       const timer = setTimeout(() => {
         state.timedOut = true
@@ -227,5 +239,5 @@ export function createModelCompareService(deps: ModelCompareDeps) {
     return { compareId, streams }
   }
 
-  return { start, cancel, activeCount: () => active.size }
+  return { start, cancel, cancelPane, activeCount: () => active.size }
 }

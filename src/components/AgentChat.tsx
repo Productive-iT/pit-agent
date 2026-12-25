@@ -2392,7 +2392,7 @@ export default function AgentChat() {
             {`Attached context: ${mentionChips.reduce((sum, chip) => sum + chip.tokens, 0).toLocaleString()} tokens`}{mentionChips.some((chip) => chip.trimmed) ? ' · trimmed to fit the mention budget' : ''}
           </div>
         )}
-        {mentionError && <div role="alert" data-testid="mention-error" style={{ fontSize: 11, color: 'var(--danger, #f87171)', marginBottom: 6 }}>{mentionError}</div>}
+        {mentionError && <div role="alert" data-testid="mention-error" style={{ fontSize: 11, color: 'var(--error)', marginBottom: 6 }}>{mentionError}</div>}
         {pendingPlan && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, padding: '7px 9px', border: '1px solid var(--accent)', borderRadius: 7, background: 'var(--accent-soft)' }}>
             <span style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>Plan ready. No tools ran.</span>

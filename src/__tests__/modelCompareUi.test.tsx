@@ -9,7 +9,7 @@
  * remote confirm gate, live panes, Stop all, and picking a winner.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within, act, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import AgentChat from '../components/AgentChat'
 import SettingsPanel from '../components/SettingsPanel'
 import { useStore } from '../store'
@@ -201,7 +201,7 @@ describe('model compare panes and winner (#91)', () => {
     expect(within(record).getAllByText(/Used/).length).toBeGreaterThan(0)
   })
 
-  it('Stop all cancels the running compare and shows stopped panes without a winner button', async () => {
+  it('Stop all cancels the running compare, keeps partial text, and hides Use this for an empty stopped pane', async () => {
     await startLocalCompare()
     emitStream({ compareId: 'cmp-1', streamIndex: 0, providerId: 'ollama', model: 'alpha', type: 'chunk', text: 'Partial ' })
     fireEvent.click(screen.getByTestId('compare-stop-all'))
@@ -210,8 +210,46 @@ describe('model compare panes and winner (#91)', () => {
     emitStream({ compareId: 'cmp-1', streamIndex: 1, providerId: 'lmstudio', model: 'beta', type: 'cancelled', text: '', totalMs: 30 })
     await waitFor(() => expect(screen.getByTestId('compare-pane-0').getAttribute('data-status')).toBe('cancelled'))
     expect(screen.getByTestId('compare-pane-0').textContent).toContain('Stopped')
-    expect(screen.queryByTestId('compare-use-0')).not.toBeInTheDocument()
+    expect(screen.getByTestId('compare-pane-0').textContent).toContain('Partial')
+    expect(screen.getByTestId('compare-use-0')).toBeEnabled()
+    expect(screen.queryByTestId('compare-use-1')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop alpha' })).not.toBeInTheDocument()
     expect(useStore.getState().messages).toHaveLength(0)
+  })
+
+  it('per-pane Stop aborts only that pane, shows Stopped with partial text, and Use this works on it', async () => {
+    await startLocalCompare()
+    emitStream({ compareId: 'cmp-1', streamIndex: 0, providerId: 'ollama', model: 'alpha', type: 'chunk', text: 'Alpha partial ' })
+    emitStream({ compareId: 'cmp-1', streamIndex: 1, providerId: 'lmstudio', model: 'beta', type: 'chunk', text: 'Beta partial ' })
+    const stopAlpha = await screen.findByRole('button', { name: 'Stop alpha' })
+    expect(screen.getByRole('button', { name: 'Stop beta' })).toBeInTheDocument()
+    expect(screen.getByTestId('compare-stop-all')).toBeInTheDocument()
+
+    await act(async () => { fireEvent.click(stopAlpha) })
+    await waitFor(() => expect(api.aiCompareCancel).toHaveBeenCalledWith('cmp-1', 0))
+    expect(api.aiCompareCancel).toHaveBeenCalledTimes(1)
+
+    emitStream({ compareId: 'cmp-1', streamIndex: 0, providerId: 'ollama', model: 'alpha', type: 'cancelled', text: 'Alpha partial ', totalMs: 40 })
+    emitStream({ compareId: 'cmp-1', streamIndex: 1, providerId: 'lmstudio', model: 'beta', type: 'chunk', text: 'more ' })
+    await waitFor(() => expect(screen.getByTestId('compare-pane-0').getAttribute('data-status')).toBe('cancelled'))
+    expect(screen.getByTestId('compare-pane-0').textContent).toContain('Stopped')
+    expect(screen.getByTestId('compare-pane-0').textContent).toContain('Alpha partial')
+    expect(screen.getByTestId('compare-pane-1').getAttribute('data-status')).toBe('streaming')
+    expect(screen.getByTestId('compare-pane-1').textContent).toContain('Beta partial more')
+    expect(screen.queryByRole('button', { name: 'Stop alpha' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop beta' })).toBeInTheDocument()
+    expect(screen.getByTestId('compare-use-0')).toBeEnabled()
+    expect(screen.queryByTestId('compare-use-1')).not.toBeInTheDocument()
+
+    await act(async () => { fireEvent.click(screen.getByTestId('compare-use-0')) })
+    await waitFor(() => expect(screen.queryByTestId('compare-panes')).not.toBeInTheDocument())
+    const state = useStore.getState()
+    const assistant = state.messages.find((message) => message.role === 'assistant')
+    expect(assistant?.content).toBe('Alpha partial ')
+    expect(assistant?.compared).toHaveLength(2)
+    expect(assistant?.compared?.find((reply) => reply.winner)).toMatchObject({ providerId: 'ollama', model: 'alpha', content: 'Alpha partial ', status: 'cancelled' })
+    expect(assistant?.compared?.find((reply) => !reply.winner)).toMatchObject({ providerId: 'lmstudio', model: 'beta', status: 'cancelled' })
+    expect(state.settings.activeProvider).toBe('ollama')
   })
 
   it('shows an error in one pane while the other finishes, and keeps the failed pane out of Use this', async () => {
@@ -220,6 +258,7 @@ describe('model compare panes and winner (#91)', () => {
     emitStream({ compareId: 'cmp-1', streamIndex: 1, providerId: 'lmstudio', model: 'beta', type: 'done', text: 'Beta answer', firstTokenMs: 8, totalMs: 20, inputTokens: 40, outputTokens: 10 })
     await waitFor(() => expect(screen.getByTestId('compare-pane-0').getAttribute('data-status')).toBe('error'))
     expect(screen.getByTestId('compare-pane-0').textContent).toContain('API error (500)')
+    expect((screen.getByTestId('compare-pane-0').querySelector('.vd-compare-pane-body') as HTMLElement).style.color).toBe('var(--error)')
     expect(screen.queryByTestId('compare-use-0')).not.toBeInTheDocument()
     expect(screen.getByTestId('compare-use-1')).toBeEnabled()
   })

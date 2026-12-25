@@ -21,7 +21,7 @@ import {
 } from '../../src/lib/modelSelect'
 import type { TeamTokenBudget } from '../../src/types'
 import { chatLocalModel } from '../localModels'
-import { DEFAULT_AI_REQUEST_TIMEOUT_MS, providerHttpError } from '../aiRequest'
+import { DEFAULT_AI_REQUEST_TIMEOUT_MS } from '../aiRequest'
 import { createInlineCompletionService } from '../inlineCompletion'
 import { createSelectionEditService } from '../selectionEdit'
 import { createModelCompareService } from '../modelCompare'
@@ -82,10 +82,6 @@ function cooledModelError(baseUrl: string, apiKey: string, ids: string[]): strin
 
 function isAbort(err: any, controller?: AbortController) {
   return err?.name === 'AbortError' || !!controller?.signal.aborted
-}
-
-async function toError(response: Response, apiKey: string): Promise<ChatError> {
-  return providerHttpError(response.status, await response.text().catch(() => ''), (body) => redactKey(body, apiKey))
 }
 
 async function listProviderModels(baseUrl: string, apiKey: string): Promise<string[]> {
@@ -257,5 +253,15 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
     chatLocal: (prompt, options) => chatLocalModel(prompt, options?.onChunk, { signal: options?.signal, maxTokens: options?.maxTokens }),
   })
   ipcMain.handle('ai:compareStart', async (event, request) => modelCompares.start(request, event.sender))
-  ipcMain.handle('ai:compareCancel', async (event, compareId) => ({ success: modelCompares.cancel(typeof compareId === 'string' ? compareId : '', event?.sender?.id) }))
+  ipcMain.handle('ai:compareCancel', async (event, compareId, paneIndex) => {
+    const id = typeof compareId === 'string' ? compareId : ''
+    const senderId = event?.sender?.id
+    // Omitted pane index = Stop all, kept for backward compatibility.
+    if (paneIndex === undefined || paneIndex === null) return { success: modelCompares.cancel(id, senderId) }
+    if (typeof paneIndex !== 'number' || !Number.isInteger(paneIndex)) {
+      return { success: false, error: 'Invalid pane index.' }
+    }
+    if (modelCompares.cancelPane(id, paneIndex, senderId)) return { success: true }
+    return { success: false, error: 'Pane is not active.' }
+  })
 }

@@ -76,6 +76,31 @@ describe('theme preferences', () => {
     expect(hardcoded.map((file) => path.relative(srcRoot, file))).toEqual([])
   })
 
+  it('resolves every CSS custom property used by components in every theme', () => {
+    const indexCss = fs.readFileSync(path.join(srcRoot, 'index.css'), 'utf8')
+    const indexTokens = new Set([...indexCss.matchAll(/--([\w-]+)\s*:/g)].map((match) => match[1]))
+    const files = sourceFiles(path.join(srcRoot, 'components')).filter((file) => /\.tsx?$/.test(file) && !/\.(?:test|spec)\.tsx?$/.test(file))
+    const used = new Map<string, string[]>()
+    for (const file of files) {
+      for (const match of fs.readFileSync(file, 'utf8').matchAll(/var\(\s*--([\w-]+)/g)) {
+        const token = match[1]
+        if (!used.has(token)) used.set(token, [])
+        used.get(token)!.push(path.relative(srcRoot, file))
+      }
+    }
+    expect(used.size).toBeGreaterThan(0)
+    const unresolved: string[] = []
+    for (const [token, where] of used) {
+      // Tokens live either in index.css (theme-independent) or in themes.css for every theme.
+      // :root in themes.css is the base palette that every data-theme rule layers on top of.
+      const resolved = indexTokens.has(token)
+        || token in palettes.dark
+        || Object.entries(palettes).every(([, palette]) => token in palette)
+      if (!resolved) unresolved.push(`--${token} (${[...new Set(where)].join(', ')})`)
+    }
+    expect(unresolved).toEqual([])
+  })
+
   it('defaults unchosen themes to PIT Brand and preserves every explicit existing choice', () => {
     expect(THEME_PREFERENCES).toEqual(['pit-brand', 'system', 'light', 'dark', 'pink-light', 'pink-dark'])
     expect(normalizeThemePreference(undefined)).toBe('pit-brand')

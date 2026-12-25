@@ -233,7 +233,7 @@ contextBridge.exposeInMainWorld('api', {
     return () => { ipcRenderer.removeListener('ai:selectionEditStream', listener) }
   },
   aiCompareStart: (request: CompareStartRequest) => invokeWithTimeout('ai:compareStart', request),
-  aiCompareCancel: (compareId: string) => invokeWithTimeout('ai:compareCancel', compareId),
+  aiCompareCancel: (compareId: string, paneIndex?: number) => invokeWithTimeout('ai:compareCancel', compareId, paneIndex),
   onCompareStream: (cb: (event: CompareStreamEvent) => void) => {
     const listener = (_e: unknown, payload: CompareStreamEvent) => cb(payload)
     ipcRenderer.on('ai:compareStream', listener)
@@ -544,7 +544,7 @@ export type ElectronAPI = {
   aiSelectionEditCancel: (requestId: string) => Promise<{ success: boolean }>
   onSelectionEditStream: (cb: (event: { requestId: string; type: 'chunk' | 'done' | 'cancelled' | 'error'; text?: string; error?: string; model?: string }) => void) => () => void
   aiCompareStart: (request: CompareStartRequest) => Promise<CompareStartResult>
-  aiCompareCancel: (compareId: string) => Promise<{ success: boolean }>
+  aiCompareCancel: (compareId: string, paneIndex?: number) => Promise<{ success: boolean; error?: string }>
   onCompareStream: (cb: (event: CompareStreamEvent) => void) => () => void
   onAIStream: (cb: (token: string) => void) => () => void
   openPath: (targetPath: string) => Promise<void>

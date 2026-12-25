@@ -1,4 +1,7 @@
-:root { --radius: 8px; }
+:root {
+  --radius: 8px;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+}
 
 * {
   margin: 0;
