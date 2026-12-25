@@ -12,6 +12,7 @@ import { ipcMain, dialog, BrowserWindow } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import { assertInWorkspace, workspaceGuardErrorPayload } from '../lib/workspaceGuard'
+import { notifySemanticIndexFilesChanged } from '../semanticIndex'
 
 function normalizedPath(value: string): string {
   return path.resolve(value).replace(/\\/g, '/').replace(/\/$/, '').toLocaleLowerCase()
@@ -122,6 +123,7 @@ export function registerFsHandlers(
     try {
       const [target] = await guardMutation(getWorkspacePath, filePath)
       await fs.promises.writeFile(target, content, 'utf-8')
+      notifySemanticIndexFilesChanged([target])
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)
@@ -136,6 +138,7 @@ export function registerFsHandlers(
     try {
       const [target] = await guardMutation(getWorkspacePath, filePath)
       await fs.promises.writeFile(target, '', 'utf-8')
+      notifySemanticIndexFilesChanged([target])
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)
@@ -156,6 +159,7 @@ export function registerFsHandlers(
     try {
       const [target] = await guardMutation(getWorkspacePath, filePath)
       await fs.promises.unlink(target)
+      notifySemanticIndexFilesChanged([target])
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)
@@ -166,6 +170,7 @@ export function registerFsHandlers(
     try {
       const [from, to] = await guardMutation(getWorkspacePath, oldPath, newPath)
       await fs.promises.rename(from, to)
+      notifySemanticIndexFilesChanged([from, to])
       return { success: true }
     } catch (err: any) {
       return mutationFailure(err)

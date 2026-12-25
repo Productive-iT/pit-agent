@@ -19,6 +19,7 @@ import { COMMUNITY_PROVIDER_IDS, DEFAULT_TASK_ROUTING, omitCommunityProviders, o
 import { closeBrowserSessions } from '../browserTool'
 import { normalizeDataToolSettings } from '../../src/lib/dataToolSettings'
 import { normalizeAdvancedSettings } from '../../src/lib/advancedSettings'
+import { normalizeSemanticIndexSettings } from '../../src/lib/semanticIndexSettings'
 import { listLocalOllamaModels, pullSmallOllamaModel } from '../ollamaModels'
 import { normalizeMcpSettings } from '../../src/lib/mcpSettings'
 import { normalizePricingTable } from '../../src/lib/costTable'
@@ -204,6 +205,7 @@ export async function loadRuntimeSettings(): Promise<any> {
     parsed.browserToolEnabled = parsed.browserToolEnabled === true
     Object.assign(parsed, normalizeDataToolSettings(parsed))
     Object.assign(parsed, normalizeAdvancedSettings(parsed))
+    Object.assign(parsed, normalizeSemanticIndexSettings(parsed))
     parsed.setupChecklistDismissed = parsed.setupChecklistDismissed === true
     parsed.autoUpdate ??= false
     parsed.autoVerifyFix = parsed.autoVerifyFix === true
@@ -241,6 +243,7 @@ export async function loadRuntimeSettings(): Promise<any> {
       browserToolEnabled: false,
       ...normalizeDataToolSettings(),
       ...normalizeAdvancedSettings(),
+      ...normalizeSemanticIndexSettings({}),
       setupChecklistDismissed: false,
       autoUpdate: false,
       autoVerifyFix: false,
@@ -299,7 +302,7 @@ export async function loadConfiguredApiKeys(): Promise<string[]> {
   }
 }
 
-export function registerSettingsHandlers() {
+export function registerSettingsHandlers(deps: { onSaved?: (settings: Record<string, any>) => void } = {}) {
   ipcMain.handle('ollama:models', async () => {
     try { return { models: await listLocalOllamaModels() } }
     catch { return { error: 'Ollama is unavailable on localhost. Start Ollama and try again.' } }
@@ -338,6 +341,7 @@ export function registerSettingsHandlers() {
         ...settings,
         ...normalizeDataToolSettings(settings),
         ...normalizeAdvancedSettings(settings),
+        ...normalizeSemanticIndexSettings(settings),
         ...normalizePersonaSettings(settings),
         permissionMode: settings.permissionMode === 'ask-all-writes' ? 'always' : settings.permissionMode === 'trusted' ? 'auto' : settings.permissionMode,
         commandAllowlist: Array.isArray(settings.commandAllowlist) ? settings.commandAllowlist.filter((item: unknown) => typeof item === 'string' && item.trim()).map((item: string) => item.trim()).slice(0, 200) : [],
@@ -363,6 +367,7 @@ export function registerSettingsHandlers() {
       await fs.promises.writeFile(tmp, JSON.stringify(toSave, null, 2), 'utf-8')
       await fs.promises.rename(tmp, target)
       if (!toSave.browserToolEnabled) closeBrowserSessions()
+      try { deps.onSaved?.(toSave) } catch { /* settings hooks must not break saving */ }
       return { success: true }
     } catch (err: any) {
       return { error: err.message }

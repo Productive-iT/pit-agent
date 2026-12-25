@@ -33,6 +33,7 @@ export type SharedStateHandlerDeps = {
   isWorkspaceTrusted: (workspace: string) => boolean
   rememberWorkspace: (workspace: string) => Promise<void> | void
   isDirtyStateLocked?: () => boolean
+  onWorkspaceApplied?: (state: SharedAppState) => void
 }
 
 type QueuedSharedPublish = {
@@ -118,6 +119,7 @@ export function registerSharedStateHandlers(deps: SharedStateHandlerDeps) {
         const safeState = sanitizeSharedState(candidate)
         sharedState.set(safeState)
         broadcast(safeState, publishSender)
+        try { deps.onWorkspaceApplied?.(safeState) } catch { /* workspace hooks must not break publishing */ }
       } finally {
         const settled = settleTrustPrompt(trustPromptGate)
         trustPromptGate = settled.gate
@@ -129,6 +131,7 @@ export function registerSharedStateHandlers(deps: SharedStateHandlerDeps) {
     const safeState = sanitizeSharedState(candidate)
     sharedState.set(safeState)
     broadcast(safeState, publishSender)
+    try { deps.onWorkspaceApplied?.(safeState) } catch { /* workspace hooks must not break publishing */ }
   }
 
   const handlePublish = async (sender: WebContents, next: SharedAppState) => {

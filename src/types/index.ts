@@ -163,6 +163,10 @@ export interface Settings extends DataToolSettings {
   /** Second opt-in: allow selection edits to use a non-local provider. Off by default. */
   selectionEditAllowRemote?: boolean
   indexingEnabled?: boolean
+  /** Opt-in local semantic codebase index (#88). Off by default. */
+  semanticIndexEnabled?: boolean
+  /** Stored vector size cap in MB for the semantic index. Default 200, range 50-1000. */
+  semanticIndexMaxMb?: number
   responseEffort?: 'low' | 'medium' | 'high'
   goal?: string
   layout?: LayoutPreferences

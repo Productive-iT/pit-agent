@@ -18,6 +18,8 @@ import type { SetupDefinition, SetupItemId } from '../src/lib/prerequisiteSetup'
 import type { DiagnosticsViewerPayload } from './diagnostics'
 import type { RepoIndexStatus, RepoMcpConfigStatus, SharedAppState, WorkspaceRules } from '../src/types'
 import type { AgentActivityEvent } from '../src/lib/agentActivity'
+import type { SemanticIndexStatus } from '../src/lib/semanticIndexSettings'
+import type { SemanticIndexHit } from './semanticIndex'
 
 /** Invoke with a timeout — prevents renderer from hanging if main process stalls */
 function invokeWithTimeout(channel: string, ...args: any[]): Promise<any> {
@@ -139,6 +141,15 @@ contextBridge.exposeInMainWorld('api', {
     const listener = (_e: unknown, status: RepoIndexStatus) => cb(status)
     ipcRenderer.on('repo-index:status', listener)
     return () => { ipcRenderer.removeListener('repo-index:status', listener) }
+  },
+  semanticIndexStatus: () => invokeWithTimeout('semanticIndex:status'),
+  semanticIndexRebuild: () => invokeWithoutTimeout('semanticIndex:rebuild'),
+  semanticIndexClear: () => invokeWithTimeout('semanticIndex:clear'),
+  semanticIndexQuery: (text: string, k?: number) => invokeWithoutTimeout('semanticIndex:query', text, k),
+  onSemanticIndexStatus: (cb: (status: SemanticIndexStatus) => void) => {
+    const listener = (_e: unknown, status: SemanticIndexStatus) => cb(status)
+    ipcRenderer.on('semantic-index:status', listener)
+    return () => { ipcRenderer.removeListener('semantic-index:status', listener) }
   },
   vscodeStatus: (workspace: string) => invokeWithTimeout('vscode:status', workspace),
   vscodeInstallBridge: () => invokeWithTimeout('vscode:installBridge'),
@@ -448,6 +459,11 @@ export type ElectronAPI = {
   onAgentActivity: (cb: (event: AgentActivityEvent) => void) => () => void
   cancelAgentActivity: (runId?: string) => void
   onRepoIndexStatus: (cb: (status: RepoIndexStatus) => void) => () => void
+  semanticIndexStatus: () => Promise<SemanticIndexStatus>
+  semanticIndexRebuild: () => Promise<{ ok: true; status: SemanticIndexStatus } | { ok: false; error: string }>
+  semanticIndexClear: () => Promise<{ ok: true; success: true; status: SemanticIndexStatus } | { ok: false; error: string }>
+  semanticIndexQuery: (text: string, k?: number) => Promise<{ ok: true; hits: SemanticIndexHit[]; modelId?: string; root: string } | { ok: false; error: string }>
+  onSemanticIndexStatus: (cb: (status: SemanticIndexStatus) => void) => () => void
   vscodeStatus: (workspace: string) => Promise<VsCodeBridgeStatus | { error: string }>
   vscodeInstallBridge: () => Promise<{ result?: string; error?: string }>
   vscodeOpenWorkspace: (workspace: string) => Promise<{ result?: string; error?: string }>
