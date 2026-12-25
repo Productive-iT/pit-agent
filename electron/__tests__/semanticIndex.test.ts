@@ -295,9 +295,6 @@ describe('semanticIndex API', () => {
     const query = await api.query('binary search')
     expect(query.ok).toBe(false)
     if (!query.ok) expect(query.error).toContain('disabled')
-    const clear = await api.clear()
-    expect(clear.ok).toBe(false)
-    if (!clear.ok) expect(clear.error).toContain('disabled')
     await api.applySettings()
     expect(calls).toHaveLength(0)
     expect(fs.existsSync(path.join(userData, 'semantic-index'))).toBe(false)
@@ -316,6 +313,37 @@ describe('semanticIndex API', () => {
     expect(cleared.ok).toBe(true)
     if (cleared.ok) expect(cleared.status.state).toBe('idle')
     expect(fs.existsSync(semanticIndexStoreDir(userData, root))).toBe(false)
+  })
+
+  it('Clear works when the index is disabled and deletes existing data', async () => {
+    setSemanticIndexEmbedderProviderForTests(async () => makeEmbedder())
+    let enabled = true
+    const api = createSemanticIndexApi({
+      userDataDir: userData,
+      getWorkspacePath: () => root,
+      loadSettings: async () => ({ semanticIndexEnabled: enabled, semanticIndexMaxMb: 200 }),
+    })
+    const built = await api.rebuild()
+    expect(built.ok).toBe(true)
+    const dir = semanticIndexStoreDir(userData, root)
+    expect(fs.existsSync(dir)).toBe(true)
+    enabled = false
+    expect((await api.status()).state).toBe('off')
+    const cleared = await api.clear()
+    expect(cleared.ok).toBe(true)
+    if (cleared.ok) expect(cleared.status.state).toBe('idle')
+    expect(fs.existsSync(dir)).toBe(false)
+  })
+
+  it('Clear still requires an open workspace', async () => {
+    const api = createSemanticIndexApi({
+      userDataDir: userData,
+      getWorkspacePath: () => '',
+      loadSettings: async () => ({ semanticIndexEnabled: false, semanticIndexMaxMb: 200 }),
+    })
+    const cleared = await api.clear()
+    expect(cleared.ok).toBe(false)
+    if (!cleared.ok) expect(cleared.error).toContain('workspace')
   })
 
   it('reports a clear error and falls back to keyword search when the model is missing', async () => {

@@ -28,6 +28,7 @@ export function registerSemanticIndexHandlers(
     getWorkspacePath,
     loadSettings: () => loadRuntimeSettings(),
     broadcastStatus,
+    isPackaged: app.isPackaged,
   })
   ipcMain.handle('semanticIndex:status', () => api.status())
   ipcMain.handle('semanticIndex:rebuild', () => api.rebuild())
