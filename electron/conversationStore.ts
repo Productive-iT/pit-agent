@@ -19,6 +19,13 @@ export const MAX_STORED_BRANCHES = 20
 export const MAX_STORED_MESSAGE_CHARS = 64_000
 export const MAX_STORED_CONVERSATION_BYTES = 512 * 1024
 export const DEFAULT_LIST_LIMIT = 100
+/** Reserved metadata file name inside the conversations folder; never a session id. */
+export const STORE_FILE_BASE = 'store'
+export const FOLDER_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/
+
+export function isValidFolderId(id: unknown): id is string {
+  return typeof id === 'string' && FOLDER_ID_PATTERN.test(id)
+}
 
 export type StoredRole = 'user' | 'assistant' | 'system'
 
@@ -53,6 +60,10 @@ export interface StoredConversation {
   parentSessionId?: string
   forkedFromMessageId?: string
   pinned?: boolean
+  /** Time the chat was pinned; used for stable pinned ordering (#90). */
+  pinnedAt?: number
+  /** Folder that holds this chat, or null for "No folder" (#90). */
+  folderId?: string | null
   /** Persona chosen for this chat; empty follows the workspace or global default. */
   personaId?: string
   summary?: string
@@ -84,7 +95,10 @@ const KEY_PATTERNS = [
 ]
 
 export function isValidSessionId(id: unknown): id is string {
-  return typeof id === 'string' && SESSION_ID.test(id)
+  // store.json (and its backups) live in the same folder as <id>.json chats; the
+  // file name is reserved on case-insensitive file systems, so no session id may
+  // match it in any letter case. The pattern already rejects dots.
+  return typeof id === 'string' && SESSION_ID.test(id) && id.toLowerCase() !== STORE_FILE_BASE
 }
 
 /** Strip configured API keys and common key formats from text before it is written to disk. */
@@ -164,6 +178,7 @@ export function normalizeConversation(raw: unknown, id: string, fallbackTime: nu
     ? data.activeBranchId
     : branches?.[0]?.id
 
+  const pinned = data.pinned === true
   return {
     version: CONVERSATION_VERSION,
     id,
@@ -177,7 +192,9 @@ export function normalizeConversation(raw: unknown, id: string, fallbackTime: nu
     pinnedSummary: typeof data.pinnedSummary === 'string' ? data.pinnedSummary.slice(0, 12_000) : undefined,
     parentSessionId: isValidSessionId(data.parentSessionId) ? data.parentSessionId : undefined,
     forkedFromMessageId: typeof data.forkedFromMessageId === 'string' ? data.forkedFromMessageId.slice(0, 120) : undefined,
-    pinned: data.pinned === true,
+    pinned,
+    pinnedAt: pinned ? toTimestamp(data.pinnedAt, updatedAt) : undefined,
+    folderId: isValidFolderId(data.folderId) ? data.folderId : null,
     personaId: typeof data.personaId === 'string' && data.personaId.trim() ? data.personaId.trim().slice(0, 80) : undefined,
     summary: typeof data.summary === 'string' ? data.summary.slice(0, 12_000) : undefined,
     resume: data.resume && typeof data.resume === 'object' && !Array.isArray(data.resume)
@@ -204,6 +221,8 @@ export async function saveConversation(
     parentSessionId?: string
     forkedFromMessageId?: string
     pinned?: boolean
+    pinnedAt?: number
+    folderId?: string | null
     personaId?: string
     summary?: string
     resume?: Record<string, unknown>
@@ -234,6 +253,8 @@ export async function saveConversation(
     parentSessionId: input.parentSessionId,
     forkedFromMessageId: input.forkedFromMessageId,
     pinned: input.pinned === true,
+    pinnedAt: input.pinned === true ? (normalized.pinnedAt ?? now) : undefined,
+    folderId: isValidFolderId(input.folderId) ? input.folderId : null,
     summary: input.summary ? redactSecrets(input.summary.slice(0, 12_000), secrets) : undefined,
     resume: sanitizeResume(input.resume, secrets),
   }
@@ -332,7 +353,7 @@ export async function listConversations(dir: string, limit = DEFAULT_LIST_LIMIT)
         : []
   )))
   for (const id of ids) {
-    if (!isValidSessionId(id)) continue
+    if (!isValidSessionId(id) || id === STORE_FILE_BASE) continue
     const name = `${id}.json`
     const file = path.join(dir, name)
     try {

@@ -229,6 +229,14 @@ export interface ChatBranch {
   messages: ChatMessage[]
 }
 
+/** A chat folder; pinned folders sort first in the sidebar (#90). */
+export interface ChatFolder {
+  id: string
+  name: string
+  createdAt: number
+  pinned: boolean
+}
+
 export interface ChatSession {
   id: string
   title: string
@@ -238,6 +246,10 @@ export interface ChatSession {
   branches?: ChatBranch[]
   activeBranchId?: string
   pinned?: boolean
+  /** Time the chat was pinned; keeps pinned ordering stable (#90). */
+  pinnedAt?: number
+  /** Folder that holds this chat, or null/undefined for "No folder" (#90). */
+  folderId?: string | null
   /** Persona chosen for this chat; empty follows the workspace or global default. */
   personaId?: string
   recovered?: boolean

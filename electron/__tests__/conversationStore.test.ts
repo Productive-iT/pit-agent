@@ -104,6 +104,19 @@ describe('conversationStore', () => {
     await expect(deleteConversation(dir, '..\\settings')).rejects.toThrow()
   })
 
+  it('rejects the reserved folder store id in any letter case', async () => {
+    // store.json and its backups share the conversations folder with <id>.json chats.
+    for (const id of ['store', 'Store', 'STORE', 'sToRe', 'store.json', 'store.json.v1.bak', 'Store.json.v1.bak']) {
+      expect(isValidSessionId(id)).toBe(false)
+    }
+    for (const id of ['store', 'STORE']) {
+      await expect(saveConversation(dir, { id, messages: [msg('1', 'user', 'x')] })).rejects.toThrow('Invalid session id')
+      await expect(readConversation(dir, id)).rejects.toThrow('Invalid session id')
+      await expect(deleteConversation(dir, id)).rejects.toThrow('Invalid session id')
+    }
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
   it('skips corrupt files and loads legacy { messages, taskId } files', async () => {
     fs.writeFileSync(path.join(dir, 'broken.json'), '{ not json')
     fs.writeFileSync(path.join(dir, 'empty.json'), JSON.stringify({ messages: [] }))

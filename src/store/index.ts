@@ -39,7 +39,7 @@ import {
 } from '../lib/editorTabs'
 import { getEditorModel } from '../lib/editorModels'
 import type {
-  FileEntry, GitStatus, GitLogEntry, GitBranchInfo, ChatMessage, ChatBranch, ChatSession, TerminalEntry, TerminalTab,
+  FileEntry, GitStatus, GitLogEntry, GitBranchInfo, ChatMessage, ChatBranch, ChatSession, ChatFolder, TerminalEntry, TerminalTab,
   Settings, ProviderConfig, Panel, AgentTask, CheckpointSummary, ToolExecutionSummary, VerificationSummary, RepoIndexStatus,
 } from '../types'
 import { buildConversationSummary, compactConversation, summarizeMessages } from '../lib/chatControl'
@@ -117,6 +117,19 @@ function restoreBranches(
 function stripContextHint(content: string): string {
   const index = content.indexOf('\n\nAttached context:')
   return (index >= 0 ? content.slice(0, index) : content).trim()
+}
+
+/** Pinned chats first (newest pin on top), then most recently updated. */
+export function sortSessions(sessions: ChatSession[]): ChatSession[] {
+  return [...sessions].sort((a, b) =>
+    Number(!!b.pinned) - Number(!!a.pinned)
+    || (b.pinned && a.pinned ? (b.pinnedAt || b.updatedAt) - (a.pinnedAt || a.updatedAt) : 0)
+    || b.updatedAt - a.updatedAt)
+}
+
+/** Pinned folders first, then by name. */
+export function sortFolders(folders: ChatFolder[]): ChatFolder[] {
+  return [...folders].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || a.name.localeCompare(b.name))
 }
 
 export function sessionTitle(messages: ChatMessage[]): string {
@@ -318,6 +331,17 @@ interface AppState {
   renameSession: (id: string, title: string) => Promise<void>
   toggleSessionPin: (id: string) => Promise<void>
   reloadSessions: () => Promise<void>
+
+  // Chat folders (#90)
+  folders: ChatFolder[]
+  foldersReadOnly: boolean
+  foldersError: string
+  loadFolders: () => Promise<void>
+  createFolder: (name: string) => Promise<{ folder?: ChatFolder; error?: string }>
+  renameFolder: (id: string, name: string) => Promise<{ error?: string }>
+  deleteFolder: (id: string, mode: 'keep-chats' | 'delete-chats') => Promise<{ error?: string }>
+  toggleFolderPin: (id: string) => Promise<void>
+  moveSession: (id: string, folderId: string | null) => Promise<{ error?: string }>
 
   // Settings
   settings: Settings
@@ -920,7 +944,7 @@ export const useStore = create<AppState>((set, get) => ({
   saveSession: async () => {
     if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
     const state = get()
-    const { messages, sessions } = state
+    const { messages, sessions, folders } = state
     if (!isPersistable(messages)) return
     const id = state.currentSessionId || newSessionId()
     const existing = sessions.find((s) => s.id === id)
@@ -943,6 +967,8 @@ export const useStore = create<AppState>((set, get) => ({
       forkedFromMessageId: state.forkedFromMessageId,
       personaId: state.chatPersonaId || undefined,
       pinned: existing?.pinned,
+      pinnedAt: existing?.pinnedAt,
+      folderId: existing?.folderId && folders.some((folder) => folder.id === existing.folderId) ? existing.folderId : null,
       summary,
       resume: {
         workspacePath: state.workspacePath || undefined,
@@ -970,8 +996,7 @@ export const useStore = create<AppState>((set, get) => ({
       },
     }
     set({
-      sessions: [session, ...sessions.filter((s) => s.id !== id)]
-        .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt)
+      sessions: sortSessions([session, ...sessions.filter((s) => s.id !== id)])
         .slice(0, MAX_SESSIONS_IN_MEMORY),
       currentSessionId: id,
       branches,
@@ -998,6 +1023,8 @@ export const useStore = create<AppState>((set, get) => ({
         forkedFromMessageId: session.forkedFromMessageId,
         personaId: session.personaId,
         pinned: session.pinned,
+        pinnedAt: session.pinnedAt,
+        folderId: session.folderId ?? null,
         summary: session.summary,
         resume: session.resume as unknown as Record<string, unknown>,
       })
@@ -1127,12 +1154,16 @@ export const useStore = create<AppState>((set, get) => ({
         forkedFromMessageId: typeof rec.forkedFromMessageId === 'string' ? rec.forkedFromMessageId : undefined,
         personaId: typeof rec.personaId === 'string' && rec.personaId ? rec.personaId : undefined,
         pinned: rec.pinned === true,
+        pinnedAt: typeof rec.pinnedAt === 'number' ? rec.pinnedAt : undefined,
+        folderId: typeof rec.folderId === 'string' && rec.folderId ? rec.folderId : null,
         recovered: false,
         summary: typeof rec.summary === 'string' ? rec.summary : undefined,
         resume: rec.resume && typeof rec.resume === 'object' ? rec.resume : undefined,
       })
     }
-    sessions.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt)
+    const sorted = sortSessions(sessions)
+    sessions.length = 0
+    sessions.push(...sorted)
     const { messages } = get()
     const restore = options?.restoreLatest && messages.length === 0 ? sessions[0] : undefined
     const resume = restore?.resume
@@ -1194,16 +1225,93 @@ export const useStore = create<AppState>((set, get) => ({
     const session = get().sessions.find((candidate) => candidate.id === id)
     if (!session) return
     const pinned = !session.pinned
+    const pinnedAt = pinned ? Date.now() : undefined
     set((s) => ({
-      sessions: s.sessions.map((candidate) => candidate.id === id ? { ...candidate, pinned } : candidate)
-        .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt),
+      sessions: sortSessions(s.sessions.map((candidate) => candidate.id === id ? { ...candidate, pinned, pinnedAt } : candidate)),
     }))
-    const result = await window.api.updateConversation(id, { pinned })
-    if (result && 'error' in result) console.warn(`Failed to pin chat: ${result.error}`)
+    const result = await window.api.pinConversation(id, pinned)
+    if (result && 'error' in result) {
+      set((s) => ({ sessions: sortSessions(s.sessions.map((candidate) => candidate.id === id ? { ...candidate, pinned: !pinned, pinnedAt: session.pinnedAt } : candidate)) }))
+      console.warn(`Failed to pin chat: ${result.error}`)
+    }
   },
   reloadSessions: async () => {
-    const records = await window.api.listConversations()
+    const [records, folders] = await Promise.all([
+      window.api.listConversations(),
+      window.api.listConversationFolders?.().catch(() => null),
+    ])
     if (Array.isArray(records)) get().hydrateSessions(records)
+    if (folders && !('error' in folders)) set({ folders: sortFolders(folders.folders || []), foldersReadOnly: folders.readOnly === true, foldersError: folders.error || '' })
+  },
+
+  // Chat folders (#90)
+  folders: [],
+  foldersReadOnly: false,
+  foldersError: '',
+  loadFolders: async () => {
+    try {
+      const state = await window.api.listConversationFolders?.()
+      if (!state) return
+      if ('error' in state) {
+        set({ folders: [], foldersReadOnly: true, foldersError: state.error || 'The folder store could not be loaded.' })
+        return
+      }
+      set({
+        folders: sortFolders(Array.isArray(state.folders) ? state.folders : []),
+        foldersReadOnly: state.readOnly === true,
+        foldersError: state.error || '',
+      })
+    } catch (err: any) {
+      set({ foldersReadOnly: true, foldersError: err?.message || 'The folder store could not be loaded.' })
+    }
+  },
+  createFolder: async (name) => {
+    const result = await window.api.createConversationFolder({ name })
+    if (!result || 'error' in result) return { error: result?.error || 'Could not create the folder.' }
+    set((s) => ({ folders: sortFolders([...s.folders.filter((folder) => folder.id !== result.folder.id), result.folder]) }))
+    return { folder: result.folder }
+  },
+  renameFolder: async (id, name) => {
+    const result = await window.api.renameConversationFolder(id, name)
+    if (!result || 'error' in result) return { error: result?.error || 'Could not rename the folder.' }
+    set((s) => ({ folders: sortFolders(s.folders.map((folder) => folder.id === id ? result.folder : folder)) }))
+    return {}
+  },
+  deleteFolder: async (id, mode) => {
+    const result = await window.api.deleteConversationFolder(id, mode)
+    if (!result || 'error' in result) return { error: result?.error || 'Could not delete the folder.' }
+    const removed = new Set(result.conversationIds || [])
+    set((s) => ({
+      folders: s.folders.filter((folder) => folder.id !== id),
+      sessions: mode === 'delete-chats'
+        ? s.sessions.filter((session) => !removed.has(session.id))
+        : s.sessions.map((session) => (session.folderId === id ? { ...session, folderId: null } : session)),
+      ...(mode === 'delete-chats' && s.currentSessionId && removed.has(s.currentSessionId)
+        ? { currentSessionId: null, messages: [], branches: [], activeBranchId: null, chatPersonaId: '' }
+        : {}),
+    }))
+    return {}
+  },
+  toggleFolderPin: async (id) => {
+    const folder = get().folders.find((candidate) => candidate.id === id)
+    if (!folder) return
+    const pinned = !folder.pinned
+    set((s) => ({ folders: sortFolders(s.folders.map((candidate) => candidate.id === id ? { ...candidate, pinned } : candidate)) }))
+    const result = await window.api.pinConversationFolder(id, pinned)
+    if (result && 'error' in result) console.warn(`Failed to pin folder: ${result.error}`)
+  },
+  moveSession: async (id, folderId) => {
+    const session = get().sessions.find((candidate) => candidate.id === id)
+    if (!session) return { error: 'Chat not found.' }
+    if ((session.folderId || null) === (folderId || null)) return {}
+    const previous = session.folderId ?? null
+    set((s) => ({ sessions: s.sessions.map((candidate) => candidate.id === id ? { ...candidate, folderId } : candidate) }))
+    const result = await window.api.moveConversation(id, folderId)
+    if (result && 'error' in result) {
+      set((s) => ({ sessions: s.sessions.map((candidate) => candidate.id === id ? { ...candidate, folderId: previous } : candidate) }))
+      return { error: result.error }
+    }
+    return {}
   },
 
   // Settings

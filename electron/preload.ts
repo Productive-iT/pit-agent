@@ -263,6 +263,13 @@ contextBridge.exposeInMainWorld('api', {
   updateConversation: (id: string, patch: { title?: string; pinned?: boolean }) => invokeWithTimeout('conversations:update', id, patch),
   exportConversation: (id: string, format?: 'json' | 'markdown') => invokeWithTimeout('conversations:export', id, format),
   importConversations: () => invokeWithTimeout('conversations:import'),
+  listConversationFolders: () => invokeWithTimeout('conversations:foldersList'),
+  createConversationFolder: (input: { name: string; pinned?: boolean } | string) => invokeWithTimeout('conversations:folderCreate', input),
+  renameConversationFolder: (id: string, name: string) => invokeWithTimeout('conversations:folderRename', id, name),
+  pinConversationFolder: (id: string, pinned: boolean) => invokeWithTimeout('conversations:folderPin', id, pinned),
+  deleteConversationFolder: (id: string, mode: 'keep-chats' | 'delete-chats' = 'keep-chats') => invokeWithTimeout('conversations:folderDelete', id, mode),
+  moveConversation: (id: string, folderId: string | null) => invokeWithTimeout('conversations:move', id, folderId),
+  pinConversation: (id: string, pinned: boolean) => invokeWithTimeout('conversations:pin', id, pinned),
 
   // Privacy-redacted support metadata; excludes chats, code, filenames, paths, and API keys.
   exportDiagnostics: () => invokeWithTimeout('diagnostics:export'),
@@ -342,8 +349,10 @@ export type PrerequisiteDownloadResult =
   | { success: true; path: string; sha256: string; bytes: number }
   | { success: false; cancelled?: boolean; error: string }
 export type ConversationBranch = { id: string; label?: string; parentBranchId?: string; forkedFromMessageId?: string; createdAt?: number; messages: ConversationMessage[] }
-export type ConversationInput = { id: string; title?: string; createdAt?: number; messages: ConversationMessage[]; branches?: ConversationBranch[]; activeBranchId?: string; earlierMessages?: ConversationMessage[]; pinnedSummary?: string; parentSessionId?: string; forkedFromMessageId?: string; pinned?: boolean; personaId?: string; summary?: string; resume?: Record<string, unknown> }
+export type ConversationInput = { id: string; title?: string; createdAt?: number; messages: ConversationMessage[]; branches?: ConversationBranch[]; activeBranchId?: string; earlierMessages?: ConversationMessage[]; pinnedSummary?: string; parentSessionId?: string; forkedFromMessageId?: string; pinned?: boolean; pinnedAt?: number; folderId?: string | null; personaId?: string; summary?: string; resume?: Record<string, unknown> }
 export type ConversationRecord = ConversationInput & { version: number; title: string; createdAt: number; updatedAt: number }
+export type ConversationFolder = { id: string; name: string; createdAt: number; pinned: boolean }
+export type ConversationFolderState = { schemaVersion: number; folders: ConversationFolder[]; readOnly: boolean; error?: string; migratedFromV1: boolean }
 export type LspLocation = { path: string; line: number; column: number; preview: string }
 export type LspDiagnostic = LspLocation & { message: string; severity: 'error' | 'warning' | 'info' }
 export type LspRenameResult = { replacements: number; updatedFiles: string[]; errors: { path: string; error: string }[] }
@@ -540,6 +549,13 @@ export type ElectronAPI = {
   updateConversation: (id: string, patch: { title?: string; pinned?: boolean }) => Promise<ConversationRecord | { error: string }>
   exportConversation: (id: string, format?: 'json' | 'markdown') => Promise<{ success?: boolean; cancelled?: boolean; path?: string; error?: string }>
   importConversations: () => Promise<ConversationRecord[] | { error: string }>
+  listConversationFolders: () => Promise<ConversationFolderState | { error: string }>
+  createConversationFolder: (input: { name: string; pinned?: boolean } | string) => Promise<{ folder: ConversationFolder } | { error: string }>
+  renameConversationFolder: (id: string, name: string) => Promise<{ folder: ConversationFolder } | { error: string }>
+  pinConversationFolder: (id: string, pinned: boolean) => Promise<{ folder: ConversationFolder } | { error: string }>
+  deleteConversationFolder: (id: string, mode?: 'keep-chats' | 'delete-chats') => Promise<{ success: true; folderId: string; mode: 'keep-chats' | 'delete-chats'; conversationIds: string[] } | { error: string }>
+  moveConversation: (id: string, folderId: string | null) => Promise<{ success: true } | { error: string }>
+  pinConversation: (id: string, pinned: boolean) => Promise<{ success: true } | { error: string }>
   exportDiagnostics: () => Promise<{ success?: boolean; cancelled?: boolean; path?: string; error?: string }>
   readDiagnostics: () => Promise<DiagnosticsViewerPayload>
   copyDiagnostics: (text: string) => Promise<{ success: boolean; error?: string }>

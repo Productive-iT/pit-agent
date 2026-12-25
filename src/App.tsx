@@ -220,6 +220,7 @@ export default function App() {
           const records = await window.api.listConversations()
           if (Array.isArray(records)) useStore.getState().hydrateSessions(records, { restoreLatest: true })
           else console.warn(`Failed to load chat history: ${records.error}`)
+          await useStore.getState().loadFolders()
         } catch (err: any) {
           console.warn(`Failed to load chat history: ${err?.message || err}`)
         }
