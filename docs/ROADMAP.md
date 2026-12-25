@@ -53,7 +53,7 @@ Version 1.5.0 is in progress on `main`. Release waits for all scoped items to be
 
 **Pending merge:** #90 (chat folders and pinned conversations) is implemented on `feat/chat-folders-90` in PR #120 (https://github.com/Productive-iT/pit-agent/pull/120), commit `74e45f2`, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #120 merges.
 
-**Pending merge:** #91 (side-by-side model compare) is implemented on `feat/model-compare-91` on top of PR #120, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after its PR merges (merge #120 first).
+**Pending merge:** #91 (side-by-side model compare) is implemented on `feat/model-compare-91` in PR #121 (https://github.com/Productive-iT/pit-agent/pull/121), commit `aba0403`, on top of PR #120, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after PR #121 merges (merge #120 first).
 
 **Pending merge:** #86 (inline ghost-text completions) is implemented on `feat/inline-ghost-completions-86`, and listed under 1.5.0 in `CHANGELOG.md`. Move it to Merged after its PR merges.
 
