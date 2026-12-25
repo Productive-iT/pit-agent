@@ -10,6 +10,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import {
+  deleteConversation,
+  isValidSessionId,
   readConversation,
   listConversations,
   saveConversation,
@@ -299,6 +301,30 @@ describe('chat folder operations', () => {
 
     expect(await pinConversation(dir, 'session-pin', 'true')).toMatchObject({ error: 'Pinned must be true or false.' })
     expect(await pinConversation(dir, 'session-missing', true)).toMatchObject({ error: 'Conversation not found.' })
+  })
+
+  it('rejects the reserved store id so the folder store file cannot be read, overwritten, or deleted', async () => {
+    await saveConversation(dir, { id: 'session-a', messages: [msg('m1', 'user', 'Keep me')] })
+    const created = await createFolder(dir, 'Work')
+    expect('folder' in created).toBe(true)
+    const before = fs.readFileSync(storeFile(), 'utf-8')
+    const filesBefore = fs.readdirSync(dir).sort()
+
+    for (const id of ['store', 'Store', 'STORE', 'store.json', 'store.json.v1.bak']) {
+      expect(isValidSessionId(id)).toBe(false)
+    }
+    for (const id of ['store', 'STORE']) {
+      await expect(saveConversation(dir, { id, messages: [msg('m1', 'user', 'Overwrite')] })).rejects.toThrow('Invalid session id')
+      await expect(readConversation(dir, id)).rejects.toThrow('Invalid session id')
+      await expect(deleteConversation(dir, id)).rejects.toThrow('Invalid session id')
+      expect(await moveConversation(dir, id, null)).toMatchObject({ error: 'Invalid session id.' })
+      expect(await pinConversation(dir, id, true)).toMatchObject({ error: 'Invalid session id.' })
+    }
+
+    expect(fs.readFileSync(storeFile(), 'utf-8')).toBe(before)
+    expect(fs.readdirSync(dir).sort()).toEqual(filesBefore)
+    expect((await readFolderStore(dir)).folders.map((folder) => folder.name)).toEqual(['Work'])
+    expect((await listConversations(dir)).map((conv) => conv.id)).toEqual(['session-a'])
   })
 
   it('lifts an old pinned chat into the new shape with pinnedAt and keeps folderId null', async () => {

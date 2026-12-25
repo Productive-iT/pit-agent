@@ -95,7 +95,10 @@ const KEY_PATTERNS = [
 ]
 
 export function isValidSessionId(id: unknown): id is string {
-  return typeof id === 'string' && SESSION_ID.test(id)
+  // store.json (and its backups) live in the same folder as <id>.json chats; the
+  // file name is reserved on case-insensitive file systems, so no session id may
+  // match it in any letter case. The pattern already rejects dots.
+  return typeof id === 'string' && SESSION_ID.test(id) && id.toLowerCase() !== STORE_FILE_BASE
 }
 
 /** Strip configured API keys and common key formats from text before it is written to disk. */
