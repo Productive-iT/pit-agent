@@ -26,6 +26,8 @@ import DiffViewer from './DiffViewer'
 import WorkingModeSelector from './WorkingModeSelector'
 import ComposerAddMenu from './ComposerAddMenu'
 import ComposerControls from './ComposerControls'
+import ModelCompare, { type CompareWinner } from './ModelCompare'
+import { compareModelLabel } from '../lib/modelCompare'
 import BrandLogo from './BrandLogo'
 import AgentActivityPanel from './AgentActivityPanel'
 import { useStore } from '../store'
@@ -548,6 +550,7 @@ export default function AgentChat() {
   const [editingDraft, setEditingDraft] = useState('')
   const [showAllQuickActions, setShowAllQuickActions] = useState(false)
   const [pendingPlan, setPendingPlan] = useState<{ job: QueuedQuery } | null>(null)
+  const [comparePrompt, setComparePrompt] = useState<{ prompt: string; context: string; history: Array<{ role: 'user' | 'assistant'; content: string }> } | null>(null)
   const [activityRuns, setActivityRuns] = useState<Map<string, AgentActivityRun>>(() => new Map())
   const activityRunsRef = useRef<Map<string, AgentActivityRun>>(new Map())
   const activeActivityRunsRef = useRef<Set<string>>(new Set())
@@ -1720,6 +1723,68 @@ export default function AgentChat() {
     return true
   }, [input, getActiveProvider, pendingImages, planMode, contentForQueuedQuery, addMessage, syncQueryQueue, pumpQueryQueue])
 
+  const openCompare = useCallback(async () => {
+    const text = input.trim()
+    if (!text) {
+      setVoiceStatus('Type a prompt before comparing models.')
+      inputRef.current?.focus()
+      return
+    }
+    let attachedContext = ''
+    const requestedMentions = mentionRequestsRef.current
+    if (requestedMentions.length > 0) {
+      const resolved = await window.api.resolveContextMentions({ mentions: requestedMentions, query: text })
+      if (!resolved.ok) {
+        setMentionError(resolved.error)
+        return
+      }
+      setMentionChips(resolved.mentions)
+      setMentionBlocked(resolved.blocked)
+      if (resolved.blocked) {
+        setMentionError(resolved.message || 'Attached context is over the mention budget. Remove a mention before comparing.')
+        return
+      }
+      setMentionError('')
+      attachedContext = contextHintFromMentions(resolved.mentions)
+    }
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = []
+    for (const message of messages.slice(-10)) {
+      if (message.role !== 'user' && message.role !== 'assistant') continue
+      history.push({ role: message.role, content: message.content.slice(0, 4000) })
+    }
+    setVoiceStatus('')
+    setComparePrompt({ prompt: text, context: attachedContext, history })
+  }, [input, messages])
+
+  const handleUseCompareWinner = useCallback(async (winner: CompareWinner) => {
+    const prepared = comparePrompt
+    const current = useStore.getState()
+    const nextSettings = {
+      ...current.settings,
+      activeProvider: winner.providerId,
+      providers: current.settings.providers.map((provider) => (
+        provider.id === winner.providerId ? { ...provider, model: winner.model } : provider
+      )),
+    }
+    setAppSettings(nextSettings)
+    setModelOverride(null)
+    await Promise.resolve(window.api.saveSettings(nextSettings)).catch(() => {})
+    if (prepared) {
+      const now = Date.now()
+      addMessage({ id: `${now}-user`, role: 'user', content: contentForQueuedQuery(prepared.prompt, [], prepared.context), timestamp: now })
+      addMessage({ id: `${now}-assistant`, role: 'assistant', content: winner.content, timestamp: now + 1, compared: winner.compared })
+      setInput('')
+      setPendingImages([])
+      mentionRequestsRef.current = []
+      setMentionRequests([])
+      setMentionChips([])
+      setMentionBlocked(false)
+      setMentionError('')
+    }
+    setComparePrompt(null)
+    await useStore.getState().flushSessionSave()
+  }, [comparePrompt, addMessage, contentForQueuedQuery, setAppSettings])
+
   useEffect(() => {
     const listener = (event: Event) => {
       const payload = (event as CustomEvent<{ taskId: string; runId: string; taskName?: string; prompt: string }>).detail
@@ -2080,7 +2145,26 @@ export default function AgentChat() {
                 }}>
                   {msg.activity && <AgentActivityPanel run={msg.activity} onOpenFile={(path) => { void openActivityFile(path) }} />}
                   {msg.role === 'assistant' ? (
-                    <MarkdownContent content={msg.content} />
+                    <>
+                      <MarkdownContent content={msg.content} />
+                      {msg.compared && msg.compared.length > 0 && (
+                        <details className="vd-message-compared" data-testid="compared-record">
+                          <summary>
+                            Compared {msg.compared.length} models · used {compareModelLabel(appSettings, msg.compared.find((reply) => reply.winner)?.providerId || '', msg.compared.find((reply) => reply.winner)?.model || '')}
+                          </summary>
+                          {msg.compared.map((reply, index) => (
+                            <div key={`${reply.providerId}-${reply.model}-${index}`} className="vd-compared-reply">
+                              <div className="vd-compared-reply-head">
+                                {compareModelLabel(appSettings, reply.providerId, reply.model)}
+                                {reply.winner ? ' · Used' : ''}
+                                {reply.status !== 'done' ? ` · ${reply.status === 'cancelled' ? 'Stopped' : 'Failed'}` : ''}
+                              </div>
+                              <div className="vd-compared-reply-text">{reply.status === 'done' ? reply.content : (reply.error || reply.content)}</div>
+                            </div>
+                          ))}
+                        </details>
+                      )}
+                    </>
                   ) : editingMessageId === msg.id ? (
                     <div style={{ display: 'grid', gap: 6 }}>
                       <textarea
@@ -2360,6 +2444,15 @@ export default function AgentChat() {
               {hasCustomTeamProfile(appSettings.teamProfile) && <div>Custom team profile active</div>}
             </div>}
           </div>
+          {appSettings.modelCompareEnabled === true && (
+            <button
+              className="btn btn-sm"
+              data-testid="compare-button"
+              aria-label="Compare models"
+              title="Compare answers from 2-3 models side by side"
+              onClick={() => void openCompare()}
+            >⇄ Compare</button>
+          )}
           {chatLoading && <button className="btn btn-sm btn-error" onClick={() => useStore.getState().stopGeneration()}>⏹ Stop</button>}
           {settings.activeProvider && <span className="vd-composer-optional badge badge-blue" title="Active provider">{settings.providers.find((p) => p.id === settings.activeProvider)?.name || settings.activeProvider}</span>}
         </div>
@@ -2517,6 +2610,17 @@ export default function AgentChat() {
           </div>
         )}
       </div>
+      {comparePrompt && appSettings.modelCompareEnabled === true && (
+        <ModelCompare
+          prompt={comparePrompt.prompt}
+          context={comparePrompt.context}
+          history={comparePrompt.history}
+          conversationId={currentSessionId || undefined}
+          settings={appSettings}
+          onClose={() => setComparePrompt(null)}
+          onUseWinner={handleUseCompareWinner}
+        />
+      )}
     </div>
   )
 }

@@ -339,4 +339,37 @@ describe('conversationStore', () => {
     const conv = normalizeConversation({ messages: [{ role: 'user', content: 'x', timestamp: 'bad' }] }, 'ok-id', 42)
     expect(conv?.messages[0]).toMatchObject({ id: 'ok-id-0', timestamp: 42 })
   })
+
+  it('saves and reloads the winner compared record, redacts keys in replies, and leaves old chats unaffected', async () => {
+    const secret = 'gsk_' + 'r'.repeat(32)
+    await saveConversation(dir, {
+      id: 'session-compared',
+      messages: [
+        msg('u-1', 'user', 'Compare this prompt'),
+        {
+          id: 'a-1', role: 'assistant', content: 'Winner reply', timestamp: 1_700_000_002_000,
+          compared: [
+            { providerId: 'ollama', model: 'alpha', content: 'Winner reply', status: 'done', firstTokenMs: 12, totalMs: 40, inputTokens: 5, outputTokens: 3, cost: 0, winner: true },
+            { providerId: 'groq', model: 'remote-one', content: `Loser leaks ${secret}`, status: 'done', firstTokenMs: 30, totalMs: 80, inputTokens: 5, outputTokens: 4, cost: 0.0002 },
+            { providerId: 'lmstudio', model: 'beta', content: '', status: 'error', error: 'API error (500): bad' },
+          ],
+        },
+      ],
+    })
+    const saved = await readConversation(dir, 'session-compared')
+    expect(saved?.messages[1].content).toBe('Winner reply')
+    const compared = saved?.messages[1].compared
+    expect(compared).toHaveLength(3)
+    expect(compared?.[0]).toMatchObject({ providerId: 'ollama', model: 'alpha', winner: true, status: 'done', firstTokenMs: 12, totalMs: 40, inputTokens: 5, outputTokens: 3 })
+    expect(compared?.[1].content).toContain('[redacted-key]')
+    expect(compared?.[1].content).not.toContain(secret)
+    expect(compared?.[2]).toMatchObject({ providerId: 'lmstudio', model: 'beta', status: 'error', error: 'API error (500): bad' })
+
+    // Old chats without a compared record still load with no compared field.
+    await saveConversation(dir, { id: 'session-plain', messages: [msg('u-1', 'user', 'Plain question')] })
+    const plain = await readConversation(dir, 'session-plain')
+    expect(plain?.messages[0].compared).toBeUndefined()
+    const listed = await listConversations(dir)
+    expect(listed.find((conv) => conv.id === 'session-compared')?.messages[1].compared?.[0].winner).toBe(true)
+  })
 })

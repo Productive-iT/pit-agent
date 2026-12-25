@@ -21,6 +21,7 @@ import type { AgentActivityEvent } from '../src/lib/agentActivity'
 import type { SemanticIndexStatus } from '../src/lib/semanticIndexSettings'
 import type { SemanticIndexHit } from './semanticIndex'
 import type { ContextMentionRequest, ResolveContextMentionsResponse, SymbolMentionCandidate } from '../src/lib/contextMentions'
+import type { CompareStartRequest, CompareStartResult, CompareStreamEvent } from '../src/lib/modelCompare'
 
 /** Invoke with a timeout — prevents renderer from hanging if main process stalls */
 function invokeWithTimeout(channel: string, ...args: any[]): Promise<any> {
@@ -231,6 +232,13 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('ai:selectionEditStream', listener)
     return () => { ipcRenderer.removeListener('ai:selectionEditStream', listener) }
   },
+  aiCompareStart: (request: CompareStartRequest) => invokeWithTimeout('ai:compareStart', request),
+  aiCompareCancel: (compareId: string) => invokeWithTimeout('ai:compareCancel', compareId),
+  onCompareStream: (cb: (event: CompareStreamEvent) => void) => {
+    const listener = (_e: unknown, payload: CompareStreamEvent) => cb(payload)
+    ipcRenderer.on('ai:compareStream', listener)
+    return () => { ipcRenderer.removeListener('ai:compareStream', listener) }
+  },
   onAIStream: (cb: (token: string) => void) => {
     const listener = (_e: unknown, token: string) => cb(token)
     ipcRenderer.on('ai:stream', listener)
@@ -333,7 +341,7 @@ window.addEventListener('unhandledrejection', (event) => {
   reportRendererError(reason, event.reason instanceof Error ? event.reason.stack : undefined, 'unhandled')
 })
 
-export type ConversationMessage = { id: string; role: 'user' | 'assistant' | 'system'; content: string; timestamp: number }
+export type ConversationMessage = { id: string; role: 'user' | 'assistant' | 'system'; content: string; timestamp: number; compared?: import('../src/types').ComparedReply[] }
 export type CheckpointSummary = { id: string; sessionId: string; createdAt: number; label: string; files: string[]; workspace?: string; taskId?: string; status?: 'pending' | 'finalized' }
 export type UpdateStatus = { state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'current' | 'error' | 'unavailable'; message: string; version?: string; percent?: number }
 export type PrerequisiteCatalogItem = SetupDefinition
@@ -535,6 +543,9 @@ export type ElectronAPI = {
   aiSelectionEdit: (request: { path: string; language: string; selection: string; before: string; after: string; instruction: string }) => Promise<{ requestId: string }>
   aiSelectionEditCancel: (requestId: string) => Promise<{ success: boolean }>
   onSelectionEditStream: (cb: (event: { requestId: string; type: 'chunk' | 'done' | 'cancelled' | 'error'; text?: string; error?: string; model?: string }) => void) => () => void
+  aiCompareStart: (request: CompareStartRequest) => Promise<CompareStartResult>
+  aiCompareCancel: (compareId: string) => Promise<{ success: boolean }>
+  onCompareStream: (cb: (event: CompareStreamEvent) => void) => () => void
   onAIStream: (cb: (token: string) => void) => () => void
   openPath: (targetPath: string) => Promise<void>
   showItemInFolder: (targetPath: string) => Promise<void>

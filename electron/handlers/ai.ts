@@ -20,11 +20,12 @@ import {
   type ModelErrorKind,
 } from '../../src/lib/modelSelect'
 import type { TeamTokenBudget } from '../../src/types'
-import { toAnthropicContent } from '../../src/lib/vision'
 import { chatLocalModel } from '../localModels'
 import { DEFAULT_AI_REQUEST_TIMEOUT_MS, providerHttpError } from '../aiRequest'
 import { createInlineCompletionService } from '../inlineCompletion'
 import { createSelectionEditService } from '../selectionEdit'
+import { createModelCompareService } from '../modelCompare'
+import { redactKey, streamProviderCompletion, trimBase } from '../providerStream'
 
 type ChatConfig = {
   provider: string
@@ -49,10 +50,6 @@ const CACHE_MS = 10 * 60 * 1000
 const modelCache = new Map<string, { ids: string[]; at: number }>()
 const modelCooldowns = new Map<string, { until: number; reason: string }>()
 const activeControllers = new Set<AbortController>()
-
-function trimBase(baseUrl: string) {
-  return baseUrl.replace(/\/+$/, '')
-}
 
 /** Cache key never contains the raw key. */
 function cacheKey(baseUrl: string, apiKey: string) {
@@ -83,10 +80,6 @@ function cooledModelError(baseUrl: string, apiKey: string, ids: string[]): strin
   return `All available models are cooling down. Last error: ${failures[0].reason}. Retry in about ${retrySeconds}s.`
 }
 
-function redactKey(text: string, apiKey: string) {
-  return apiKey && apiKey.length >= 8 ? text.split(apiKey).join('[redacted]') : text
-}
-
 function isAbort(err: any, controller?: AbortController) {
   return err?.name === 'AbortError' || !!controller?.signal.aborted
 }
@@ -114,42 +107,8 @@ async function listProviderModels(baseUrl: string, apiKey: string): Promise<stri
   return ids
 }
 
-async function readSse(
-  body: ReadableStream<Uint8Array>,
-  getWindows: () => BrowserWindow[],
-  extract: (parsed: any) => string | undefined
-): Promise<string> {
-  const reader = body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  let full = ''
-  let chunks = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks += 1
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() || ''
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue
-      const data = line.slice(6).trim()
-      if (data === '[DONE]') continue
-      try {
-        const token = extract(JSON.parse(data))
-        if (token) {
-          full += token
-          for (const window of getWindows()) if (!window.isDestroyed()) window.webContents.send('ai:stream', token)
-        }
-      } catch {
-        // A provider may split JSON across reads; retain the buffer and record only
-        // the parser state so diagnostics never expose prompts, keys, or response text.
-        console.debug('[ai] ignored incomplete SSE event', { chunks, bufferedBytes: buffer.length })
-      }
-    }
-  }
-  console.info('[ai] stream ended', { chunks, contentLength: full.length })
-  return full
+function broadcastToken(getWindows: () => BrowserWindow[], token: string) {
+  for (const window of getWindows()) if (!window.isDestroyed()) window.webContents.send('ai:stream', token)
 }
 
 async function completeAnthropic(
@@ -157,43 +116,18 @@ async function completeAnthropic(
   config: ChatConfig,
   signal: AbortSignal
 ): Promise<ChatSuccess | ChatError> {
-  const system = config.messages.filter((m: any) => m.role === 'system').map((m: any) => m.content).join('\n\n')
-  console.info('[ai] request sent', { provider: config.provider, model: config.model, stream: !!config.stream })
-  const response = await fetch(`${trimBase(config.baseUrl)}/v1/messages`, {
-    method: 'POST',
+  return streamProviderCompletion({
+    providerId: 'anthropic',
+    baseUrl: config.baseUrl,
+    apiKey: config.apiKey,
+    model: config.model,
+    messages: config.messages,
+    maxTokens: 8192,
+    stream: !!config.stream,
     signal,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': config.apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: config.model,
-      max_tokens: 8192,
-      stream: !!config.stream,
-      ...(system ? { system } : {}),
-      messages: config.messages
-        .filter((m: any) => m.role !== 'system')
-        .map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: toAnthropicContent(m.content) })),
-    }),
+    onToken: (token) => broadcastToken(getWindows, token),
+    label: '[ai]',
   })
-  console.info('[ai] response received', { provider: config.provider, model: config.model, status: response.status })
-
-  if (!response.ok) return toError(response, config.apiKey)
-
-  if (config.stream && response.body) {
-    const content = await readSse(response.body, getWindows, (p) =>
-      p.type === 'content_block_delta' ? p.delta?.text : undefined
-    )
-    return { content }
-  }
-
-  const data = await response.json()
-  if (data.error) {
-    const error = redactKey(String(data.error.message || JSON.stringify(data.error)), config.apiKey)
-    return { error, kind: classifyModelError(error) }
-  }
-  return { content: data.content?.[0]?.text || '' }
 }
 
 async function completeOpenAI(
@@ -202,42 +136,18 @@ async function completeOpenAI(
   model: string,
   signal: AbortSignal
 ): Promise<ChatSuccess | ChatError> {
-  try {
-    console.info('[ai] request sent', { provider: config.provider, model, stream: !!config.stream })
-    const response = await fetch(`${trimBase(config.baseUrl)}/chat/completions`, {
-      method: 'POST',
-      signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: config.messages,
-        max_tokens: 8192,
-        stream: !!config.stream,
-      }),
-    })
-    console.info('[ai] response received', { provider: config.provider, model, status: response.status })
-
-    if (!response.ok) return toError(response, config.apiKey)
-
-    if (config.stream && response.body) {
-      const content = await readSse(response.body, getWindows, (p) => p.choices?.[0]?.delta?.content)
-      return { content }
-    }
-
-    const data = await response.json()
-    if (data.error) {
-      const error = redactKey(String(data.error.message || JSON.stringify(data.error)), config.apiKey)
-      return { error, kind: classifyModelError(error) }
-    }
-    return { content: data.choices?.[0]?.message?.content || '' }
-  } catch (err: any) {
-    if (isAbort(err)) return { error: 'Cancelled', kind: 'cancelled' }
-    const error = redactKey(String(err?.message || err), config.apiKey)
-    return { error, kind: classifyModelError(error) }
-  }
+  return streamProviderCompletion({
+    providerId: config.provider,
+    baseUrl: config.baseUrl,
+    apiKey: config.apiKey,
+    model,
+    messages: config.messages,
+    maxTokens: 8192,
+    stream: !!config.stream,
+    signal,
+    onToken: (token) => broadcastToken(getWindows, token),
+    label: '[ai]',
+  })
 }
 
 export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
@@ -339,4 +249,13 @@ export function registerAiHandlers(getWindows: () => BrowserWindow[]) {
   })
   ipcMain.handle('ai:selectionEdit', async (event, request) => selectionEdits.start(request, event.sender))
   ipcMain.handle('ai:selectionEditCancel', async (event, requestId) => ({ success: selectionEdits.cancel(typeof requestId === 'string' ? requestId : '', event?.sender?.id) }))
+
+  // Side-by-side model compare (#91): parallel streams to the sender window only.
+  const modelCompares = createModelCompareService({
+    loadSettings: () => loadRuntimeSettings(),
+    resolveApiKey: (providerId, apiKey) => resolveProviderApiKey(providerId, apiKey),
+    chatLocal: (prompt, options) => chatLocalModel(prompt, options?.onChunk, { signal: options?.signal, maxTokens: options?.maxTokens }),
+  })
+  ipcMain.handle('ai:compareStart', async (event, request) => modelCompares.start(request, event.sender))
+  ipcMain.handle('ai:compareCancel', async (event, compareId) => ({ success: modelCompares.cancel(typeof compareId === 'string' ? compareId : '', event?.sender?.id) }))
 }
