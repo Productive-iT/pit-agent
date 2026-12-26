@@ -121,3 +121,90 @@ describe('terminal sandbox policy', () => {
     expect(requireMode).toEqual({ error: 'Terminal sandbox is required, but no OS isolation backend is available.' })
   })
 })
+
+describe('agent sandbox multi-root mounts', () => {
+  const dockerDetection: SandboxDetection = { backend: 'docker', available: true, isolated: true, guarantee: 'docker' }
+  const bwrapDetection: SandboxDetection = { backend: 'bubblewrap', available: true, isolated: true, guarantee: 'bwrap' }
+  const wslDetection: SandboxDetection = { backend: 'wsl-bwrap', available: true, isolated: true, distro: 'Ubuntu', guarantee: 'wsl' }
+  const macDetection: SandboxDetection = { backend: 'sandbox-exec', available: true, isolated: true, guarantee: 'mac' }
+
+  async function twoRoots() {
+    const base = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pit-sbx-roots-'))
+    const alpha = path.join(base, 'alpha')
+    const beta = path.join(base, 'beta')
+    await fs.promises.mkdir(alpha)
+    await fs.promises.mkdir(beta)
+    return { base, alpha, beta, tempDir: path.join(base, 'tmp') }
+  }
+
+  it('mounts every workspace root for Docker and makes the primary root the working directory', async () => {
+    const { alpha, beta, tempDir } = await twoRoots()
+    const result = prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }], primaryRootPath: beta, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
+    expect(result).not.toHaveProperty('error')
+    const command = (result as any).command as string
+    expect(command).toContain(`${alpha}:/workspace/alpha`)
+    expect(command).toContain(`${beta}:/workspace/beta`)
+    expect(command).toContain('-w /workspace/beta')
+    expect(command.indexOf(`${beta}:/workspace/beta`)).toBeLessThan(command.indexOf(`${alpha}:/workspace/alpha`))
+  })
+
+  it('keeps the existing /workspace mount for a single root', async () => {
+    const { alpha, tempDir } = await twoRoots()
+    const legacy = prepareSandbox({ workspace: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
+    expect((legacy as any).command).toContain(`${alpha}:/workspace"`)
+    expect((legacy as any).command).toContain('-w /workspace ')
+    expect((legacy as any).command).not.toContain('/workspace/alpha')
+    const single = prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'alpha' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
+    expect((single as any).command).toContain(`${alpha}:/workspace"`)
+    expect((single as any).command).not.toContain('/workspace/alpha')
+  })
+
+  it('deduplicates equal root names with -2 suffixes', async () => {
+    const { alpha, beta, tempDir } = await twoRoots()
+    const result = prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'app' }, { path: beta, name: 'app' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
+    const command = (result as any).command as string
+    expect(command).toContain(`${alpha}:/workspace/app"`)
+    expect(command).toContain(`${beta}:/workspace/app-2"`)
+  })
+
+  it('binds every root for bubblewrap, WSL and macOS', async () => {
+    const { alpha, beta, tempDir } = await twoRoots()
+    const policy = { workspace: alpha, roots: [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' as const }
+    const bwrap = (prepareSandbox(policy, 'whoami', bwrapDetection) as any).command as string
+    expect(bwrap).toContain(`${alpha}' /workspace/alpha`)
+    expect(bwrap).toContain(`${beta}' /workspace/beta`)
+    expect(bwrap).toContain('--chdir /workspace/alpha')
+    const wsl = (prepareSandbox(policy, 'whoami', wslDetection) as any).command as string
+    expect(wsl).toContain('/workspace/alpha')
+    expect(wsl).toContain('/workspace/beta')
+    expect(wsl).toContain('--chdir /workspace/alpha')
+    const mac = (prepareSandbox(policy, 'whoami', macDetection) as any).command as string
+    expect(mac).toContain(JSON.stringify(alpha))
+    expect(mac).toContain(JSON.stringify(beta))
+  })
+
+  it('allows host redirects inside any mounted root and blocks paths outside all roots', async () => {
+    const { base, alpha, beta, tempDir } = await twoRoots()
+    expect(redirectTargetsOutsideWorkspace(`echo x > ${path.join(beta, 'out.txt')}`, alpha, tempDir, false, [beta])).toBe(false)
+    expect(redirectTargetsOutsideWorkspace(`echo x > ${path.join(base, 'out.txt')}`, alpha, tempDir, false, [beta])).toBe(true)
+    const allowed = prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, `echo x > ${path.join(beta, 'out.txt')}`, { backend: 'none', available: false, isolated: false, guarantee: 'none' })
+    expect(allowed).not.toHaveProperty('error')
+    const blocked = prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, `echo x > ${path.join(base, 'out.txt')}`, { backend: 'none', available: false, isolated: false, guarantee: 'none' })
+    expect(blocked).toEqual({ error: 'Workspace-only policy blocked a path outside the workspace.' })
+  })
+
+  it('skips missing roots and home/drive roots, and refuses when no usable root is left', async () => {
+    const { base, alpha, beta, tempDir } = await twoRoots()
+    const missing = path.join(base, 'missing')
+    const skipped = prepareSandbox({ workspace: missing, roots: [{ path: missing }, { path: beta, name: 'beta' }], primaryRootPath: missing, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
+    expect(skipped).not.toHaveProperty('error')
+    expect((skipped as any).command).toContain(`${beta}:/workspace/beta`)
+    expect((skipped as any).command).toContain('-w /workspace/beta')
+    const homeSkipped = prepareSandbox({ workspace: os.homedir(), roots: [os.homedir(), alpha], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
+    expect(homeSkipped).not.toHaveProperty('error')
+    expect((homeSkipped as any).command).toContain(`${alpha}:/workspace"`)
+    expect((homeSkipped as any).command).not.toContain(`${os.homedir()}:/workspace`)
+    const none = prepareSandbox({ workspace: missing, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
+    expect(none).toEqual({ error: 'Sandbox workspace is unavailable.' })
+  })
+})

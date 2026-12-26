@@ -706,6 +706,8 @@ export function registerToolHandlers(
               knownSecrets,
               sandbox: {
                 workspace: tool.workspace || tool.args.cwd || process.cwd(),
+                roots: rootModels.map((root) => ({ path: root.path, name: root.name })),
+                primaryRootPath: tool.workspace || undefined,
                 tempDir: defaultSandboxTemp(),
                 network: tool.args.network === true,
                 mode: policySettings.terminalSandboxMode || 'off',

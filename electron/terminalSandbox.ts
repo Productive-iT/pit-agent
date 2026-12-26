@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 
 export type TerminalSandboxMode = 'off' | 'prefer' | 'require'
 export type TerminalSandboxBackend = 'windows-job-object' | 'docker' | 'wsl-bwrap' | 'bubblewrap' | 'sandbox-exec' | 'none'
-export type TerminalSandboxPolicy = { workspace: string; tempDir: string; network: boolean; mode: TerminalSandboxMode; containerName?: string }
+export type TerminalSandboxPolicy = { workspace: string; tempDir: string; network: boolean; mode: TerminalSandboxMode; containerName?: string; /** Active workspace roots from main-process state; all are mounted when more than one is usable. */ roots?: TerminalSandboxRootInput[]; /** Primary root path; its mount is the sandbox working directory. */ primaryRootPath?: string }
 export type SandboxDetection = { backend: TerminalSandboxBackend; available: boolean; isolated: boolean; guarantee: string; distro?: string }
 export type PreparedSandbox = { command: string; cwd: string; env: NodeJS.ProcessEnv; backend: SandboxDetection; isolated: boolean; guardLabel: 'best-effort' | 'os-isolated'; containerName?: string }
 export type TerminalSandboxRootInput = { path?: string; name?: string } | string
@@ -92,18 +92,20 @@ export function redirectTargetsOutsideWorkspace(
   workspace: string,
   tempDir: string,
   isolatedBackend: boolean,
+  extraWorkspaces: string[] = [],
 ): boolean {
   const absoluteTargets = command.match(/(?:>|>>|set-content|out-file)\s*["']?([A-Za-z]:\\[^"'\s]+|\/[A-Za-z0-9._/-][^\s"']*)/ig)
     ?.map((value) => value.replace(/^(?:>|>>|set-content|out-file)\s*["']?/i, '')) || []
   if (!absoluteTargets.length) return false
   const normalizedWorkspace = path.resolve(workspace).toLowerCase().replace(/[\\/]$/, '')
   const normalizedTemp = path.resolve(tempDir).toLowerCase().replace(/[\\/]$/, '')
+  const normalizedExtra = extraWorkspaces.map((item) => path.resolve(item).toLowerCase().replace(/[\\/]$/, ''))
   return absoluteTargets.some((target) => {
     const normalized = target.toLowerCase().replace(/[\\/;]+$/g, '')
     if (isolatedBackend && (normalized === '/workspace' || normalized.startsWith('/workspace/') || normalized === '/tmp' || normalized.startsWith('/tmp/'))) {
       return false
     }
-    return !pathIsInsideRoot(normalized, normalizedWorkspace) && !pathIsInsideRoot(normalized, normalizedTemp)
+    return !pathIsInsideRoot(normalized, normalizedWorkspace) && !pathIsInsideRoot(normalized, normalizedTemp) && !normalizedExtra.some((root) => pathIsInsideRoot(normalized, root))
   })
 }
 
@@ -112,23 +114,26 @@ function wslPath(value: string): string {
   const normalized = path.win32.normalize(value).replace(/\\/g, '/')
   return normalized[0] && normalized[1] === ':' ? `/mnt/${normalized[0].toLowerCase()}${normalized.slice(2)}` : normalized
 }
-function buildBwrap(policy: TerminalSandboxPolicy, command: string): string {
-  const binds = ['--ro-bind /usr /usr', '--ro-bind-try /bin /bin', '--ro-bind /lib /lib', '--ro-bind-try /lib64 /lib64', '--proc /proc', '--dev /dev', `--bind ${shellQuote(policy.workspace)} /workspace`, `--bind ${shellQuote(policy.tempDir)} /tmp`]
+function buildBwrap(policy: TerminalSandboxPolicy, command: string, mounts: SandboxMount[], cwdMount: string): string {
+  const binds = ['--ro-bind /usr /usr', '--ro-bind-try /bin /bin', '--ro-bind /lib /lib', '--ro-bind-try /lib64 /lib64', '--proc /proc', '--dev /dev', ...mounts.map((item) => `--bind ${shellQuote(item.path)} ${item.mount}`), `--bind ${shellQuote(policy.tempDir)} /tmp`]
   if (policy.network) binds.push('--share-net', '--ro-bind /etc/resolv.conf /etc/resolv.conf')
   else binds.push('--unshare-net')
-  return `bwrap --die-with-parent --unshare-all --new-session ${binds.join(' ')} --chdir /workspace -- sh -lc ${shellQuote(command)}`
+  return `bwrap --die-with-parent --unshare-all --new-session ${binds.join(' ')} --chdir ${cwdMount} -- sh -lc ${shellQuote(command)}`
 }
 function dockerQuote(value: string): string { return `"${value.replace(/"/g, '\\"')}"` }
-function buildDocker(policy: TerminalSandboxPolicy, command: string): string {
+function buildDocker(policy: TerminalSandboxPolicy, command: string, mounts: SandboxMount[], cwdMount: string): string {
   const name = policy.containerName || `pit-sbx-${Date.now().toString(36)}`
-  return `docker run --rm --pull never --name ${name} --init --network ${policy.network ? 'bridge' : 'none'} --user 1000:1000 --memory 1g --cpus 1 -v ${dockerQuote(`${policy.workspace}:/workspace`)} -v ${dockerQuote(`${policy.tempDir}:/tmp`)} -w /workspace alpine:3.20 sh -lc ${dockerQuote(command)}`
+  const volumes = [...mounts.map((item) => `-v ${dockerQuote(`${item.path}:${item.mount}`)}`), `-v ${dockerQuote(`${policy.tempDir}:/tmp`)}`].join(' ')
+  return `docker run --rm --pull never --name ${name} --init --network ${policy.network ? 'bridge' : 'none'} --user 1000:1000 --memory 1g --cpus 1 ${volumes} -w ${cwdMount} alpine:3.20 sh -lc ${dockerQuote(command)}`
 }
-function buildWsl(policy: TerminalSandboxPolicy, command: string, distro: string): string {
-  const inner = buildBwrap({ ...policy, workspace: wslPath(policy.workspace), tempDir: wslPath(policy.tempDir) }, command)
+function buildWsl(policy: TerminalSandboxPolicy, command: string, distro: string, mounts: SandboxMount[], cwdMount: string): string {
+  const wslMounts = mounts.map((item) => ({ ...item, path: wslPath(item.path) }))
+  const inner = buildBwrap({ ...policy, tempDir: wslPath(policy.tempDir) }, command, wslMounts, cwdMount)
   return `wsl.exe -d ${shellQuote(distro)} -- sh -lc ${shellQuote(inner)}`
 }
-function buildMac(policy: TerminalSandboxPolicy, command: string): string {
-  const profile = `(version 1) (deny default) (allow process*) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/lib") (subpath "/System")) (allow file-write* (subpath ${JSON.stringify(policy.workspace)}) (subpath ${JSON.stringify(policy.tempDir)})) ${policy.network ? '(allow network*)' : '(deny network*)'}`
+function buildMac(policy: TerminalSandboxPolicy, command: string, mounts: SandboxMount[]): string {
+  const writes = [...mounts.map((item) => `(subpath ${JSON.stringify(item.path)})`), `(subpath ${JSON.stringify(policy.tempDir)})`].join(' ')
+  const profile = `(version 1) (deny default) (allow process*) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/lib") (subpath "/System")) (allow file-write* ${writes}) ${policy.network ? '(allow network*)' : '(deny network*)'}`
   return `sandbox-exec -p ${shellQuote(profile)} /bin/sh -lc ${shellQuote(command)}`
 }
 
@@ -136,24 +141,29 @@ export function prepareSandbox(policy: TerminalSandboxPolicy, command: string, d
   const backend = detected || detectTerminalSandbox()
   if (policy.mode === 'require' && (!backend.available || !backend.isolated)) return { error: 'Terminal sandbox is required, but no OS isolation backend is available.' }
   if (policy.network === false && blockedNetworkCommand(command)) return { error: 'Network access is disabled for this terminal task.' }
-  const workspace = path.resolve(policy.workspace)
   const tempDir = path.resolve(policy.tempDir)
-  // Defensive check: a home folder or drive/filesystem root is never a sandbox mount.
-  if (isUnsafeSandboxRoot(workspace, process.env)) return { error: 'Sandbox workspace is unavailable.' }
-  if (!fs.existsSync(workspace)) return { error: 'Sandbox workspace is unavailable.' }
+  // Defensive check: a home folder or drive/filesystem root is never a sandbox mount, and
+  // missing roots are skipped. All usable workspace roots are mounted, not only the primary.
+  const roots: TerminalSandboxRootInput[] = Array.isArray(policy.roots) && policy.roots.length ? policy.roots : [{ path: policy.workspace }]
+  const resolved = resolveSandboxRoots({ roots, primaryRootPath: policy.primaryRootPath || policy.workspace }, process.env)
+  if (!resolved.mounts.length) return { error: 'Sandbox workspace is unavailable.' }
+  // One root keeps the existing /workspace mount; several roots use /workspace/<rootName> like the terminal.
+  const mounts: SandboxMount[] = resolved.named ? resolved.mounts : [{ ...resolved.mounts[0], mount: '/workspace' }]
+  const workspace = mounts[0].path
+  const cwdMount = mounts[0].mount
   if (!fs.existsSync(tempDir)) { try { fs.mkdirSync(tempDir, { recursive: true }) } catch { return { error: 'Sandbox temporary directory is unavailable.' } } }
-  // Best-effort redirect/path guard. Isolated backends remount the workspace at /workspace
+  // Best-effort redirect/path guard. Isolated backends remount each root under /workspace
   // and temp at /tmp, so those container paths are allowed; host absolute paths still must
-  // stay under the real workspace/temp directories.
-  if (redirectTargetsOutsideWorkspace(command, workspace, tempDir, backend.isolated)) {
+  // stay under one of the real root directories or the temp directory.
+  if (redirectTargetsOutsideWorkspace(command, workspace, tempDir, backend.isolated, mounts.slice(1).map((item) => item.path))) {
     return { error: 'Workspace-only policy blocked a path outside the workspace.' }
   }
   const base = { cwd: workspace, env: filterTerminalEnv(process.env), backend, isolated: backend.isolated, guardLabel: backend.isolated ? 'os-isolated' as const : 'best-effort' as const, containerName: backend.backend === 'docker' && policy.mode !== 'off' ? policy.containerName : undefined }
   if (policy.mode === 'off') return { command, ...base }
-  if (backend.backend === 'bubblewrap') return { command: buildBwrap({ ...policy, workspace, tempDir }, command), ...base }
-  if (backend.backend === 'docker') return { command: buildDocker({ ...policy, workspace, tempDir }, command), ...base }
-  if (backend.backend === 'wsl-bwrap' && backend.distro) return { command: buildWsl({ ...policy, workspace, tempDir }, command, backend.distro), ...base }
-  if (backend.backend === 'sandbox-exec') return { command: buildMac({ ...policy, workspace, tempDir }, command), ...base }
+  if (backend.backend === 'bubblewrap') return { command: buildBwrap({ ...policy, tempDir }, command, mounts, cwdMount), ...base }
+  if (backend.backend === 'docker') return { command: buildDocker({ ...policy, tempDir }, command, mounts, cwdMount), ...base }
+  if (backend.backend === 'wsl-bwrap' && backend.distro) return { command: buildWsl({ ...policy, tempDir }, command, backend.distro, mounts, cwdMount), ...base }
+  if (backend.backend === 'sandbox-exec') return { command: buildMac({ ...policy, tempDir }, command, mounts), ...base }
   return { command, ...base }
 }
 export function defaultSandboxTemp(): string { return path.join(os.tmpdir(), 'pit-agent-sandbox') }
@@ -335,13 +345,13 @@ function safeSandboxRootName(raw: string | undefined, rootPath: string): string 
 
 /** Only active workspace roots from main-process state become mounts; renderer cwd is never used. */
 function resolveSandboxRoots(
-  input: TerminalShellPlanInput,
+  input: Pick<TerminalShellPlanInput, 'roots' | 'workspace' | 'primaryRootPath'>,
   env: NodeJS.ProcessEnv,
-): { mounts: SandboxMount[]; reason?: 'none' | 'unavailable' } {
+): { mounts: SandboxMount[]; reason?: 'none' | 'unavailable'; named: boolean } {
   const rawList: TerminalSandboxRootInput[] = Array.isArray(input.roots) && input.roots.length
     ? input.roots
     : (typeof input.workspace === 'string' && input.workspace.trim() ? [input.workspace] : [])
-  if (!rawList.length) return { mounts: [], reason: 'none' }
+  if (!rawList.length) return { mounts: [], reason: 'none', named: false }
   const entries: Array<{ path: string; name?: string }> = []
   for (const item of rawList) {
     const rawPath = typeof item === 'string' ? item : item?.path
@@ -350,7 +360,7 @@ function resolveSandboxRoots(
     if (isUnsafeSandboxRoot(resolved, env)) continue
     entries.push({ path: resolved, name: typeof item === 'string' ? undefined : item?.name })
   }
-  if (!entries.length) return { mounts: [], reason: 'none' }
+  if (!entries.length) return { mounts: [], reason: 'none', named: false }
   const primaryRaw = typeof input.primaryRootPath === 'string' && input.primaryRootPath.trim() ? path.resolve(input.primaryRootPath.trim()) : null
   if (primaryRaw) {
     const index = entries.findIndex((entry) => samePathKey(entry.path, primaryRaw))
@@ -371,8 +381,8 @@ function resolveSandboxRoots(
     used.add(name.toLowerCase())
     mounts.push({ path: entry.path, name, mount: `/workspace/${name}` })
   }
-  if (!mounts.length) return { mounts: [], reason: 'unavailable' }
-  return { mounts }
+  if (!mounts.length) return { mounts: [], reason: 'unavailable', named: entries.length > 1 }
+  return { mounts, named: entries.length > 1 }
 }
 
 function bwrapInteractiveArgs(roots: SandboxMount[], tempDir: string, network: boolean): string[] {
