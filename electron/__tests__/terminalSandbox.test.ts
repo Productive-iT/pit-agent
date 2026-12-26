@@ -88,6 +88,27 @@ describe('terminal sandbox policy', () => {
     expect(redirectTargetsOutsideWorkspace(`echo x > ${path.join(sibling, 'leak.txt')}`, workspace, tempDir, false)).toBe(true)
   })
 
+  it('keeps the macOS profile resolved and writes only to roots, temp, /dev/null and /dev/tty', async () => {
+    const root = fs.realpathSync(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pit-sandbox-mac-')))
+    const tempDir = path.join(root, 'tmp')
+    const offline = prepareSandbox({ workspace: root, tempDir, network: false, mode: 'prefer' }, 'echo ok', { backend: 'sandbox-exec', available: true, isolated: true, guarantee: 'mac' })
+    const command = (offline as any).command as string
+    expect(command).toContain('(deny default)')
+    expect(command).toContain('(allow file-read*')
+    expect(command).toContain(JSON.stringify(root))
+    expect(command).toContain(JSON.stringify(tempDir))
+    expect(command).toContain('/private/etc')
+    expect(command).toContain('(allow file-read-metadata)')
+    expect(command).toContain('(allow process-exec) (allow process-fork) (allow signal) (allow sysctl-read)')
+    expect(command).toContain('(deny network*)')
+    const writeClause = command.slice(command.indexOf('(allow file-write*'), command.indexOf('(deny network*)'))
+    expect(writeClause).toContain(`(subpath ${JSON.stringify(root)})`)
+    expect(writeClause).toContain(`(subpath ${JSON.stringify(tempDir)})`)
+    expect(writeClause).toContain('(literal "/dev/null")')
+    expect(writeClause).toContain('(literal "/dev/tty")')
+    expect(writeClause).not.toContain('"/dev"')
+  })
+
   it('recognizes common network tools', () => {
     expect(blockedNetworkCommand('Invoke-WebRequest https://example.com')).toBe(true)
     expect(blockedNetworkCommand('npm test')).toBe(false)

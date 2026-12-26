@@ -47,9 +47,14 @@ function dockerAvailable(): boolean {
 }
 function wslBwrapDistro(): string | undefined {
   try {
-    const listed = spawnSync('wsl.exe', ['-l', '-q'], { encoding: 'utf8', timeout: 1500 }).stdout || ''
+    // A cold WSL distro can take about 2 s to answer, so allow more than the Docker probes.
+    // wsl.exe -l -q writes UTF-16LE to a pipe; decode it before reading distro names.
+    const rawList = spawnSync('wsl.exe', ['-l', '-q'], { timeout: 5000 }).stdout
+    const rawBuffer = Buffer.isBuffer(rawList) ? rawList : Buffer.from(String(rawList || ''), 'utf8')
+    const utf8List = rawBuffer.toString('utf8')
+    const listed = (utf8List.includes('\u0000') ? rawBuffer.toString('utf16le') : utf8List).replace(/\u0000/g, '')
     for (const distro of listed.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)) {
-      const probe = spawnSync('wsl.exe', ['-d', distro, '--', 'sh', '-lc', 'command -v bwrap'], { encoding: 'utf8', timeout: 1500 })
+      const probe = spawnSync('wsl.exe', ['-d', distro, '--', 'sh', '-lc', 'command -v bwrap'], { encoding: 'utf8', timeout: 5000 })
       if (probe.status === 0 && probe.stdout?.trim()) return distro
     }
   } catch { /* WSL is optional. */ }
@@ -131,9 +136,29 @@ function buildWsl(policy: TerminalSandboxPolicy, command: string, distro: string
   const inner = buildBwrap({ ...policy, tempDir: wslPath(policy.tempDir) }, command, wslMounts, cwdMount)
   return `wsl.exe -d ${shellQuote(distro)} -- sh -lc ${shellQuote(inner)}`
 }
+/**
+ * Deny-by-default macOS profile. sandbox-exec matches resolved paths, so /var and /tmp
+ * (symlinks to /private/...) are resolved before they go into the profile. Reads stay
+ * limited to system folders, /dev, /private/etc, and the workspace roots and temp folder;
+ * writes stay limited to the roots, temp, /dev/null and /dev/tty. File metadata is readable
+ * so the shell can resolve paths, but file contents outside the roots stay denied.
+ */
+function macSandboxProfile(roots: SandboxMount[], tempDir: string, network: boolean): string {
+  const resolvePath = (value: string): string => {
+    const resolved = path.resolve(value)
+    try { return fs.realpathSync(resolved) } catch { return resolved }
+  }
+  const rootPaths = [...new Set(roots.map((root) => resolvePath(root.path)))]
+  const tempPath = resolvePath(tempDir)
+  const readPaths = [...new Set(['/usr', '/bin', '/lib', '/System', '/private/etc', '/dev', ...rootPaths, tempPath])]
+  const writePaths = [...new Set([...rootPaths, tempPath])]
+  const reads = readPaths.map((item) => `(subpath ${JSON.stringify(item)})`).join(' ')
+  const writes = [...writePaths.map((item) => `(subpath ${JSON.stringify(item)})`), '(literal "/dev/null")', '(literal "/dev/tty")'].join(' ')
+  return `(version 1) (deny default) (allow process-exec) (allow process-fork) (allow signal) (allow sysctl-read) (allow file-read-metadata) (allow file-read* ${reads}) (allow file-write* ${writes}) ${network ? '(allow network*)' : '(deny network*)'}`
+}
+
 function buildMac(policy: TerminalSandboxPolicy, command: string, mounts: SandboxMount[]): string {
-  const writes = [...mounts.map((item) => `(subpath ${JSON.stringify(item.path)})`), `(subpath ${JSON.stringify(policy.tempDir)})`].join(' ')
-  const profile = `(version 1) (deny default) (allow process*) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/lib") (subpath "/System")) (allow file-write* ${writes}) ${policy.network ? '(allow network*)' : '(deny network*)'}`
+  const profile = macSandboxProfile(mounts, policy.tempDir, policy.network)
   return `sandbox-exec -p ${shellQuote(profile)} /bin/sh -lc ${shellQuote(command)}`
 }
 
@@ -399,11 +424,6 @@ function bwrapInteractiveArgs(roots: SandboxMount[], tempDir: string, network: b
   return args
 }
 
-function macInteractiveProfile(roots: SandboxMount[], tempDir: string, network: boolean): string {
-  const writes = [...roots.map((root) => `(subpath ${JSON.stringify(root.path)})`), `(subpath ${JSON.stringify(tempDir)})`].join(' ')
-  return `(version 1) (deny default) (allow process*) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/lib") (subpath "/System")) (allow file-write* ${writes}) ${network ? '(allow network*)' : '(deny network*)'}`
-}
-
 function dockerInteractiveArgs(roots: SandboxMount[], tempDir: string, network: boolean, name: string): string[] {
   return [
     'run', '-it', '--rm', '--pull', 'never', '--name', name, '--init',
@@ -470,7 +490,7 @@ export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalS
     return { ...base, command: 'wsl.exe', args: ['-d', backend.distro, '--', 'bwrap', ...bwrapInteractiveArgs(wslRoots, wslPath(tempDir), network)] }
   }
   if (backend.backend === 'sandbox-exec') {
-    return { ...base, command: 'sandbox-exec', args: ['-p', macInteractiveProfile(roots, tempDir, network), '/bin/sh'] }
+    return { ...base, command: 'sandbox-exec', args: ['-p', macSandboxProfile(roots, tempDir, network), '/bin/sh'] }
   }
   return legacy(true, backend.backend, `Not sandboxed: ${unsandboxedReason(backend)}`)
 }

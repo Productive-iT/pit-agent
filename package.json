@@ -49,6 +49,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:reliability": "vitest run electron/__tests__/reliability.test.ts electron/__tests__/archiveStore.test.ts electron/__tests__/diagnostics.test.ts",
+    "test:sandbox-real": "vitest run electron/__tests__/terminalSandboxReal.test.ts",
     "lint": "tsc --noEmit",
     "smoke": "npm run build && node scripts/smoke.mjs && node scripts/connector-smoke.mjs && node scripts/connector-electron-e2e.mjs && node scripts/computer-use-electron-e2e.mjs",
     "test:composer-e2e": "node tests/human/composer-add-menu.mjs",
