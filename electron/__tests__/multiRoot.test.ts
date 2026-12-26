@@ -71,7 +71,7 @@ import { WorkspaceStore } from '../lib/workspaceStore'
 import { registerWorkspaceHandlers } from '../handlers/workspace'
 import { registerFsHandlers } from '../handlers/fs'
 import { registerToolHandlers } from '../handlers/tools'
-import { gitDiffForMention } from '../handlers/git'
+import { gitDiffForMention, registerGitHandlers } from '../handlers/git'
 import { searchWorkspaceFiles } from '../lib/workspaceSearch'
 import { resolveContextMentions } from '../mentions'
 
@@ -694,9 +694,32 @@ describe('workspace persistence (#92)', () => {
   })
 })
 
-describe('cross-drive move guard (#92)', () => {
+describe('cross-root move and git guards (#92)', () => {
   beforeEach(() => {
     mocks.handlers.clear()
+  })
+
+  it('moves a file from one root to another and rejects moves outside all roots', async () => {
+    const { parent, alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'move-me.txt')
+    const destination = path.join(beta, 'moved.txt')
+    fs.writeFileSync(source, 'payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    await expect(rename(null, source, destination)).resolves.toEqual({ success: true })
+    expect(fs.existsSync(source)).toBe(false)
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('payload')
+
+    const outside = path.join(parent, 'outside.txt')
+    expect((await rename(null, destination, outside)).error).toContain('outside the open workspace')
+    expect(fs.existsSync(destination)).toBe(true)
+    expect(fs.existsSync(outside)).toBe(false)
+
+    fs.writeFileSync(outside, 'keep')
+    expect((await rename(null, outside, path.join(alpha, 'back.txt'))).error).toContain('outside the open workspace')
+    expect(fs.existsSync(outside)).toBe(true)
+    expect(fs.existsSync(path.join(alpha, 'back.txt'))).toBe(false)
   })
 
   it('moves a file between roots when rename fails with EXDEV', async () => {
@@ -715,6 +738,45 @@ describe('cross-drive move guard (#92)', () => {
     }
     expect(fs.existsSync(source)).toBe(false)
     expect(fs.readFileSync(destination, 'utf-8')).toBe('payload')
+  })
+
+  it('runs git handlers for a root-2 repository and rejects paths outside all roots', async () => {
+    const { parent, alpha, beta, roots } = await workspaceWithTwoRoots()
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: beta, stdio: 'ignore' })
+    fs.writeFileSync(path.join(beta, 'b.txt'), 'beta one\n')
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    git('add', '.')
+    git('commit', '-q', '-m', 'init b.txt')
+    fs.writeFileSync(path.join(beta, 'b.txt'), 'beta two\n')
+
+    registerGitHandlers(() => roots)
+    const status = await mocks.handlers.get('git:status')!(null, beta)
+    expect(status.error).toBeUndefined()
+    expect(status.modified).toContain('b.txt')
+
+    const diff = await mocks.handlers.get('git:diff')!(null, beta, path.join(beta, 'b.txt'))
+    expect(diff.error).toBeUndefined()
+    expect(diff).toContain('-beta one')
+    expect(diff).toContain('+beta two')
+
+    const log = await mocks.handlers.get('git:log')!(null, beta, 5)
+    expect(log).toHaveLength(1)
+    expect(log[0].message).toBe('init b.txt')
+
+    const fileLog = await mocks.handlers.get('git:fileLog')!(null, beta, path.join(beta, 'b.txt'), 5)
+    expect(fileLog).toHaveLength(1)
+    const outsideFileLog = await mocks.handlers.get('git:fileLog')!(null, beta, path.join(alpha, 'a.txt'), 5)
+    expect(outsideFileLog.error).toContain('outside the repository')
+
+    const outside = path.join(parent, 'outside-repo')
+    fs.mkdirSync(outside)
+    const blockedStatus = await mocks.handlers.get('git:status')!(null, outside)
+    expect(blockedStatus.error).toContain('outside the open workspace')
+    const blockedDiff = await mocks.handlers.get('git:diff')!(null, beta, path.join(parent, 'outside.txt'))
+    expect(blockedDiff.error).toContain('outside the workspace root')
+    expect(await mocks.handlers.get('git:isRepo')!(null, outside)).toBe(false)
   })
 })
 
