@@ -163,7 +163,7 @@ async function resolveSymbolBlock(workspace: string, request: ContextMentionRequ
   const lines = text.split(/\r?\n/)
   const matcher = new RegExp(`\\b${symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`)
   const requested = Math.max(1, Math.trunc(Number(request.line) || 1))
-  let lineNumber = requested <= lines.length && matcher.test(lines[requested - 1]) ? requested : lines.findIndex((line) => matcher.test(line)) + 1
+  const lineNumber = requested <= lines.length && matcher.test(lines[requested - 1]) ? requested : lines.findIndex((line) => matcher.test(line)) + 1
   if (!lineNumber) return { ok: false, error: `Blocked mention: symbol ${symbol} was not found in the file.` }
   const from = Math.max(0, lineNumber - 1 - 3)
   const to = Math.min(lines.length, lineNumber - 1 + MENTION_MAX_SYMBOL_LINES)

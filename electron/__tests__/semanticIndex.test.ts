@@ -266,7 +266,7 @@ describe('semanticIndex core', () => {
     fs.utimesSync(path.join(root, 'README.md'), future, future)
     queueSemanticIndexUpdate(root, ['README.md'], opts)
     const deadline = Date.now() + 4000
-    let updated = false
+    let updated: boolean
     while (Date.now() < deadline) {
       const manifest = readManifest()
       if (calls.length > 0 && manifest.files['README.md']?.hash !== undefined) { updated = calls.some((text) => text.includes('Updated notes')) || manifest.files['README.md']?.size !== undefined; if (updated) break }

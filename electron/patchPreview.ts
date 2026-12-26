@@ -107,7 +107,7 @@ export async function previewEdits(root: string, edits: PreviewEdit[]): Promise<
     const file = path.resolve(edit.path)
     let preview = previews.get(file)
     if (!preview) {
-      let before = ''
+      let before: string
       try {
         before = await fs.promises.readFile(file, 'utf-8')
       } catch (err: any) {

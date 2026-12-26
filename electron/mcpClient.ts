@@ -31,7 +31,6 @@ async function stdioRequest(server: McpServerConfig, method: string, params: Rec
     let buffer = ''
     let diagnostics = ''
     let settled = false
-    let timer: ReturnType<typeof setTimeout>
     const callId = requestId()
     const finish = (error?: Error, value?: RpcResponse) => {
       if (settled) return
@@ -41,7 +40,7 @@ async function stdioRequest(server: McpServerConfig, method: string, params: Rec
       if (error) reject(error)
       else resolve(value || {})
     }
-    timer = setTimeout(() => finish(new Error(`MCP stdio server timed out after ${timeoutMs} ms.`)), timeoutMs)
+    const timer = setTimeout(() => finish(new Error(`MCP stdio server timed out after ${timeoutMs} ms.`)), timeoutMs)
     child.once('error', (error) => finish(error))
     child.once('exit', (code) => { if (!settled && code !== 0) finish(new Error(`MCP stdio server exited with code ${code}${diagnostics ? `: ${diagnostics.slice(0, 2000)}` : ''}.`)) })
     child.stdout.on('data', (chunk) => {
@@ -85,7 +84,7 @@ async function httpRequest(server: McpServerConfig, method: string, params: Reco
     if (parsed.error) rpcError(parsed)
     return parsed
   } catch (error: any) {
-    if (error?.name === 'AbortError') throw new Error(`MCP HTTP server timed out after ${timeoutMs} ms.`)
+    if (error?.name === 'AbortError') throw new Error(`MCP HTTP server timed out after ${timeoutMs} ms.`, { cause: error })
     throw error
   } finally {
     clearTimeout(timer)
@@ -101,7 +100,7 @@ function endpointFromEvent(event: string, data: string, baseUrl: string): string
     if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') throw new Error('MCP SSE endpoint must use HTTP(S).')
     return endpoint.toString()
   } catch (error) {
-    throw new Error(`MCP SSE endpoint event was malformed: ${error instanceof Error ? error.message : 'invalid URL'}`)
+    throw new Error(`MCP SSE endpoint event was malformed: ${error instanceof Error ? error.message : 'invalid URL'}`, { cause: error })
   }
 }
 
@@ -163,14 +162,14 @@ async function sseRequest(server: McpServerConfig, method: string, params: Recor
         return result
       } catch (error) {
         lastError = error
-        if (signal.aborted) throw new Error('MCP SSE request cancelled.')
+        if (signal.aborted) throw new Error('MCP SSE request cancelled.', { cause: error })
         if (attempt >= SSE_RECONNECT_LIMIT) break
         await new Promise<void>((resolve) => setTimeout(resolve, SSE_BACKOFF_MS * 2 ** attempt))
       }
     }
     throw new Error(`MCP SSE request failed after ${SSE_RECONNECT_LIMIT} reconnects: ${lastError instanceof Error ? lastError.message : 'unknown error'}`)
   } catch (error: any) {
-    if (error?.name === 'AbortError') throw new Error(`MCP SSE server timed out after ${timeoutMs} ms.`)
+    if (error?.name === 'AbortError') throw new Error(`MCP SSE server timed out after ${timeoutMs} ms.`, { cause: error })
     throw error
   } finally { clearTimeout(timer); controller.abort() }
 }

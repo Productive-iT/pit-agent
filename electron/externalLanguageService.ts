@@ -294,12 +294,12 @@ class LspSession {
     this.pending.clear()
     const child = this.child
     if (!child) return
-    try { this.notify('textDocument/didClose', { textDocument: { uri: this.fileUri } }) } catch {}
+    try { this.notify('textDocument/didClose', { textDocument: { uri: this.fileUri } }) } catch { /* ignore */ }
     child.stdin.destroy()
     const exited = child.exitCode !== null || child.signalCode !== null
     if (!exited) {
       const stopped = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-      try { child.kill() } catch {}
+      try { child.kill() } catch { /* ignore */ }
       await Promise.race([stopped, new Promise<void>((resolve) => setTimeout(resolve, 1_000))])
     }
     this.child = null

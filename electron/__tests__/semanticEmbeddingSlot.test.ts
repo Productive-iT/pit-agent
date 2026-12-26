@@ -6,7 +6,7 @@ describe('independent semantic embedding slot', () => {
     const slot = new SemanticEmbeddingSlot()
     let disposed = false
     await slot.load({ modelId: 'embed-1', embed: async () => [1, 0], dispose: () => { disposed = true } })
-    let chatLoaded = true
+    let chatLoaded: boolean
     chatLoaded = false
     expect(chatLoaded).toBe(false)
     expect(slot.loaded).toBe(true)

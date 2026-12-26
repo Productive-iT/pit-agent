@@ -28,7 +28,7 @@ export async function listHuggingFaceGgufFiles(repoOrUrl: string, fetchImpl: Fet
   const response = await fetchImpl(tokenUrl)
   if (!response.ok) throw new Error(`Hugging Face returned ${response.status}.`)
   const data: any = await response.json()
-  let siblings = Array.isArray(data.siblings) ? data.siblings : []
+  const siblings = Array.isArray(data.siblings) ? data.siblings : []
   let files = siblings.filter((item: any) => typeof item.rfilename === 'string' && item.rfilename.toLowerCase().endsWith('.gguf')).map((item: any) => ({ name: item.rfilename, url: buildHuggingFaceFileUrl(data.id || repo, item.rfilename), sizeBytes: sizeOf(item), sha256: hashOf(item) }))
   if (files.some((file: HuggingFaceFile) => file.sizeBytes === undefined)) {
     try {

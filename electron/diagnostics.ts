@@ -45,8 +45,8 @@ function rotateDiagnosticsLogs(userDataDir: string, maxFiles: number): void {
   for (let index = maxFiles - 1; index >= 1; index--) {
     const source = diagnosticsLogPath(userDataDir, index - 1)
     const target = diagnosticsLogPath(userDataDir, index)
-    try { fs.unlinkSync(target) } catch {}
-    try { fs.renameSync(source, target) } catch {}
+    try { fs.unlinkSync(target) } catch { /* ignore */ }
+    try { fs.renameSync(source, target) } catch { /* ignore */ }
   }
 }
 
@@ -68,13 +68,13 @@ export function appendDiagnosticsLog(userDataDir: string, event: DiagnosticsLogE
   const line = `${bounded}\n`
   const currentPath = diagnosticsLogPath(userDataDir)
   let currentBytes = 0
-  try { currentBytes = fs.statSync(currentPath).size } catch {}
+  try { currentBytes = fs.statSync(currentPath).size } catch { /* ignore */ }
   if (currentBytes + Buffer.byteLength(line, 'utf8') > maxBytes) {
     if (maxFiles === 1) {
-      try { fs.truncateSync(currentPath, 0) } catch {}
+      try { fs.truncateSync(currentPath, 0) } catch { /* ignore */ }
     } else rotateDiagnosticsLogs(userDataDir, maxFiles)
   }
-  try { fs.appendFileSync(currentPath, line, { encoding: 'utf8', mode: 0o600 }) } catch {}
+  try { fs.appendFileSync(currentPath, line, { encoding: 'utf8', mode: 0o600 }) } catch { /* ignore */ }
 }
 
 /** Read the newest bounded set in chronological order; missing/unreadable logs are an empty state. */
@@ -85,7 +85,7 @@ export async function readDiagnosticsLines(userDataDir: string, limit = DIAGNOST
     try {
       const content = await fs.promises.readFile(diagnosticsLogPath(userDataDir, index), 'utf8')
       lines.push(...content.split(/\r?\n/).filter(Boolean).map(redactDiagnosticText))
-    } catch {}
+    } catch { /* ignore */ }
   }
   return lines.slice(-Math.max(0, Math.floor(limit)))
 }
@@ -201,7 +201,7 @@ async function directoryStats(dir: string): Promise<StorageStats> {
       if (entry.isDirectory()) await walk(target)
       else if (entry.isFile()) {
         files++
-        try { bytes += (await fs.promises.stat(target)).size } catch {}
+        try { bytes += (await fs.promises.stat(target)).size } catch { /* ignore */ }
       }
     }
   }

@@ -234,7 +234,7 @@ async function readGitignore(root: string): Promise<IgnoreRule[]> {
   const content = await fs.promises.readFile(path.join(root, '.gitignore'), 'utf8').catch(() => '')
   return content.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#')).map((line) => {
     const negated = line.startsWith('!')
-    let pattern = (negated ? line.slice(1) : line).replace(/^\//, '').replace(/\/$/, '')
+    const pattern = (negated ? line.slice(1) : line).replace(/^\//, '').replace(/\/$/, '')
     return { pattern, negated, directory: /\/$/.test(negated ? line.slice(1) : line) }
   }).filter((rule) => rule.pattern && !rule.pattern.startsWith('['))
 }
@@ -426,7 +426,7 @@ export async function startRepoIndexWatcher(root: string): Promise<RepoIndexStat
     }, 750)
   }
 
-  let close = () => {}
+  let close: () => void
   try {
     const watcher = fs.watch(workspace, { recursive: true }, (_event, filename) => {
       const name = String(filename || '')

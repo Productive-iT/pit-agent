@@ -47,7 +47,7 @@ export async function executeApiRequest(input: ApiRequestInput, fetchImpl: typeo
     const selected = input.jsonPath ? readPath(parsed, input.jsonPath) : parsed
     return JSON.stringify({ ok: response.ok && expected, status: response.status, statusText: response.statusText, jsonPath: input.jsonPath, value: selected, body: input.jsonPath ? undefined : parsed }, null, 2)
   } catch (error: any) {
-    if (error?.name === 'AbortError') throw new Error(`API request timed out after ${API_REQUEST_TIMEOUT_MS} ms`)
+    if (error?.name === 'AbortError') throw new Error(`API request timed out after ${API_REQUEST_TIMEOUT_MS} ms`, { cause: error })
     throw error
   } finally { clearTimeout(timer) }
 }

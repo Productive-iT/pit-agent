@@ -102,7 +102,7 @@ export async function searchWorkspaceFiles(
   try {
     regexp = buildSearchRegExp(query, options)
   } catch (error) {
-    throw new Error(error instanceof Error ? error.message : 'Invalid regular expression.')
+    throw new Error(error instanceof Error ? error.message : 'Invalid regular expression.', { cause: error })
   }
   const limit = Math.max(1, Number(options.limit) || WORKSPACE_SEARCH_DEFAULT_LIMIT)
   const includeGlobs = options.includeGlobs || []
