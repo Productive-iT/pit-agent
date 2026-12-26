@@ -201,7 +201,10 @@ export async function resolveInWorkspace(
   const realTarget = await realResolve(resolved)
   if (!realTarget) return { error: 'Blocked: path is outside the open workspace.', code: 'OUTSIDE_WORKSPACE' }
   for (const root of list) {
-    const realRoot = await fs.promises.realpath(path.resolve(root.path)).catch(() => path.resolve(root.path))
+    const resolvedRoot = path.resolve(root.path)
+    const stat = await fs.promises.stat(resolvedRoot).catch(() => null)
+    if (!stat?.isDirectory()) continue
+    const realRoot = await fs.promises.realpath(resolvedRoot).catch(() => resolvedRoot)
     const rel = relativeInside(realRoot, realTarget)
     if (rel !== null) return { root, rel }
   }
@@ -210,6 +213,16 @@ export async function resolveInWorkspace(
 
 function sameRootName(left: string, right: string): boolean {
   return CASE_INSENSITIVE ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+/** True when the primary root has a top-level entry with this exact name. */
+async function primaryHasTopLevelEntry(primaryPath: string, name: string): Promise<boolean> {
+  try {
+    const entries = await fs.promises.readdir(primaryPath)
+    return entries.some((entry) => sameRootName(entry, name))
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -250,6 +263,15 @@ export async function resolveAgentPath(
       code: 'AMBIGUOUS_ROOT',
     }
   }
+  if (matches.length === 1 && matches[0].id !== primary.id) {
+    if (await primaryHasTopLevelEntry(primary.path, segments[0])) {
+      return {
+        ok: false,
+        error: `Ambiguous path "${segments[0]}": it names workspace root "${matches[0].name}" and also exists in ${primary.name}. Use ${primary.name}/... for the entry in ${primary.name}, or an absolute path.`,
+        code: 'AMBIGUOUS_ROOT',
+      }
+    }
+  }
   const chosenRoot = matches.length === 1 ? matches[0] : primary
   const relRaw = matches.length === 1 ? segments.slice(1).join('/') : segments.join('/')
   const absolute = path.resolve(chosenRoot.path, relRaw || '.')
@@ -258,15 +280,52 @@ export async function resolveAgentPath(
   return { ok: true, root: hit.root, rel: hit.rel, absolute }
 }
 
-export function parseWorkspaceRecord(raw: unknown): Workspace | null {
-  if (!raw || typeof raw !== 'object') return null
+export type WorkspaceRecordParse =
+  | { ok: true; workspace: Workspace }
+  | { ok: false; error: string }
+
+/** Re-validate stored roots with the same rules as addRoot; names the bad root in the error. */
+export function validateStoredRoots(roots: WorkspaceRootInfo[]): { ok: true } | { ok: false; error: string } {
+  if (roots.length > MAX_WORKSPACE_ROOTS) {
+    const extra = roots[MAX_WORKSPACE_ROOTS]
+    return { ok: false, error: `Invalid workspace root "${extra.path}": a workspace can have at most ${MAX_WORKSPACE_ROOTS} roots.` }
+  }
+  for (const [index, root] of roots.entries()) {
+    if (isFilesystemRoot(root.path)) {
+      return { ok: false, error: `Invalid workspace root "${root.path}": a drive or filesystem root cannot be a workspace root.` }
+    }
+    const rootKey = pathKey(root.path)
+    for (const previous of roots.slice(0, index)) {
+      const previousKey = pathKey(previous.path)
+      if (rootKey === previousKey) {
+        return { ok: false, error: `Invalid workspace root "${root.path}": duplicate of root "${previous.name}".` }
+      }
+      if (isKeyInside(previousKey, rootKey)) {
+        return { ok: false, error: `Invalid workspace root "${root.path}": it is inside root "${previous.name}" (${previous.path}).` }
+      }
+      if (isKeyInside(rootKey, previousKey)) {
+        return { ok: false, error: `Invalid workspace root "${root.path}": it contains root "${previous.name}" (${previous.path}).` }
+      }
+    }
+  }
+  return { ok: true }
+}
+
+export function parseWorkspaceRecordDetailed(raw: unknown): WorkspaceRecordParse {
+  if (!raw || typeof raw !== 'object') return { ok: false, error: 'workspace.json is not a valid workspace record.' }
   const record = raw as Partial<WorkspaceRecord>
-  if (record.schemaVersion !== WORKSPACE_SCHEMA_VERSION) return null
+  if (record.schemaVersion !== WORKSPACE_SCHEMA_VERSION) {
+    return { ok: false, error: `workspace.json has an unsupported schema version (${String(record.schemaVersion)}).` }
+  }
   const workspace = record.workspace as Partial<Workspace> | undefined
-  if (!workspace || typeof workspace.id !== 'string' || typeof workspace.primaryRootId !== 'string' || !Array.isArray(workspace.roots)) return null
+  if (!workspace || typeof workspace.id !== 'string' || typeof workspace.primaryRootId !== 'string' || !Array.isArray(workspace.roots)) {
+    return { ok: false, error: 'workspace.json has an invalid workspace record.' }
+  }
   const roots: WorkspaceRootInfo[] = []
   for (const item of workspace.roots) {
-    if (!item || typeof item.id !== 'string' || !item.id.trim() || typeof item.path !== 'string' || !item.path.trim()) return null
+    if (!item || typeof item.id !== 'string' || !item.id.trim() || typeof item.path !== 'string' || !item.path.trim()) {
+      return { ok: false, error: 'workspace.json has an invalid workspace root entry.' }
+    }
     const normalized = normalizeRootPath(item.path)
     roots.push({
       id: item.id,
@@ -274,14 +333,28 @@ export function parseWorkspaceRecord(raw: unknown): Workspace | null {
       name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : workspaceRootName(normalized),
     })
   }
-  if (roots.length === 0 || roots.length > MAX_WORKSPACE_ROOTS) return null
+  if (roots.length === 0) return { ok: false, error: 'workspace.json has no workspace roots.' }
+  const validated = validateStoredRoots(roots)
+  if (!validated.ok) return validated
   const ids = new Set(roots.map((root) => root.id))
-  if (ids.size !== roots.length) return null
+  if (ids.size !== roots.length) return { ok: false, error: 'workspace.json has duplicate root ids.' }
   const primaryRootId = ids.has(workspace.primaryRootId) ? workspace.primaryRootId : roots[0].id
-  return { id: workspace.id, roots, primaryRootId }
+  return { ok: true, workspace: { id: workspace.id, roots, primaryRootId } }
+}
+
+export function parseWorkspaceRecord(raw: unknown): Workspace | null {
+  const parsed = parseWorkspaceRecordDetailed(raw)
+  return parsed.ok ? parsed.workspace : null
 }
 
 export function serializeWorkspace(workspace: Workspace): string {
-  const record: WorkspaceRecord = { schemaVersion: WORKSPACE_SCHEMA_VERSION, workspace }
+  const record: WorkspaceRecord = {
+    schemaVersion: WORKSPACE_SCHEMA_VERSION,
+    workspace: {
+      id: workspace.id,
+      primaryRootId: workspace.primaryRootId,
+      roots: workspace.roots.map((root) => ({ id: root.id, path: root.path, name: root.name })),
+    },
+  }
   return JSON.stringify(record, null, 2)
 }

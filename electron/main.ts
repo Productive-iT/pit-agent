@@ -93,7 +93,11 @@ const workspaceStore = new WorkspaceStore(path.join(app.getPath('userData'), 'wo
 const getActiveWorkspacePath = () => workspaceStore.primaryPath()
 const getActiveWorkspaceRoots = () => workspaceStore.rootModels()
 const broadcastWorkspaceChanged = () => {
-  const payload = { workspace: workspaceStore.get(), corrupt: workspaceStore.isCorrupt() }
+  const payload = {
+    workspace: workspaceStore.get(),
+    corrupt: workspaceStore.isCorrupt(),
+    corruptMessage: workspaceStore.corruptReason(),
+  }
   for (const window of getRendererWindows()) {
     try {
       if (!window.isDestroyed()) window.webContents.send('workspace:changed', payload)

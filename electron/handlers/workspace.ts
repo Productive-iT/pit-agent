@@ -11,7 +11,11 @@ export function registerWorkspaceHandlers(deps: {
   rememberRoot: (rootPath: string) => Promise<void> | void
   broadcast: () => void
 }): void {
-  const snapshot = () => ({ workspace: deps.store.get(), corrupt: deps.store.isCorrupt() })
+  const snapshot = () => ({
+    workspace: deps.store.get(),
+    corrupt: deps.store.isCorrupt(),
+    corruptMessage: deps.store.corruptReason(),
+  })
 
   ipcMain.handle('workspace:get', () => snapshot())
 

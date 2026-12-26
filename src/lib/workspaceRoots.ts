@@ -7,6 +7,8 @@ export type WorkspaceRootInfo = {
   id: string
   path: string
   name: string
+  /** False when the folder is missing on disk; the guard refuses it until it exists again. */
+  available?: boolean
 }
 
 export type WorkspaceInfo = {

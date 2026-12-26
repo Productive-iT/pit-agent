@@ -277,6 +277,178 @@ describe('agent relative paths across roots (#92)', () => {
   })
 })
 
+describe('stored root validation and shadowed root names (#92)', () => {
+  it('loads a tampered workspace.json read-only when a root is a drive or filesystem root, and keeps the file', async () => {
+    const base = tempDir('pit-mr-tamper-fs-')
+    const legacy = path.join(base, 'legacy')
+    fs.mkdirSync(legacy)
+    const file = path.join(base, 'workspace.json')
+    const badRoot = process.platform === 'win32' ? `${process.env.SystemDrive || 'C:'}\\` : '/'
+    const bytes = JSON.stringify({
+      schemaVersion: WORKSPACE_SCHEMA_VERSION,
+      workspace: {
+        id: 'ws-tampered',
+        primaryRootId: 'root-1',
+        roots: [
+          { id: 'root-1', path: legacy, name: 'legacy' },
+          { id: 'root-2', path: badRoot, name: 'bad' },
+        ],
+      },
+    }, null, 2)
+    fs.writeFileSync(file, bytes)
+
+    const store = new WorkspaceStore(file)
+    await store.load(legacy)
+    expect(store.isCorrupt()).toBe(true)
+    expect(store.corruptReason()).toContain('drive or filesystem root')
+    expect(store.corruptReason()).toContain(badRoot)
+    expect(store.roots()).toHaveLength(1)
+
+    const second = path.join(base, 'second')
+    fs.mkdirSync(second)
+    const added = await store.addRoot(second)
+    expect(added.ok).toBe(false)
+    if (!added.ok) {
+      expect(added.error).toContain('corrupt')
+      expect(added.error).toContain(badRoot)
+    }
+    expect(fs.readFileSync(file, 'utf-8')).toBe(bytes)
+  })
+
+  it('loads a tampered workspace.json read-only for a nested root, a duplicate root, and more than 10 roots', async () => {
+    const base = tempDir('pit-mr-tamper-tree-')
+    const parent = path.join(base, 'parent')
+    const nested = path.join(parent, 'nested')
+    fs.mkdirSync(nested, { recursive: true })
+    const file = path.join(base, 'workspace.json')
+    const writeRecord = (roots: Array<{ id: string; path: string; name: string }>) => JSON.stringify({
+      schemaVersion: WORKSPACE_SCHEMA_VERSION,
+      workspace: { id: 'ws-tampered', primaryRootId: roots[0].id, roots },
+    }, null, 2)
+
+    const nestedBytes = writeRecord([
+      { id: 'root-1', path: parent, name: 'parent' },
+      { id: 'root-2', path: nested, name: 'nested' },
+    ])
+    fs.writeFileSync(file, nestedBytes)
+    const nestedStore = new WorkspaceStore(file)
+    await nestedStore.load()
+    expect(nestedStore.isCorrupt()).toBe(true)
+    expect(nestedStore.corruptReason()).toContain(nested.replace(/\\/g, '\\'))
+    expect(nestedStore.corruptReason()).toContain('is inside root')
+    expect(nestedStore.get()).toBeNull()
+    const nestedAdd = await nestedStore.addRoot(parent)
+    expect(nestedAdd.ok).toBe(false)
+    expect(fs.readFileSync(file, 'utf-8')).toBe(nestedBytes)
+
+    const other = path.join(base, 'other')
+    fs.mkdirSync(other)
+    const dupBytes = writeRecord([
+      { id: 'root-1', path: parent, name: 'parent' },
+      { id: 'root-2', path: path.join(parent, '.', ''), name: 'parent-again' },
+    ])
+    fs.writeFileSync(file, dupBytes)
+    const dupStore = new WorkspaceStore(file)
+    await dupStore.load()
+    expect(dupStore.isCorrupt()).toBe(true)
+    expect(dupStore.corruptReason()).toContain('duplicate of root')
+    expect(fs.readFileSync(file, 'utf-8')).toBe(dupBytes)
+
+    const manyRoots = Array.from({ length: MAX_WORKSPACE_ROOTS + 1 }, (_, index) => {
+      const dir = path.join(base, `many-${index}`)
+      fs.mkdirSync(dir, { recursive: true })
+      return { id: `root-${index + 1}`, path: dir, name: `many-${index}` }
+    })
+    const manyBytes = writeRecord(manyRoots)
+    fs.writeFileSync(file, manyBytes)
+    const manyStore = new WorkspaceStore(file)
+    await manyStore.load()
+    expect(manyStore.isCorrupt()).toBe(true)
+    expect(manyStore.corruptReason()).toContain('at most 10 roots')
+    expect(manyStore.corruptReason()).toContain(manyRoots[MAX_WORKSPACE_ROOTS].path)
+    expect(fs.readFileSync(file, 'utf-8')).toBe(manyBytes)
+  })
+
+  it('keeps a missing root on disk as unavailable and the guard refuses its paths without crashing', async () => {
+    const base = tempDir('pit-mr-missing-')
+    const alpha = path.join(base, 'alpha')
+    const gone = path.join(base, 'gone')
+    fs.mkdirSync(alpha)
+    fs.mkdirSync(gone)
+    fs.writeFileSync(path.join(gone, 'old.txt'), 'old')
+    const file = path.join(base, 'workspace.json')
+    const store = new WorkspaceStore(file)
+    await store.load()
+    const alphaSingle = createWorkspaceFromPath(alpha)
+    const added = await addRoot(alphaSingle, gone)
+    expect(added.ok).toBe(true)
+    fs.rmSync(gone, { recursive: true, force: true })
+    fs.writeFileSync(file, serializeWorkspace((added as { ok: true; workspace: Workspace }).workspace))
+
+    const reloaded = new WorkspaceStore(file)
+    const loaded = await reloaded.load()
+    expect(reloaded.isCorrupt()).toBe(false)
+    expect(loaded?.roots).toHaveLength(2)
+    const goneRoot = loaded!.roots.find((root) => pathKey(root.path) === pathKey(gone))
+    expect(goneRoot?.available).toBe(false)
+    const alphaRoot = loaded!.roots.find((root) => pathKey(root.path) === pathKey(alpha))
+    expect(alphaRoot?.available).toBe(true)
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).workspace.roots[0].available).toBeUndefined()
+
+    const hit = await resolveInWorkspace(path.join(gone, 'old.txt'), loaded!.roots)
+    expect('error' in hit).toBe(true)
+    const rel = await resolveAgentPath('gone/old.txt', loaded!.roots, loaded!.primaryRootId)
+    expect(rel.ok).toBe(false)
+    const inside = await resolveInWorkspace(path.join(alpha, 'ok.txt'), loaded!.roots)
+    expect('root' in inside).toBe(true)
+  })
+
+  it('rejects a shadowed root name with AMBIGUOUS_ROOT and still resolves explicit primary and primary-name paths', async () => {
+    const { alpha, beta } = await workspaceWithTwoRoots()
+    fs.mkdirSync(path.join(alpha, 'beta'), { recursive: true })
+    fs.writeFileSync(path.join(alpha, 'beta', 'file.ts'), 'primary copy')
+    fs.writeFileSync(path.join(beta, 'file.ts'), 'beta copy')
+    fs.mkdirSync(path.join(alpha, 'src'), { recursive: true })
+    fs.writeFileSync(path.join(alpha, 'src', 'x.ts'), 'x')
+    const added = await addRoot(createWorkspaceFromPath(alpha), beta)
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+    const { roots, primaryRootId } = added.workspace
+
+    const shadowed = await resolveAgentPath('beta/file.ts', roots, primaryRootId)
+    expect(shadowed.ok).toBe(false)
+    if (!shadowed.ok) {
+      expect(shadowed.code).toBe('AMBIGUOUS_ROOT')
+      expect(shadowed.error).toContain(`Use ${path.basename(alpha)}/...`)
+      expect(shadowed.error).toContain('or an absolute path')
+    }
+
+    const explicitPrimary = await resolveAgentPath(`${path.basename(alpha)}/src/x.ts`, roots, primaryRootId)
+    expect(explicitPrimary.ok).toBe(true)
+    if (explicitPrimary.ok) {
+      expect(pathKey(explicitPrimary.root.path)).toBe(pathKey(alpha))
+      expect(explicitPrimary.rel).toBe('src/x.ts')
+    }
+
+    const plainPrimary = await resolveAgentPath('src/x.ts', roots, primaryRootId)
+    expect(plainPrimary.ok).toBe(true)
+    if (plainPrimary.ok) {
+      expect(pathKey(plainPrimary.root.path)).toBe(pathKey(alpha))
+      expect(plainPrimary.rel).toBe('src/x.ts')
+    }
+
+    const explicitPrimaryShadow = await resolveAgentPath(`${path.basename(alpha)}/beta/file.ts`, roots, primaryRootId)
+    expect(explicitPrimaryShadow.ok).toBe(true)
+    if (explicitPrimaryShadow.ok) {
+      expect(pathKey(explicitPrimaryShadow.root.path)).toBe(pathKey(alpha))
+      expect(explicitPrimaryShadow.rel).toBe('beta/file.ts')
+    }
+
+    const inBeta = await resolveAgentPath('beta/file.ts', roots, primaryRootId)
+    expect(inBeta.ok).toBe(false)
+  })
+})
+
 describe('workspace persistence (#92)', () => {
   it('loads a legacy single-path workspace as one root, persists roots, and reloads them', async () => {
     const base = tempDir('pit-mr-store-')

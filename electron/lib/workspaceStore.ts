@@ -9,16 +9,26 @@ import type { Workspace, WorkspaceRootInfo } from './multiRoot'
 import {
   addRoot,
   createWorkspaceFromPath,
-  parseWorkspaceRecord,
+  parseWorkspaceRecordDetailed,
   pathKey,
   primaryRoot,
   removeRoot,
   serializeWorkspace,
 } from './multiRoot'
 
+/** Mark each root as available only when its folder exists as a directory on disk. */
+async function markAvailability(workspace: Workspace): Promise<Workspace> {
+  const roots = await Promise.all(workspace.roots.map(async (root) => {
+    const stat = await fs.promises.stat(path.resolve(root.path)).catch(() => null)
+    return { ...root, available: !!stat?.isDirectory() }
+  }))
+  return { ...workspace, roots }
+}
+
 export class WorkspaceStore {
   private workspace: Workspace | null = null
   private corrupt = false
+  private corruptMessage = ''
 
   constructor(private readonly file: string) {}
 
@@ -28,6 +38,10 @@ export class WorkspaceStore {
 
   isCorrupt(): boolean {
     return this.corrupt
+  }
+
+  corruptReason(): string {
+    return this.corruptMessage
   }
 
   rootModels(): WorkspaceRootInfo[] {
@@ -46,39 +60,48 @@ export class WorkspaceStore {
     return this.primary()?.path || ''
   }
 
+  private markCorrupt(reason: string): void {
+    this.corrupt = true
+    this.corruptMessage = reason
+  }
+
   /** Load the persisted record; fall back to the legacy single workspacePath without touching a corrupt file. */
   async load(legacyPath?: string | null): Promise<Workspace | null> {
+    this.corrupt = false
+    this.corruptMessage = ''
     const legacy = typeof legacyPath === 'string' && legacyPath.trim() ? createWorkspaceFromPath(legacyPath) : null
+    const fallback = legacy ? await markAvailability(legacy) : null
     let raw: string
     try {
       raw = await fs.promises.readFile(this.file, 'utf-8')
     } catch (err: any) {
-      if (err?.code !== 'ENOENT') this.corrupt = true
-      this.workspace = legacy
+      if (err?.code !== 'ENOENT') this.markCorrupt(`workspace.json could not be read (${err?.code || 'read error'}).`)
+      this.workspace = fallback
       return this.workspace
     }
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
     } catch {
-      this.corrupt = true
-      this.workspace = legacy
+      this.markCorrupt('workspace.json is not valid JSON.')
+      this.workspace = fallback
       return this.workspace
     }
-    const loaded = parseWorkspaceRecord(parsed)
-    if (!loaded) {
-      this.corrupt = true
-      this.workspace = legacy
+    const loaded = parseWorkspaceRecordDetailed(parsed)
+    if (!loaded.ok) {
+      this.markCorrupt(loaded.error)
+      this.workspace = fallback
       return this.workspace
     }
-    this.workspace = loaded
+    this.workspace = await markAvailability(loaded.workspace)
     return this.workspace
   }
 
   private async persist(): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!this.workspace) return { ok: false, error: 'No workspace is open.' }
     if (this.corrupt) {
-      return { ok: false, error: 'workspace.json is corrupt; the original file was kept and not overwritten.' }
+      const detail = this.corruptMessage ? ` ${this.corruptMessage}` : ''
+      return { ok: false, error: `workspace.json is corrupt; the original file was kept and not overwritten.${detail}` }
     }
     try {
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
