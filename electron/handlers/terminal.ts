@@ -11,6 +11,7 @@
  * WSL + bubblewrap, or macOS sandbox-exec. Setting 'off' keeps the legacy spawn unchanged.
  */
 import { app, ipcMain, BrowserWindow } from 'electron'
+import { spawn } from 'node:child_process'
 import { spawn as ptySpawn } from 'node-pty'
 import {
   availableTerminalSandboxBackends,
@@ -21,9 +22,38 @@ import {
   filterTerminalEnv,
   normalizeTerminalSandboxSetting,
   removeTerminalContainer,
+  TERMINAL_SANDBOX_DOCKER_IMAGE,
   type TerminalSandboxRootInput,
 } from '../terminalSandbox'
+import { confirmAgentAction } from '../approvalDialog'
 import { loadRuntimeSettings } from './settings'
+
+/** Upper bound for the opt-in `docker pull` that prepares the sandbox image. */
+export const SANDBOX_IMAGE_PREPARE_TIMEOUT_MS = 5 * 60_000
+
+/** Pull the sandbox image; kill the child and fail when it exceeds the timeout. */
+export function prepareSandboxImage(timeoutMs: number = SANDBOX_IMAGE_PREPARE_TIMEOUT_MS): Promise<{ success: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const finish = (result: { success: boolean; error?: string }) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve(result)
+    }
+    const child = spawn('docker', ['pull', TERMINAL_SANDBOX_DOCKER_IMAGE], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+    let stderr = ''
+    child.stderr?.on('data', (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-500) })
+    const seconds = Math.max(1, Math.round(timeoutMs / 1000))
+    timer = setTimeout(() => {
+      try { child.kill() } catch { /* already gone */ }
+      finish({ success: false, error: `Docker image preparation timed out after ${seconds}s.` })
+    }, timeoutMs)
+    child.once('error', (error) => finish({ success: false, error: error.message }))
+    child.once('close', (code) => finish(code === 0 ? { success: true } : { success: false, error: stderr || 'Docker image preparation failed.' }))
+  })
+}
 
 interface IPtyInstance {
   pty: any
@@ -138,6 +168,18 @@ export function registerTerminalHandlers(
       available: availableTerminalSandboxBackends(),
       platform: process.platform,
       dockerSocketMounted: false,
+    }
+  })
+
+  // Opt-in sandbox image preparation lives with the other terminal sandbox handlers.
+  ipcMain.handle('terminalSandbox:prepareImage', async (event) => {
+    try {
+      const owner = BrowserWindow.fromWebContents(event.sender)
+      const approval = await confirmAgentAction(owner, 'Prepare terminal sandbox image', 'Download alpine:3.20 from Docker Hub. This is an opt-in prerequisite for isolated terminal commands.')
+      if (approval.action !== 'approve') return { success: false, error: 'Preparation cancelled.' }
+      return await prepareSandboxImage()
+    } catch (err: any) {
+      return { success: false, error: err?.message || String(err) }
     }
   })
 

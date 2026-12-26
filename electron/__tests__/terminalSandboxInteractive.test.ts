@@ -10,6 +10,7 @@
  * argv, unavailable backend banner, env filtering, workspace-only mounts, cleanup.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => any>(),
   spawn: vi.fn(),
   spawnSync: vi.fn(),
+  childSpawn: vi.fn(),
+  approval: { action: 'approve' } as { action: string },
   settings: {} as Record<string, unknown>,
   ptyInstances: [] as Array<{ onExitCb?: (event: { exitCode: number }) => void; kill: ReturnType<typeof vi.fn> }>,
 }))
@@ -28,7 +31,9 @@ vi.mock('electron', () => ({
     handle: (channel: string, fn: (...args: any[]) => any) => { mocks.handlers.set(channel, fn) },
     removeHandler: () => {},
   },
-  BrowserWindow: class {},
+  BrowserWindow: class {
+    static fromWebContents() { return null }
+  },
 }))
 vi.mock('node-pty', () => ({
   spawn: (...args: any[]) => {
@@ -47,6 +52,10 @@ vi.mock('node-pty', () => ({
 }))
 vi.mock('node:child_process', () => ({
   spawnSync: (...args: any[]) => mocks.spawnSync(...args),
+  spawn: (...args: any[]) => mocks.childSpawn(...args),
+}))
+vi.mock('../approvalDialog', () => ({
+  confirmAgentAction: vi.fn(async () => mocks.approval),
 }))
 vi.mock('../handlers/settings', () => ({
   loadRuntimeSettings: async () => mocks.settings,
@@ -62,7 +71,14 @@ import {
   terminalContainerName,
   type SandboxDetection,
 } from '../terminalSandbox'
-import { registerTerminalHandlers } from '../handlers/terminal'
+import { prepareSandboxImage, registerTerminalHandlers, SANDBOX_IMAGE_PREPARE_TIMEOUT_MS } from '../handlers/terminal'
+
+function fakeDockerChild() {
+  const child = new EventEmitter() as any
+  child.stderr = new EventEmitter()
+  child.kill = vi.fn()
+  return child
+}
 
 // Mirrors terminalSandbox.ts wslPath for the WSL argv assertion.
 function wslPathForTest(winPath: string): string {
@@ -498,6 +514,64 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
       expect.objectContaining({ cwd: workspace }),
     )
     expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && Array.isArray(argv) && argv.includes('pull'))).toBe(false)
+  })
+})
+
+describe('terminalSandbox:prepareImage handler (#96)', () => {
+  beforeEach(() => {
+    mocks.handlers.clear()
+    mocks.childSpawn.mockReset()
+    mocks.approval = { action: 'approve' }
+    mocks.spawnSync.mockReset()
+  })
+
+  it('runs docker pull after approval and reports success', async () => {
+    registerTerminalHandlers(() => [])
+    const child = fakeDockerChild()
+    mocks.childSpawn.mockReturnValue(child)
+    const prepare = mocks.handlers.get('terminalSandbox:prepareImage')!
+    const pending = prepare({ sender: {} })
+    await vi.waitFor(() => expect(mocks.childSpawn).toHaveBeenCalledTimes(1))
+    expect(mocks.childSpawn).toHaveBeenCalledWith('docker', ['pull', 'alpine:3.20'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+    child.emit('close', 0)
+    await expect(pending).resolves.toEqual({ success: true })
+  })
+
+  it('cancels without spawning docker when approval is rejected', async () => {
+    mocks.approval = { action: 'reject' }
+    registerTerminalHandlers(() => [])
+    const prepare = mocks.handlers.get('terminalSandbox:prepareImage')!
+    await expect(prepare({ sender: {} })).resolves.toEqual({ success: false, error: 'Preparation cancelled.' })
+    expect(mocks.childSpawn).not.toHaveBeenCalled()
+  })
+
+  it('reports a spawn error and a non-zero exit with stderr', async () => {
+    registerTerminalHandlers(() => [])
+    const prepare = mocks.handlers.get('terminalSandbox:prepareImage')!
+    const errored = fakeDockerChild()
+    mocks.childSpawn.mockReturnValueOnce(errored)
+    const first = prepare({ sender: {} })
+    await vi.waitFor(() => expect(mocks.childSpawn).toHaveBeenCalledTimes(1))
+    errored.emit('error', new Error('docker not found'))
+    await expect(first).resolves.toEqual({ success: false, error: 'docker not found' })
+
+    const failed = fakeDockerChild()
+    mocks.childSpawn.mockReturnValueOnce(failed)
+    const second = prepare({ sender: {} })
+    await vi.waitFor(() => expect(mocks.childSpawn).toHaveBeenCalledTimes(2))
+    failed.stderr.emit('data', 'pull access denied\n')
+    failed.emit('close', 1)
+    await expect(second).resolves.toEqual({ success: false, error: 'pull access denied\n' })
+  })
+
+  it('times out a slow docker pull, kills the child, and ignores a late close', async () => {
+    const child = fakeDockerChild()
+    mocks.childSpawn.mockReturnValue(child)
+    expect(SANDBOX_IMAGE_PREPARE_TIMEOUT_MS).toBeGreaterThan(30_000)
+    const pending = prepareSandboxImage(40)
+    await expect(pending).resolves.toEqual({ success: false, error: 'Docker image preparation timed out after 1s.' })
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('close', 0)
   })
 })
 

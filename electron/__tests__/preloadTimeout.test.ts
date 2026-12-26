@@ -14,6 +14,15 @@ describe('local model preload timeout policy', () => {
     resolve({ downloadId: 'd1' })
     await expect(pending).resolves.toEqual({ downloadId: 'd1' })
   })
+  it('gives sandbox image preparation a longer timeout than 30 seconds', async () => {
+    invoke.mockReturnValue(new Promise(() => {}))
+    const { __testInvokeWithTimeout } = await import('../preload')
+    const pending = __testInvokeWithTimeout('terminalSandbox:prepareImage')
+    const assertion = expect(pending).rejects.toThrow('IPC timeout: terminalSandbox:prepareImage did not respond in 360s')
+    await vi.advanceTimersByTimeAsync(359_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await assertion
+  })
   it('keeps the 30 second timeout for ordinary IPC', async () => {
     invoke.mockReturnValue(new Promise(() => {}))
     const { __testInvokeWithTimeout } = await import('../preload')
