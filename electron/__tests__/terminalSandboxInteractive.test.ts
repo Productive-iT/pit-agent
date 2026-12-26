@@ -518,6 +518,57 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
   })
 })
 
+describe('terminalSandbox:info image presence (#96)', () => {
+  const mockDockerImage = (present: boolean) => {
+    mocks.spawnSync.mockImplementation((cmd: string, args: string[] = []) => {
+      if ((cmd === 'where.exe' || cmd === 'which') && args[0] === 'docker') return { status: 0, stdout: 'docker\n' }
+      if (cmd === 'docker' && args[0] === 'info') return { status: 0, stdout: '27\n' }
+      if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') return { status: present ? 0 : 1, stdout: '' }
+      return { status: 1, stdout: '' }
+    })
+  }
+
+  beforeEach(() => {
+    mocks.handlers.clear()
+    mocks.spawnSync.mockReset()
+    mocks.childSpawn.mockReset()
+    mocks.approval = { action: 'approve' }
+    mocks.settings = { terminalSandbox: 'off', terminalFilterEnv: false }
+    resetTerminalSandboxDetectionCache()
+  })
+
+  it('reports whether the Docker sandbox image is present', async () => {
+    mockDockerImage(true)
+    registerTerminalHandlers(() => [])
+    const info = await mocks.handlers.get('terminalSandbox:info')!(null)
+    expect(info.image).toEqual({ name: 'alpine:3.20', present: true })
+    expect(mocks.spawnSync.mock.calls.some(([cmd, args]) => cmd === 'docker' && args?.join(' ') === 'image inspect alpine:3.20')).toBe(true)
+
+    resetTerminalSandboxDetectionCache()
+    mockDockerImage(false)
+    const missing = await mocks.handlers.get('terminalSandbox:info')!(null)
+    expect(missing.image).toEqual({ name: 'alpine:3.20', present: false })
+  })
+
+  it('refreshes image presence after a successful sandbox image preparation', async () => {
+    mockDockerImage(false)
+    registerTerminalHandlers(() => [])
+    const before = await mocks.handlers.get('terminalSandbox:info')!(null)
+    expect(before.image.present).toBe(false)
+
+    const child = fakeDockerChild()
+    mocks.childSpawn.mockReturnValue(child)
+    const pending = mocks.handlers.get('terminalSandbox:prepareImage')!({ sender: {} })
+    await vi.waitFor(() => expect(mocks.childSpawn).toHaveBeenCalledTimes(1))
+    mockDockerImage(true)
+    child.emit('close', 0)
+    await expect(pending).resolves.toEqual({ success: true })
+
+    const after = await mocks.handlers.get('terminalSandbox:info')!(null)
+    expect(after.image).toEqual({ name: 'alpine:3.20', present: true })
+  })
+})
+
 describe('terminalSandbox:prepareImage handler (#96)', () => {
   beforeEach(() => {
     mocks.handlers.clear()

@@ -544,7 +544,7 @@ export type ElectronAPI = {
   computerUseEnable: () => Promise<{ success: boolean }>
   computerUseState: () => Promise<{ stopped: boolean }>
   terminalSandboxPrepareImage: () => Promise<{ success: boolean; error?: string }>
-  terminalSandboxInfo: () => Promise<{ setting: string; detected: { backend: string; available: boolean; isolated: boolean; guarantee: string; distro?: string }; available: string[]; platform: string; dockerSocketMounted: boolean }>
+  terminalSandboxInfo: () => Promise<{ setting: string; detected: { backend: string; available: boolean; isolated: boolean; guarantee: string; distro?: string }; available: string[]; image: { name: string; present: boolean }; platform: string; dockerSocketMounted: boolean }>
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => Promise<{ success: true } | { error: string }>

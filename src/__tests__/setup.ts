@@ -62,7 +62,7 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     gitRemoveWorktree: vi.fn().mockResolvedValue({ success: true }),
     gitCreateDraftPr: vi.fn().mockResolvedValue({ success: true, url: 'https://example.test/pr/1' }),
     terminalCreate: vi.fn().mockResolvedValue({ success: true, sandbox: { requested: false, isolated: false, backend: 'none' } }),
-    terminalSandboxInfo: vi.fn().mockResolvedValue({ setting: 'off', detected: { backend: 'none', available: false, isolated: false, guarantee: '' }, available: [], platform: 'win32', dockerSocketMounted: false }),
+    terminalSandboxInfo: vi.fn().mockResolvedValue({ setting: 'off', detected: { backend: 'none', available: false, isolated: false, guarantee: '' }, available: [], image: { name: 'alpine:3.20', present: false }, platform: 'win32', dockerSocketMounted: false }),
     terminalWrite: vi.fn(),
     terminalResize: vi.fn(),
     terminalKill: vi.fn(),

@@ -19,9 +19,11 @@ import {
   cleanupTerminalSandboxContainers,
   defaultSandboxTemp,
   detectTerminalSandboxCached,
+  dockerImageProbeCached,
   filterTerminalEnv,
   normalizeTerminalSandboxSetting,
   removeTerminalContainer,
+  resetTerminalSandboxDetectionCache,
   TERMINAL_SANDBOX_DOCKER_IMAGE,
   type TerminalSandboxRootInput,
 } from '../terminalSandbox'
@@ -51,7 +53,10 @@ export function prepareSandboxImage(timeoutMs: number = SANDBOX_IMAGE_PREPARE_TI
       finish({ success: false, error: `Docker image preparation timed out after ${seconds}s.` })
     }, timeoutMs)
     child.once('error', (error) => finish({ success: false, error: error.message }))
-    child.once('close', (code) => finish(code === 0 ? { success: true } : { success: false, error: stderr || 'Docker image preparation failed.' }))
+    child.once('close', (code) => {
+      if (code === 0) resetTerminalSandboxDetectionCache()
+      finish(code === 0 ? { success: true } : { success: false, error: stderr || 'Docker image preparation failed.' })
+    })
   })
 }
 
@@ -166,6 +171,7 @@ export function registerTerminalHandlers(
       setting: normalizeTerminalSandboxSetting(settings.terminalSandbox),
       detected: detectTerminalSandboxCached(),
       available: availableTerminalSandboxBackends(),
+      image: { name: TERMINAL_SANDBOX_DOCKER_IMAGE, present: dockerImageProbeCached(TERMINAL_SANDBOX_DOCKER_IMAGE) },
       platform: process.platform,
       dockerSocketMounted: false,
     }
