@@ -165,12 +165,15 @@ function applySharedState(snapshot: SharedAppState): void {
 
 export default function App() {
   const {
-    setSettings, settings, workspacePath, setWorkspacePath, setWorkspaceRoots, setProjectMemory, setProjectNotes, setWorkspaceRules,
+    setSettings, settings, workspacePath, setWorkspacePath, setWorkspaceRoots, setWorkspaceCorrupt,
+    workspaceCorrupt, workspaceCorruptMessage,
+    setProjectMemory, setProjectNotes, setWorkspaceRules,
     activePanel,
     setIsRepo, setGitStatus, setFiles, setAllFiles, setRepoIndexStatus, setActivePanel, toggleCommandPalette,
   } = useStore()
   const resizeCleanup = useRef<(() => void) | null>(null)
   const [scheduledApprovals, setScheduledApprovals] = useState<ScheduledApproval[]>([])
+  const [workspaceRecoveryError, setWorkspaceRecoveryError] = useState('')
   const handledScheduledRuns = useRef(new Set<string>())
   const layout = normalizeLayoutPreferences(settings.layout)
   const sidebarCollapsed = layout.sidebarCollapsed
@@ -196,10 +199,12 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    type RootListPayload = { workspace?: { id: string; primaryRootId: string; roots: Array<{ id: string; path: string; name: string }> } | null } | null | undefined
+    type RootListPayload = { workspace?: { id: string; primaryRootId: string; roots: Array<{ id: string; path: string; name: string }> } | null; corrupt?: boolean; corruptMessage?: string } | null | undefined
     const applyWorkspace = (payload: RootListPayload) => {
-      const workspace = payload && typeof payload === 'object' && 'workspace' in payload ? payload.workspace : null
-      if (cancelled || !workspace || !Array.isArray(workspace.roots) || workspace.roots.length === 0) return
+      if (cancelled || !payload || typeof payload !== 'object') return
+      setWorkspaceCorrupt(payload.corrupt === true, payload.corruptMessage || '')
+      const workspace = 'workspace' in payload ? payload.workspace : null
+      if (!workspace || !Array.isArray(workspace.roots) || workspace.roots.length === 0) return
       setWorkspaceRoots(workspace.roots)
       const primary = workspace.roots.find((root) => root.id === workspace.primaryRootId) || workspace.roots[0]
       if (primary && !useStore.getState().workspacePath) setWorkspacePath(primary.path)
@@ -213,7 +218,7 @@ export default function App() {
       cancelled = true
       if (typeof unsubscribe === 'function') unsubscribe()
     }
-  }, [setWorkspacePath, setWorkspaceRoots, workspacePath])
+  }, [setWorkspacePath, setWorkspaceRoots, setWorkspaceCorrupt, workspacePath])
 
   useEffect(() => {
     let current = true
@@ -443,6 +448,19 @@ export default function App() {
     return <AgentChat />
   }
 
+  const recoverWorkspace = async () => {
+    setWorkspaceRecoveryError('')
+    try {
+      const result = await window.api.workspaceRecoverCorrupt?.()
+      if (!result) return
+      if ('error' in result && result.error) { setWorkspaceRecoveryError(String(result.error)); return }
+      useStore.getState().setWorkspaceCorrupt(false, '')
+      if (result.workspace && Array.isArray(result.workspace.roots)) setWorkspaceRoots(result.workspace.roots)
+    } catch (error) {
+      setWorkspaceRecoveryError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
   const openFolder = async () => {
     const directory = await window.api.openDirectory()
     if (!directory) return
@@ -487,6 +505,16 @@ export default function App() {
           <SurfaceSwitch />
           {settings.computerUseEnabled === true && <div className="vd-computer-use-indicator" role="status">Computer use is ON <button onClick={() => { void window.api.computerUseStop?.(); const next = { ...useStore.getState().settings, computerUseEnabled: false }; setSettings(next); void window.api.saveSettings(next) }}>Stop</button></div>}
         </header>
+
+        {workspaceCorrupt && (
+          <div role="alert" data-testid="workspace-corrupt-banner" style={{ margin: '8px 14px 0', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--error)', color: 'var(--error)', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span>
+              The workspace settings file (workspace.json) is corrupt and was not overwritten. Workspace changes are disabled. {workspaceCorruptMessage}
+              {workspaceRecoveryError ? ` Recovery failed: ${workspaceRecoveryError}` : ''}
+            </span>
+            <button className="btn btn-sm" onClick={() => { void recoverWorkspace() }} title="Keep the bad file as a backup and start again from the legacy folder">Reset workspace</button>
+          </div>
+        )}
 
         {codeMode ? <CodeWorkspace layout={layout} onLayout={updateLayout} onOpenFolder={openFolder} onSettings={() => setActivePanel('settings')} onHelp={() => setActivePanel('help')} onCommandPalette={toggleCommandPalette} /> : <div className="vd-workspace-grid">
           <section className={`vd-primary-pane ${activePanel === 'settings' ? 'vd-settings-full-page' : ''}`} aria-label="Primary workspace">

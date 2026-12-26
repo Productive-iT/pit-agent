@@ -49,4 +49,16 @@ export function registerWorkspaceHandlers(deps: {
       return { error: error instanceof Error ? error.message : String(error) }
     }
   })
+
+  // Explicit recovery for a corrupt workspace.json: keep a backup and reset the workspace.
+  ipcMain.handle('workspace:recoverCorrupt', async () => {
+    try {
+      const result = await deps.store.recoverCorrupt()
+      if (!result.ok) return { error: result.error }
+      deps.broadcast()
+      return { workspace: result.workspace, backupPath: result.backupPath }
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
+  })
 }

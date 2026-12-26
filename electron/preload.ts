@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld('api', {
   workspaceGet: () => invokeWithTimeout('workspace:get'),
   workspaceAddRoot: () => invokeWithTimeout('workspace:addRoot'),
   workspaceRemoveRoot: (rootId: string) => invokeWithTimeout('workspace:removeRoot', rootId),
+  workspaceRecoverCorrupt: () => invokeWithTimeout('workspace:recoverCorrupt'),
   onWorkspaceChanged: (cb: (payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => void) => {
     const listener = (_event: unknown, payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => cb(payload)
     ipcRenderer.on('workspace:changed', listener)
@@ -443,6 +444,7 @@ export type ElectronAPI = {
   workspaceGet?: () => Promise<{ workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string } | null>
   workspaceAddRoot?: () => Promise<{ workspace?: import('../src/lib/workspaceRoots').WorkspaceInfo; root?: import('../src/lib/workspaceRoots').WorkspaceRootInfo; error?: string; cancelled?: boolean } | null>
   workspaceRemoveRoot?: (rootId: string) => Promise<{ workspace?: import('../src/lib/workspaceRoots').WorkspaceInfo; error?: string } | null>
+  workspaceRecoverCorrupt?: () => Promise<{ workspace?: import('../src/lib/workspaceRoots').WorkspaceInfo | null; backupPath?: string; error?: string } | null>
   onWorkspaceChanged?: (cb: (payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => void) => () => void
   pickContext: (workspacePath: string) => Promise<string[] | { error: string }>
   readDirectory: (dirPath: string) => Promise<FileEntry[] | { error: string }>

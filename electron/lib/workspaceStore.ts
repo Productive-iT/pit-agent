@@ -97,6 +97,47 @@ export class WorkspaceStore {
     return this.workspace
   }
 
+  /**
+   * Explicit user recovery: copy the corrupt file to a backup, clear the corrupt flag,
+   * and write the fallback workspace (or remove the bad file when there is no fallback).
+   */
+  async recoverCorrupt(): Promise<{ ok: true; workspace: Workspace | null; backupPath: string } | { ok: false; error: string }> {
+    if (!this.corrupt) return { ok: false, error: 'workspace.json is not corrupt.' }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    let backupPath = `${this.file}.corrupt-${stamp}.bak`
+    for (let counter = 1; fs.existsSync(backupPath); counter++) {
+      backupPath = `${this.file}.corrupt-${stamp}-${counter}.bak`
+    }
+    try {
+      await fs.promises.copyFile(this.file, backupPath)
+    } catch (err: any) {
+      if (err?.code !== 'ENOENT') {
+        return { ok: false, error: `Could not back up the corrupt workspace.json: ${err?.message || String(err)}` }
+      }
+      backupPath = ''
+    }
+    const reason = this.corruptMessage
+    this.corrupt = false
+    this.corruptMessage = ''
+    if (this.workspace) {
+      const saved = await this.persist()
+      if (!saved.ok) {
+        this.corrupt = true
+        this.corruptMessage = reason
+        return { ok: false, error: saved.error }
+      }
+    } else {
+      try {
+        await fs.promises.rm(this.file, { force: true })
+      } catch (err: any) {
+        this.corrupt = true
+        this.corruptMessage = reason
+        return { ok: false, error: `workspace.json could not be removed (${err?.code || 'error'}).` }
+      }
+    }
+    return { ok: true, workspace: this.workspace, backupPath }
+  }
+
   private async persist(): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!this.workspace) return { ok: false, error: 'No workspace is open.' }
     if (this.corrupt) {

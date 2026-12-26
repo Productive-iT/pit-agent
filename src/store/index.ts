@@ -169,6 +169,9 @@ interface AppState {
   setWorkspacePath: (path: string) => void
   workspaceRoots: Array<{ id: string; path: string; name: string }>
   setWorkspaceRoots: (roots: Array<{ id: string; path: string; name: string }>) => void
+  workspaceCorrupt: boolean
+  workspaceCorruptMessage: string
+  setWorkspaceCorrupt: (corrupt: boolean, message?: string) => void
 
   // Navigation
   activePanel: Panel
@@ -368,6 +371,9 @@ export const useStore = create<AppState>((set, get) => ({
   workspacePath: '',
   workspaceRoots: [],
   setWorkspaceRoots: (roots) => set({ workspaceRoots: roots }),
+  workspaceCorrupt: false,
+  workspaceCorruptMessage: '',
+  setWorkspaceCorrupt: (corrupt, message = '') => set({ workspaceCorrupt: corrupt, workspaceCorruptMessage: message }),
   setWorkspacePath: (path) => set({ workspacePath: path, currentDirectory: path, projectMemory: '', workspaceRules: '', projectNotes: '' }),
 
   // Navigation

@@ -24,6 +24,7 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     workspaceGet: vi.fn().mockResolvedValue({ workspace: null, corrupt: false }),
     workspaceAddRoot: vi.fn().mockResolvedValue({ cancelled: true }),
     workspaceRemoveRoot: vi.fn().mockResolvedValue({ error: 'not found' }),
+    workspaceRecoverCorrupt: vi.fn().mockResolvedValue({ workspace: null, backupPath: '' }),
     onWorkspaceChanged: vi.fn(() => () => {}),
   pickContext: vi.fn(),
     readDirectory: vi.fn(),

@@ -53,6 +53,7 @@ For a reproducible problem, use **Settings > Export diagnostics**. The JSON repo
 | Go to definition or rename is basic in Python/Go/Rust/C/C++/C# | Install the matching language server (`pyright-langserver`, `gopls`, `rust-analyzer`, `clangd`, or `csharp-ls`) and keep it on `PATH`, or set the matching `VD_AGENT_LSP_*` command in `.env.local`. Without it, PIT Agent falls back to exact workspace text search. |
 | "Not a git repository" | Run `git init` in the workspace, or open a folder that is a git repository. |
 | Push rejected | Pull first (`git pull --rebase`), then push. |
+| A banner says `workspace.json` is corrupt | The bad file was kept and multi-root changes are disabled. Click **Reset workspace** in the banner: the bad file is copied to `workspace.json.corrupt-<time>.bak` in the user data folder, and the workspace starts again from the legacy single folder (or stays empty if there is none). |
 
 ## Chat history
 

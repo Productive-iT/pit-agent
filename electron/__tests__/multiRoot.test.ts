@@ -68,6 +68,7 @@ import {
   type Workspace,
 } from '../lib/multiRoot'
 import { WorkspaceStore } from '../lib/workspaceStore'
+import { registerWorkspaceHandlers } from '../handlers/workspace'
 import { registerFsHandlers } from '../handlers/fs'
 import { registerToolHandlers } from '../handlers/tools'
 import { gitDiffForMention } from '../handlers/git'
@@ -503,6 +504,99 @@ describe('workspace persistence (#92)', () => {
     if (!added.ok) expect(added.error).toContain('corrupt')
     expect(fs.readFileSync(file, 'utf-8')).toBe(corruptBytes)
     expect(store.roots()).toHaveLength(1)
+  })
+
+  it('recovers from a corrupt workspace.json by keeping the bad file as a backup and writing the fallback workspace', async () => {
+    const base = tempDir('pit-mr-recover-')
+    const legacy = path.join(base, 'legacy')
+    const second = path.join(base, 'second')
+    fs.mkdirSync(legacy)
+    fs.mkdirSync(second)
+    const file = path.join(base, 'workspace.json')
+    const corruptBytes = '{ not valid json'
+    fs.writeFileSync(file, corruptBytes)
+
+    const store = new WorkspaceStore(file)
+    await store.load(legacy)
+    expect(store.isCorrupt()).toBe(true)
+    expect(store.roots()).toHaveLength(1)
+
+    const recovered = await store.recoverCorrupt()
+    expect(recovered.ok).toBe(true)
+    if (!recovered.ok) return
+    expect(recovered.backupPath).toContain('.corrupt-')
+    expect(recovered.backupPath.endsWith('.bak')).toBe(true)
+    expect(fs.readFileSync(recovered.backupPath, 'utf-8')).toBe(corruptBytes)
+    expect(store.isCorrupt()).toBe(false)
+    expect(store.corruptReason()).toBe('')
+    expect(parseWorkspaceRecord(JSON.parse(fs.readFileSync(file, 'utf-8')))?.roots).toHaveLength(1)
+
+    const added = await store.addRoot(second)
+    expect(added.ok).toBe(true)
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).workspace.roots).toHaveLength(2)
+  })
+
+  it('recovers a corrupt workspace.json with no fallback by removing the bad file after the backup', async () => {
+    const base = tempDir('pit-mr-recover-empty-')
+    const file = path.join(base, 'workspace.json')
+    const corruptBytes = 'not json at all'
+    fs.writeFileSync(file, corruptBytes)
+
+    const store = new WorkspaceStore(file)
+    await store.load()
+    expect(store.get()).toBeNull()
+    expect(store.isCorrupt()).toBe(true)
+
+    const recovered = await store.recoverCorrupt()
+    expect(recovered.ok).toBe(true)
+    if (!recovered.ok) return
+    expect(fs.readFileSync(recovered.backupPath, 'utf-8')).toBe(corruptBytes)
+    expect(fs.existsSync(file)).toBe(false)
+    expect(store.isCorrupt()).toBe(false)
+
+    const folder = path.join(base, 'fresh')
+    fs.mkdirSync(folder)
+    const opened = await store.openSingle(folder)
+    expect(opened.ok).toBe(true)
+    expect(fs.existsSync(file)).toBe(true)
+  })
+
+  it('rejects recovery when workspace.json is not corrupt', async () => {
+    const base = tempDir('pit-mr-recover-clean-')
+    const file = path.join(base, 'workspace.json')
+    const store = new WorkspaceStore(file)
+    await store.load()
+    const recovered = await store.recoverCorrupt()
+    expect(recovered.ok).toBe(false)
+    if (!recovered.ok) expect(recovered.error).toContain('not corrupt')
+  })
+
+  it('exposes the recovery action through workspace:recoverCorrupt and broadcasts the new state', async () => {
+    mocks.handlers.clear()
+    const base = tempDir('pit-mr-recover-ipc-')
+    const legacy = path.join(base, 'legacy')
+    fs.mkdirSync(legacy)
+    const file = path.join(base, 'workspace.json')
+    fs.writeFileSync(file, '{ bad json')
+    const store = new WorkspaceStore(file)
+    await store.load(legacy)
+    expect(store.isCorrupt()).toBe(true)
+    const broadcast = vi.fn()
+    registerWorkspaceHandlers({
+      getMainWindow: () => null,
+      store,
+      rememberRoot: async () => {},
+      broadcast,
+    })
+    const recover = mocks.handlers.get('workspace:recoverCorrupt')!
+    const result = await recover()
+    expect(result.error).toBeUndefined()
+    expect(String(result.backupPath)).toContain('.corrupt-')
+    expect(store.isCorrupt()).toBe(false)
+    expect(broadcast).toHaveBeenCalledTimes(1)
+    const snapshot = await mocks.handlers.get('workspace:get')!()
+    expect(snapshot.corrupt).toBe(false)
+    expect(snapshot.workspace.roots).toHaveLength(1)
   })
 })
 
