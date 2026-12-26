@@ -1,7 +1,8 @@
 /**
  * Main-process workspace store (#92): workspace.json with a schema version, atomic
- * writes, and a corrupt file that is never overwritten. A legacy single-path
- * workspace (settings.workspacePath) loads as a one-root workspace.
+ * writes, an automatic last-known-good workspace.json.bak, and a corrupt primary
+ * file that is never overwritten. A legacy single-path workspace
+ * (settings.workspacePath) loads as a one-root workspace.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -23,6 +24,16 @@ async function markAvailability(workspace: Workspace): Promise<Workspace> {
     return { ...root, available: !!stat?.isDirectory() }
   }))
   return { ...workspace, roots }
+}
+
+function parseWorkspaceText(raw: string): { ok: true; workspace: Workspace } | { ok: false; error: string } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false, error: 'workspace.json is not valid JSON.' }
+  }
+  return parseWorkspaceRecordDetailed(parsed)
 }
 
 export class WorkspaceStore {
@@ -65,35 +76,73 @@ export class WorkspaceStore {
     this.corruptMessage = reason
   }
 
-  /** Load the persisted record; fall back to the legacy single workspacePath without touching a corrupt file. */
+  private backupFile(): string {
+    return `${this.file}.bak`
+  }
+
+  private async readBackupWorkspace(): Promise<Workspace | null> {
+    try {
+      const parsed = parseWorkspaceText(await fs.promises.readFile(this.backupFile(), 'utf-8'))
+      return parsed.ok ? parsed.workspace : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Copy a valid workspace.json to workspace.json.bak; never replace a good backup with an invalid file.
+   * Returns true when a valid backup exists after the call.
+   */
+  private async backupLastGood(): Promise<boolean> {
+    let raw: string
+    try {
+      raw = await fs.promises.readFile(this.file, 'utf-8')
+    } catch {
+      return (await this.readBackupWorkspace()) !== null
+    }
+    if (!parseWorkspaceText(raw).ok) return (await this.readBackupWorkspace()) !== null
+    const tmp = `${this.backupFile()}.${process.pid}.${Date.now()}.tmp`
+    await fs.promises.writeFile(tmp, raw, 'utf-8')
+    await fs.promises.rename(tmp, this.backupFile())
+    return true
+  }
+
+  /**
+   * Load the persisted record. A corrupt primary falls back to a valid workspace.json.bak,
+   * then to the legacy single workspacePath, without touching the corrupt primary file.
+   */
   async load(legacyPath?: string | null): Promise<Workspace | null> {
     this.corrupt = false
     this.corruptMessage = ''
     const legacy = typeof legacyPath === 'string' && legacyPath.trim() ? createWorkspaceFromPath(legacyPath) : null
     const fallback = legacy ? await markAvailability(legacy) : null
-    let raw: string
+    let raw: string | null = null
+    let reason = ''
     try {
       raw = await fs.promises.readFile(this.file, 'utf-8')
     } catch (err: any) {
-      if (err?.code !== 'ENOENT') this.markCorrupt(`workspace.json could not be read (${err?.code || 'read error'}).`)
+      if (err?.code !== 'ENOENT') reason = `workspace.json could not be read (${err?.code || 'read error'}).`
+    }
+    if (raw !== null) {
+      const loaded = parseWorkspaceText(raw)
+      if (loaded.ok) {
+        this.workspace = await markAvailability(loaded.workspace)
+        return this.workspace
+      }
+      reason = loaded.error
+    }
+    // Missing workspace.json (first run) uses the legacy fallback without a backup lookup.
+    if (!reason) {
       this.workspace = fallback
       return this.workspace
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      this.markCorrupt('workspace.json is not valid JSON.')
-      this.workspace = fallback
+    const backup = await this.readBackupWorkspace()
+    if (backup) {
+      this.workspace = await markAvailability(backup)
       return this.workspace
     }
-    const loaded = parseWorkspaceRecordDetailed(parsed)
-    if (!loaded.ok) {
-      this.markCorrupt(loaded.error)
-      this.workspace = fallback
-      return this.workspace
-    }
-    this.workspace = await markAvailability(loaded.workspace)
+    this.markCorrupt(reason)
+    this.workspace = fallback
     return this.workspace
   }
 
@@ -146,9 +195,16 @@ export class WorkspaceStore {
     }
     try {
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
+      const hasBackup = await this.backupLastGood()
       const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`
       await fs.promises.writeFile(tmp, serializeWorkspace(this.workspace), 'utf-8')
       await fs.promises.rename(tmp, this.file)
+      // First save or bad backup: keep a copy of the new valid file as the backup.
+      if (!hasBackup) {
+        try {
+          await fs.promises.copyFile(this.file, this.backupFile())
+        } catch { /* backup creation is best effort after the primary save */ }
+      }
       return { ok: true }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }

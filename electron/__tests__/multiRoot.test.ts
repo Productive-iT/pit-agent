@@ -506,6 +506,68 @@ describe('workspace persistence (#92)', () => {
     expect(store.roots()).toHaveLength(1)
   })
 
+  it('keeps a last-known-good workspace.json.bak and loads it when workspace.json is corrupt', async () => {
+    const base = tempDir('pit-mr-backup-')
+    const legacy = path.join(base, 'legacy')
+    const second = path.join(base, 'second')
+    const third = path.join(base, 'third')
+    for (const dir of [legacy, second, third]) fs.mkdirSync(dir)
+    const file = path.join(base, 'workspace.json')
+    const backup = `${file}.bak`
+
+    const store = new WorkspaceStore(file)
+    await store.load(legacy)
+    const added = await store.addRoot(second)
+    if (!added.ok) throw new Error(added.error)
+    expect(fs.existsSync(backup)).toBe(true)
+    expect(parseWorkspaceRecord(JSON.parse(fs.readFileSync(backup, 'utf-8')))?.roots).toHaveLength(2)
+
+    const removed = await store.removeRoot(added.workspace.roots[1].id)
+    expect(removed.ok).toBe(true)
+    expect(parseWorkspaceRecord(JSON.parse(fs.readFileSync(file, 'utf-8')))?.roots).toHaveLength(1)
+    const lastGood = fs.readFileSync(backup, 'utf-8')
+    expect(parseWorkspaceRecord(JSON.parse(lastGood))?.roots).toHaveLength(2)
+
+    const corruptBytes = '{ broken json'
+    fs.writeFileSync(file, corruptBytes)
+    const reloaded = new WorkspaceStore(file)
+    const loaded = await reloaded.load(legacy)
+    expect(reloaded.isCorrupt()).toBe(false)
+    expect(loaded?.roots.map((root) => pathKey(root.path))).toEqual([pathKey(legacy), pathKey(second)])
+    expect(fs.readFileSync(file, 'utf-8')).toBe(corruptBytes)
+
+    const addedAgain = await reloaded.addRoot(third)
+    expect(addedAgain.ok).toBe(true)
+    expect(fs.readFileSync(backup, 'utf-8')).toBe(lastGood)
+    expect(parseWorkspaceRecord(JSON.parse(fs.readFileSync(file, 'utf-8')))?.roots).toHaveLength(3)
+  })
+
+  it('marks corrupt when both workspace.json and its .bak are invalid, and recovery writes a fresh .bak', async () => {
+    const base = tempDir('pit-mr-backup-bad-')
+    const legacy = path.join(base, 'legacy')
+    fs.mkdirSync(legacy)
+    const file = path.join(base, 'workspace.json')
+    const backup = `${file}.bak`
+    const corruptBytes = 'not json'
+    const badBackupBytes = '{"schemaVersion": 99}'
+    fs.writeFileSync(file, corruptBytes)
+    fs.writeFileSync(backup, badBackupBytes)
+
+    const store = new WorkspaceStore(file)
+    const loaded = await store.load(legacy)
+    expect(store.isCorrupt()).toBe(true)
+    expect(loaded?.roots).toHaveLength(1)
+    expect(fs.readFileSync(file, 'utf-8')).toBe(corruptBytes)
+    expect(fs.readFileSync(backup, 'utf-8')).toBe(badBackupBytes)
+
+    const recovered = await store.recoverCorrupt()
+    expect(recovered.ok).toBe(true)
+    if (!recovered.ok) return
+    expect(store.isCorrupt()).toBe(false)
+    expect(fs.readFileSync(backup, 'utf-8')).not.toBe(badBackupBytes)
+    expect(parseWorkspaceRecord(JSON.parse(fs.readFileSync(backup, 'utf-8')))?.roots).toHaveLength(1)
+  })
+
   it('recovers from a corrupt workspace.json by keeping the bad file as a backup and writing the fallback workspace', async () => {
     const base = tempDir('pit-mr-recover-')
     const legacy = path.join(base, 'legacy')
