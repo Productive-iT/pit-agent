@@ -10,9 +10,14 @@
  * (a) setting off -> legacy shell unchanged, no banner.
  * (b) setting auto -> reports the real detected backend from terminalSandbox:info.
  * (c) if an isolated backend (Docker / bubblewrap / WSL+bubblewrap / sandbox-exec)
- *     is detected -> the shell is in /workspace, cannot read a file outside the
- *     workspace, and `env` hides filtered secrets. Otherwise prints SKIPPED with
- *     the reason and marks nothing as passed.
+ *     is detected -> the shell is in /workspace/<primaryRoot>, cannot read a file
+ *     outside the workspace, and `env` hides filtered secrets. Otherwise prints
+ *     SKIPPED with the reason and marks nothing as passed.
+ * (d) two workspace roots: both roots are mounted under /workspace, the second
+ *     root's file is visible, and cwd is the primary root mount even when the
+ *     renderer cwd is HOME.
+ * (e) missing Docker image (test seam): the banner names alpine:3.20, the shell
+ *     is the legacy shell, and nothing is pulled.
  */
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -26,15 +31,31 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pit-term-sandbox-smoke-'))
 const userData = path.join(tempRoot, 'user-data')
 const workspace = path.join(tempRoot, 'workspace')
+const workspaceB = path.join(tempRoot, 'workspace-b')
 fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(workspace, { recursive: true })
+fs.mkdirSync(workspaceB, { recursive: true })
 fs.writeFileSync(path.join(workspace, 'README.md'), '# Terminal sandbox fixture workspace\n')
+const SECOND_MARKER = 'PIT_SECOND_ROOT_MARKER_96'
+fs.writeFileSync(path.join(workspaceB, 'second-root.txt'), `${SECOND_MARKER}\n`)
 const OUTSIDE_MARKER = 'PIT_OUTSIDE_SECRET_MARKER_96'
 fs.writeFileSync(path.join(tempRoot, 'outside-secret.txt'), `${OUTSIDE_MARKER}\n`)
 const SECRET_VALUE = 'pit-smoke-secret-value-96'
 const SAFE_VALUE = 'pit-smoke-safe-value-96'
 
-fs.writeFileSync(path.join(userData, 'recent-workspaces.json'), JSON.stringify({ version: 1, paths: [workspace] }, null, 2))
+// Two-root workspace record loaded by the main-process workspace store (#92).
+fs.writeFileSync(path.join(userData, 'workspace.json'), JSON.stringify({
+  schemaVersion: 1,
+  workspace: {
+    id: 'ws-smoke-two-roots',
+    primaryRootId: 'root-1',
+    roots: [
+      { id: 'root-1', path: workspace, name: path.basename(workspace) },
+      { id: 'root-2', path: workspaceB, name: path.basename(workspaceB) },
+    ],
+  },
+}, null, 2))
+fs.writeFileSync(path.join(userData, 'recent-workspaces.json'), JSON.stringify({ version: 1, paths: [workspace, workspaceB] }, null, 2))
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   providers: [{
     id: 'ollama', name: 'Ollama (Local)', apiKey: 'ollama', baseUrl: 'http://127.0.0.1:9/v1', model: 'mock-model', freeTier: true,
@@ -91,14 +112,14 @@ async function stopApp(target) {
   await sleep(600)
 }
 
-async function main() {
-  launched = await electron.launch({
+async function launchApp(extraEnv = {}) {
+  const app = await electron.launch({
     executablePath: electronPath,
     args: ['.', '--vd-qa-dialogs', `--user-data-dir=${userData}`],
     cwd: root,
-    env,
+    env: { ...env, ...extraEnv },
   })
-  const page = await launched.firstWindow()
+  const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   await page.waitForFunction(() => (document.getElementById('root')?.children.length ?? 0) > 0, undefined, { timeout: 30_000 })
   const skip = page.getByRole('button', { name: 'Skip use defaults', exact: true })
@@ -113,6 +134,13 @@ async function main() {
   }
   await settingsNav.waitFor({ state: 'visible', timeout: 30_000 })
   await page.waitForFunction(() => typeof window.api?.terminalCreate === 'function' && typeof window.api?.terminalSandboxInfo === 'function', undefined, { timeout: 15_000 })
+  return { app, page }
+}
+
+async function main() {
+  const initial = await launchApp()
+  launched = initial.app
+  const page = initial.page
 
   // ── (a) off = unchanged shell, no banner ──
   const offInfo = await page.evaluate(() => window.api.terminalSandboxInfo())
@@ -167,42 +195,103 @@ async function main() {
     assert('auto: isolated shell echoes marker', autoProbe.output.includes('PIT_TERM_AUTO_MARKER'))
   }
 
-  // ── (c) isolation probe only when a real isolated backend is detected ──
+  // ── (c) isolation + two-root mount probes only when a real isolated backend is detected ──
+  const primaryName = path.basename(workspace)
+  const secondName = path.basename(workspaceB)
   if (autoInfo.detected.isolated !== true) {
-    console.log(`SKIPPED  isolation probe: no isolated terminal sandbox backend on this machine (detected=${autoInfo.detected.backend}; available=[${autoInfo.available.join(', ')}]). Install Docker with alpine:3.20 or (Windows) WSL with bubblewrap to run it.`)
+    console.log(`SKIPPED  isolation and two-root mount probes: no isolated terminal sandbox backend on this machine (detected=${autoInfo.detected.backend}; available=[${autoInfo.available.join(', ')}]). Install Docker with alpine:3.20 or (Windows) WSL with bubblewrap to run it.`)
+  } else {
+    const isoProbe = await page.evaluate(async ({ workspace }) => {
+      const termId = 'smoke-isolated'
+      const chunks = []
+      window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
+      const created = await window.api.terminalCreate(termId, workspace)
+      const command = "printf '\\nPIT_ENV_START\\n'; env; printf '\\nPIT_ENV_END\\n'; printf 'PIT_PWD='; pwd; printf '\\nPIT_OUTSIDE_START\\n'; cat /workspace/../outside-secret.txt 2>&1; cat ../outside-secret.txt 2>&1; printf '\\nPIT_OUTSIDE_END\\n'; printf '\\nPIT_DONE\\n'\r"
+      await window.api.terminalWrite(termId, command)
+      const start = Date.now()
+      while (Date.now() - start < 25_000 && !chunks.join('').includes('PIT_DONE')) await new Promise((r) => setTimeout(r, 100))
+      await new Promise((r) => setTimeout(r, 300))
+      try { await window.api.terminalKill(termId) } catch {}
+      return { created, output: chunks.join('') }
+    }, { workspace })
+    const out = isoProbe.output
+    assert('isolated: shell reachable', out.includes('PIT_DONE'), out.slice(-400))
+    const envBlock = out.split('PIT_ENV_START').pop().split('PIT_ENV_END')[0]
+    assert('isolated: env hides filtered secret value', !envBlock.includes(SECRET_VALUE))
+    assert('isolated: env has no filtered secret keys', !/^(PIT_SMOKE_OPENAI_API_KEY|.*(?:token|secret|password|api[_-]?key|credential).*)=/im.test(envBlock))
+    if (isoProbe.created.sandbox?.backend !== 'docker') {
+      // Docker CLI does not forward host env vars into the container; bwrap/WSL/sandbox-exec do.
+      assert('isolated: env keeps non-secret variables', envBlock.includes(`PIT_SMOKE_SAFE_VALUE=${SAFE_VALUE}`), 'PIT_SMOKE_SAFE_VALUE present')
+    }
+    if (isoProbe.created.sandbox?.backend === 'docker' && process.platform !== 'darwin') {
+      try {
+        const left = execSync('docker ps -aq --filter name=^pit-term-', { encoding: 'utf8', timeout: 8000 }).trim()
+        assert('docker: no orphan pit-term-* containers after terminal close', left === '', left)
+      } catch { /* docker CLI not usable from this shell */ }
+    }
+    if (isoProbe.created.sandbox?.backend !== 'sandbox-exec') {
+      assert('isolated: shell starts in the primary root mount', out.includes(`PIT_PWD=/workspace/${primaryName}`), (out.match(/PIT_PWD=.*/) || [''])[0])
+    }
+    const outsideBlock = out.split('PIT_OUTSIDE_START').pop().split('PIT_OUTSIDE_END')[0]
+    assert('isolated: cannot read file outside workspace', !outsideBlock.includes(OUTSIDE_MARKER), outsideBlock.trim().slice(0, 200))
+
+    // ── (d) two workspace roots mounted under /workspace; renderer cwd is HOME ──
+    const twoRootProbe = await page.evaluate(async ({ cwd, secondName }) => {
+      const termId = 'smoke-two-roots'
+      const chunks = []
+      window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
+      const created = await window.api.terminalCreate(termId, cwd)
+      const command = "printf '\\nPIT_MOUNTS_START\\n'; ls -1 /workspace; printf '\\nPIT_MOUNTS_END\\nPIT_PWD='; pwd; printf '\\nPIT_SECOND_START\\n'; cat /workspace/" + secondName + "/second-root.txt 2>&1; printf '\\nPIT_SECOND_END\\nPIT_TWO_DONE\\n'\r"
+      await window.api.terminalWrite(termId, command)
+      const start = Date.now()
+      while (Date.now() - start < 25_000 && !chunks.join('').includes('PIT_TWO_DONE')) await new Promise((r) => setTimeout(r, 100))
+      await new Promise((r) => setTimeout(r, 300))
+      try { await window.api.terminalKill(termId) } catch {}
+      return { created, output: chunks.join('') }
+    }, { cwd: os.homedir(), secondName })
+    if (twoRootProbe.created.sandbox?.backend === 'sandbox-exec') {
+      console.log('SKIPPED  two-root mount probe: sandbox-exec has no /workspace mount.')
+    } else {
+      const twoRootOut = twoRootProbe.output
+      const mountsBlock = twoRootOut.split('PIT_MOUNTS_START').pop().split('PIT_MOUNTS_END')[0]
+      assert('two roots: both roots are mounted under /workspace', mountsBlock.includes(primaryName) && mountsBlock.includes(secondName), mountsBlock.trim())
+      assert('two roots: second root content is visible in the sandbox', twoRootOut.includes(SECOND_MARKER))
+      const pwdTail = twoRootOut.split('PIT_MOUNTS_END').pop()
+      const pwdMatch = pwdTail.match(/PIT_PWD=([^\s\u001b]*)/)
+      assert('two roots: cwd is the primary root mount', pwdMatch?.[1] === `/workspace/${primaryName}`, pwdMatch?.[0] || '')
+    }
+  }
+
+  // ── (e) missing Docker image path via test seam (no auto-pull) ──
+  const dockerUsable = autoInfo.detected.backend === 'docker' || autoInfo.available.includes('docker')
+  if (!dockerUsable) {
+    console.log(`SKIPPED  missing-image seam: Docker is not available on this machine (detected=${autoInfo.detected.backend}; available=[${autoInfo.available.join(', ')}]).`)
     return
   }
-  const isoProbe = await page.evaluate(async ({ workspace }) => {
-    const termId = 'smoke-isolated'
+  await page.evaluate(async () => {
+    const current = await window.api.loadSettings()
+    const saved = await window.api.saveSettings({ ...current, terminalSandbox: 'docker' })
+    if (saved && saved.error) throw new Error(saved.error)
+  })
+  await stopApp(launched)
+  const seamLaunch = await launchApp({ PIT_TERM_SANDBOX_TEST_SEAM: 'missing-docker-image' })
+  launched = seamLaunch.app
+  const seamProbe = await seamLaunch.page.evaluate(async ({ workspace }) => {
+    const termId = 'smoke-missing-image'
     const chunks = []
     window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
     const created = await window.api.terminalCreate(termId, workspace)
-    const command = "printf '\\nPIT_ENV_START\\n'; env; printf '\\nPIT_ENV_END\\n'; printf 'PIT_PWD='; pwd; printf '\\nPIT_OUTSIDE_START\\n'; cat /workspace/../outside-secret.txt 2>&1; cat ../outside-secret.txt 2>&1; printf '\\nPIT_OUTSIDE_END\\n'; printf '\\nPIT_DONE\\n'\r"
-    await window.api.terminalWrite(termId, command)
+    await window.api.terminalWrite(termId, 'echo PIT_MISSING_IMAGE_MARKER\r')
     const start = Date.now()
-    while (Date.now() - start < 25_000 && !chunks.join('').includes('PIT_DONE')) await new Promise((r) => setTimeout(r, 100))
+    while (Date.now() - start < 20_000 && !chunks.join('').includes('PIT_MISSING_IMAGE_MARKER')) await new Promise((r) => setTimeout(r, 100))
     await new Promise((r) => setTimeout(r, 300))
     try { await window.api.terminalKill(termId) } catch {}
     return { created, output: chunks.join('') }
   }, { workspace })
-  const out = isoProbe.output
-  assert('isolated: shell reachable', out.includes('PIT_DONE'), out.slice(-400))
-  const envBlock = out.split('PIT_ENV_START').pop().split('PIT_ENV_END')[0]
-  assert('isolated: env hides filtered secret value', !envBlock.includes(SECRET_VALUE))
-  assert('isolated: env has no filtered secret keys', !/^(PIT_SMOKE_OPENAI_API_KEY|.*(?:token|secret|password|api[_-]?key|credential).*)=/im.test(envBlock))
-  if (isoProbe.created.sandbox?.backend !== 'docker') {
-    // Docker CLI does not forward host env vars into the container; bwrap/WSL/sandbox-exec do.
-    assert('isolated: env keeps non-secret variables', envBlock.includes(`PIT_SMOKE_SAFE_VALUE=${SAFE_VALUE}`), 'PIT_SMOKE_SAFE_VALUE present')
-  }
-  if (isoProbe.created.sandbox?.backend === 'docker' && process.platform !== 'darwin') {
-    try {
-      const left = execSync('docker ps -aq --filter name=^pit-term-', { encoding: 'utf8', timeout: 8000 }).trim()
-      assert('docker: no orphan pit-term-* containers after terminal close', left === '', left)
-    } catch { /* docker CLI not usable from this shell */ }
-  }
-  assert('isolated: shell starts in /workspace', /PIT_PWD=\/workspace\b/.test(out), (out.match(/PIT_PWD=.*/) || [''])[0])
-  const outsideBlock = out.split('PIT_OUTSIDE_START').pop().split('PIT_OUTSIDE_END')[0]
-  assert('isolated: cannot read file outside workspace', !outsideBlock.includes(OUTSIDE_MARKER), outsideBlock.trim().slice(0, 200))
+  const seamSandbox = seamProbe.created.sandbox
+  assert('missing image: banner names the missing Docker image and pull command', seamSandbox?.banner === 'Not sandboxed: Docker image alpine:3.20 is not present (run: docker pull alpine:3.20)', JSON.stringify(seamSandbox))
+  assert('missing image: falls back to legacy shell (docker, not isolated)', seamSandbox?.requested === true && seamSandbox?.isolated === false && seamSandbox?.backend === 'docker', JSON.stringify(seamSandbox))
+  assert('missing image: legacy shell still works', seamProbe.output.includes('PIT_MISSING_IMAGE_MARKER'))
 }
 
 try {

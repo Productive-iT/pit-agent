@@ -137,14 +137,15 @@ describe('buildTerminalShellPlan (#96)', () => {
     const temp = tempDir('pit-term-tmp-')
     const plan = buildTerminalShellPlan({
       setting: 'auto', termId: 'term-1', workspace, tempDir: temp, network: false,
-      env: SECRET_ENV, detected: dockerDetected, platform: 'linux',
+      env: SECRET_ENV, detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux',
     })
+    const wsName = path.basename(workspace)
     expect(plan.command).toBe('docker')
     expect(plan.containerName).toBe('pit-term-term-1')
     expect(plan.args).toEqual([
       'run', '-it', '--rm', '--pull', 'never', '--name', 'pit-term-term-1', '--init',
       '--network', 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
-      '-v', `${workspace}:/workspace`, '-v', `${temp}:/tmp`, '-w', '/workspace', 'alpine:3.20', 'sh',
+      '-v', `${workspace}:/workspace/${wsName}`, '-v', `${temp}:/tmp`, '-w', `/workspace/${wsName}`, 'alpine:3.20', 'sh',
     ])
     expect(plan.args).not.toContain('--privileged')
     expect(plan.args.join(' ')).not.toContain('docker.sock')
@@ -166,10 +167,10 @@ describe('buildTerminalShellPlan (#96)', () => {
     expect(offline.command).toBe('bwrap')
     expect(offline.args).toEqual([
       '--die-with-parent', '--unshare-all', '--new-session',
-      '--ro-bind', '/usr', '/usr', '--ro-bind', '/bin', '/bin', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64',
+      '--ro-bind', '/usr', '/usr', '--ro-bind-try', '/bin', '/bin', '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
       '--proc', '/proc', '--dev', '/dev',
-      '--bind', workspace, '/workspace', '--bind', temp, '/tmp',
-      '--unshare-net', '--chdir', '/workspace', '--', 'sh',
+      '--bind', workspace, `/workspace/${path.basename(workspace)}`, '--bind', temp, '/tmp',
+      '--unshare-net', '--chdir', `/workspace/${path.basename(workspace)}`, '--', 'sh',
     ])
     expect(offline.args.join(' ')).not.toContain('/home/tester')
     const online = buildTerminalShellPlan({ setting: 'auto', termId: 'term-2', workspace, tempDir: temp, network: true, env: SECRET_ENV, detected: bwrapDetected, platform: 'linux' })
@@ -194,7 +195,8 @@ describe('buildTerminalShellPlan (#96)', () => {
     } else {
       expect(wsl.args[bindIndex + 1]).toBe(workspace)
     }
-    expect(wsl.args[bindIndex + 2]).toBe('/workspace')
+    expect(wsl.args[bindIndex + 2]).toBe(`/workspace/${path.basename(workspace)}`)
+    expect(wsl.args[wsl.args.indexOf('--chdir') + 1]).toBe(`/workspace/${path.basename(workspace)}`)
     expect(wslPathForTest(wslWs)).toMatch(/^\/mnt\/d\/work\/repo$/)
     expect(wsl.args).toContain('--unshare-net')
     expect(wsl.isolated).toBe(true)
@@ -222,7 +224,7 @@ describe('buildTerminalShellPlan (#96)', () => {
     expect(none.isolated).toBe(false)
     expect(none.banner).toBe('Not sandboxed: no OS isolation backend is detected')
 
-    const requested = buildTerminalShellPlan({ setting: 'docker', termId: 'term-7', workspace: '/work', shellCwd: '/work', detected: noneDetected, platform: 'linux' })
+    const requested = buildTerminalShellPlan({ setting: 'docker', termId: 'term-7', workspace: '/work', shellCwd: '/work', detected: noneDetected, probes: { docker: () => ({ backend: 'docker', available: false, isolated: false, guarantee: 'down' }) }, platform: 'linux' })
     expect(requested.isolated).toBe(false)
     expect(requested.backend).toBe('docker')
     expect(requested.banner).toBe('Not sandboxed: requested backend docker is not available')
@@ -236,6 +238,108 @@ describe('buildTerminalShellPlan (#96)', () => {
   it('sanitizes terminal container names', () => {
     expect(terminalContainerName('term-1')).toBe('pit-term-term-1')
     expect(terminalContainerName('a b/c')).toBe('pit-term-a-b-c')
+  })
+
+  it('mounts only the active workspace roots: two roots, deduped names, primary cwd, no home or renderer cwd', () => {
+    const parent = tempDir('pit-term-roots-')
+    const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
+    const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
+    const temp = tempDir('pit-term-tmp-')
+    const plan = buildTerminalShellPlan({
+      setting: 'auto', termId: 'term-two',
+      roots: [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }],
+      tempDir: temp, network: false, env: SECRET_ENV, shellCwd: '/home/tester',
+      detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux',
+    })
+    expect(plan.command).toBe('docker')
+    expect(plan.args).toEqual([
+      'run', '-it', '--rm', '--pull', 'never', '--name', 'pit-term-term-two', '--init',
+      '--network', 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
+      '-v', `${alpha}:/workspace/alpha`, '-v', `${beta}:/workspace/beta`, '-v', `${temp}:/tmp`,
+      '-w', '/workspace/alpha', 'alpine:3.20', 'sh',
+    ])
+    expect(plan.args).not.toContain('--privileged')
+    expect(plan.args.join(' ')).not.toContain('docker.sock')
+    expect(plan.args.join(' ')).not.toContain('/home/tester')
+    expect(plan.cwd).toBe(alpha)
+    expect(plan.isolated).toBe(true)
+
+    const dup = buildTerminalShellPlan({
+      setting: 'auto', termId: 'term-dup',
+      roots: [{ path: alpha, name: 'same' }, { path: beta, name: 'same' }],
+      tempDir: temp, network: false, env: SECRET_ENV,
+      detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux',
+    })
+    expect(dup.args).toEqual(expect.arrayContaining(['-v', `${alpha}:/workspace/same`, '-v', `${beta}:/workspace/same-2`, '-w', '/workspace/same']))
+
+    const twoRoots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
+    const bwrap = buildTerminalShellPlan({ setting: 'auto', termId: 'term-bw', roots: twoRoots, tempDir: temp, network: false, env: SECRET_ENV, detected: bwrapDetected, platform: 'linux' })
+    expect(bwrap.args).toEqual(expect.arrayContaining(['--bind', alpha, '/workspace/alpha', '--bind', beta, '/workspace/beta']))
+    expect(bwrap.args[bwrap.args.indexOf('--chdir') + 1]).toBe('/workspace/alpha')
+    const wsl = buildTerminalShellPlan({ setting: 'auto', termId: 'term-wsl', roots: twoRoots, tempDir: temp, network: false, env: SECRET_ENV, detected: wslDetected, platform: 'win32' })
+    expect(wsl.args).toEqual(expect.arrayContaining(['--bind', wslPathForTest(alpha), '/workspace/alpha', '--bind', wslPathForTest(beta), '/workspace/beta']))
+    expect(wsl.args[wsl.args.indexOf('--chdir') + 1]).toBe('/workspace/alpha')
+    const mac = buildTerminalShellPlan({ setting: 'auto', termId: 'term-mac', roots: twoRoots, tempDir: temp, network: false, env: SECRET_ENV, detected: macDetected, platform: 'darwin' })
+    expect(mac.args[1]).toContain(`(subpath ${JSON.stringify(alpha)})`)
+    expect(mac.args[1]).toContain(`(subpath ${JSON.stringify(beta)})`)
+    expect(mac.args[1]).not.toContain('/home/tester')
+  })
+
+  it('no workspace roots: legacy shell with the "no workspace folder is open" banner and no mounts', () => {
+    const empty = buildTerminalShellPlan({ setting: 'auto', termId: 'term-none', roots: [], shellCwd: '/home/tester', env: SECRET_ENV, detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux' })
+    expect(empty.command).toBe('bash')
+    expect(empty.args).toEqual([])
+    expect(empty.isolated).toBe(false)
+    expect(empty.banner).toBe('Not sandboxed: no workspace folder is open')
+    expect(empty.cwd).toBe('/home/tester')
+
+    // Defensive check: home and drive/filesystem roots are rejected even if passed.
+    const home = buildTerminalShellPlan({ setting: 'auto', termId: 'term-home', roots: [os.homedir()], shellCwd: '/home/tester', env: SECRET_ENV, detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux' })
+    expect(home.isolated).toBe(false)
+    expect(home.banner).toBe('Not sandboxed: no workspace folder is open')
+    expect(home.args).toEqual([])
+    const driveRoot = path.parse(process.cwd()).root
+    const drive = buildTerminalShellPlan({ setting: 'auto', termId: 'term-drive', roots: [driveRoot], shellCwd: '/home/tester', env: SECRET_ENV, detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux' })
+    expect(drive.isolated).toBe(false)
+    expect(drive.banner).toBe('Not sandboxed: no workspace folder is open')
+  })
+
+  it('explicit backends check their own availability and never swap silently', () => {
+    const workspace = tempDir('pit-term-ws-')
+    const temp = tempDir('pit-term-tmp-')
+    const explicitDocker = buildTerminalShellPlan({
+      setting: 'docker', termId: 'term-exp', workspace, tempDir: temp, network: false, env: SECRET_ENV,
+      detected: wslDetected, probes: { docker: () => dockerDetected, dockerImage: () => true }, platform: 'win32',
+    })
+    expect(explicitDocker.backend).toBe('docker')
+    expect(explicitDocker.command).toBe('docker')
+    expect(explicitDocker.isolated).toBe(true)
+    expect(explicitDocker.banner).toBeUndefined()
+
+    const down = buildTerminalShellPlan({
+      setting: 'docker', termId: 'term-down', workspace, tempDir: temp, network: false, env: SECRET_ENV,
+      detected: dockerDetected, probes: { docker: () => ({ backend: 'docker', available: false, isolated: false, guarantee: 'down' }) }, platform: 'linux',
+    })
+    expect(down.command).toBe('bash')
+    expect(down.args).toEqual([])
+    expect(down.isolated).toBe(false)
+    expect(down.backend).toBe('docker')
+    expect(down.banner).toBe('Not sandboxed: requested backend docker is not available')
+  })
+
+  it('missing Docker image runs the legacy shell with the pull banner and never auto-pulls', () => {
+    const workspace = tempDir('pit-term-ws-')
+    const temp = tempDir('pit-term-tmp-')
+    const plan = buildTerminalShellPlan({
+      setting: 'auto', termId: 'term-img', workspace, tempDir: temp, network: false, env: SECRET_ENV,
+      detected: dockerDetected, probes: { dockerImage: () => false }, platform: 'linux',
+    })
+    expect(plan.command).toBe('bash')
+    expect(plan.args).toEqual([])
+    expect(plan.isolated).toBe(false)
+    expect(plan.backend).toBe('docker')
+    expect(plan.containerName).toBeUndefined()
+    expect(plan.banner).toBe('Not sandboxed: Docker image alpine:3.20 is not present (run: docker pull alpine:3.20)')
   })
 })
 
@@ -259,7 +363,7 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
   })
 
   it('keeps the default spawn byte-for-byte unchanged when the setting is off', async () => {
-    registerTerminalHandlers(() => [], () => 'C:\\work')
+    registerTerminalHandlers(() => [], () => ['C:\\work'])
     const create = mocks.handlers.get('terminal:create')!
     const result = await create(null, 'term-1', 'C:\\work')
     expect(result).toEqual({ success: true, sandbox: { requested: false, isolated: false, backend: 'none' } })
@@ -275,7 +379,7 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
 
   it('still applies the env filter to the unsandboxed shell when that setting is on', async () => {
     mocks.settings = { terminalSandbox: 'off', terminalFilterEnv: true }
-    registerTerminalHandlers(() => [], () => 'C:\\work')
+    registerTerminalHandlers(() => [], () => ['C:\\work'])
     const create = mocks.handlers.get('terminal:create')!
     await create(null, 'term-1', 'C:\\work')
     const callEnv = mocks.spawn.mock.calls[0][2].env
@@ -286,7 +390,7 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
   it('auto with a detected isolated backend uses the sandbox argv, filters env, removes stale containers, and cleans up on kill and exit', async () => {
     const workspace = tempDir('pit-term-ws-')
     mocks.settings = { terminalSandbox: 'auto', terminalFilterEnv: false }
-    registerTerminalHandlers(() => [], () => workspace)
+    registerTerminalHandlers(() => [], () => [workspace], () => workspace)
     const create = mocks.handlers.get('terminal:create')!
     const created = await create(null, 'term-1', workspace)
     expect(created.sandbox).toEqual({ requested: true, isolated: true, backend: 'docker' })
@@ -295,7 +399,7 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
     expect(command).toBe('docker')
     expect(args).toContain('-it')
     expect(args).toContain('--rm')
-    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:/workspace`, '--name', 'pit-term-term-1']))
+    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:/workspace/${path.basename(workspace)}`, '--name', 'pit-term-term-1']))
     expect(options.cwd).toBe(workspace)
     expect(options.env).not.toBe(process.env)
     // Stale container with the same name is removed before start, then docker run.
@@ -322,7 +426,7 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
     mocks.spawnSync.mockImplementation(() => ({ status: 1, stdout: '' }))
     resetTerminalSandboxDetectionCache()
     mocks.settings = { terminalSandbox: 'auto', terminalFilterEnv: false }
-    registerTerminalHandlers(() => [], () => workspace)
+    registerTerminalHandlers(() => [], () => [workspace], () => workspace)
     const create = mocks.handlers.get('terminal:create')!
     const result = await create(null, 'term-1', workspace)
     expect(result.success).toBe(true)
@@ -335,6 +439,65 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
     const info = await mocks.handlers.get('terminalSandbox:info')!(null)
     expect(info.detected.backend).toBe(result.sandbox.backend)
     expect(info.setting).toBe('auto')
+  })
+
+  it('no workspace roots: legacy shell with banner; renderer cwd is never mounted', async () => {
+    mocks.settings = { terminalSandbox: 'auto', terminalFilterEnv: false }
+    registerTerminalHandlers(() => [], () => [], () => null)
+    const create = mocks.handlers.get('terminal:create')!
+    const result = await create(null, 'term-1', os.homedir())
+    expect(result.success).toBe(true)
+    expect(result.sandbox).toEqual({
+      requested: true, isolated: false, backend: 'docker',
+      banner: 'Not sandboxed: no workspace folder is open',
+    })
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      process.platform === 'win32' ? 'powershell.exe' : 'bash', [],
+      expect.objectContaining({ cwd: os.homedir() }),
+    )
+  })
+
+  it('renderer cwd at HOME with workspace open: only the workspace root is mounted', async () => {
+    const workspace = tempDir('pit-term-ws-')
+    mocks.settings = { terminalSandbox: 'auto', terminalFilterEnv: false }
+    registerTerminalHandlers(() => [], () => [{ path: workspace, name: 'repo' }], () => workspace)
+    const create = mocks.handlers.get('terminal:create')!
+    const result = await create(null, 'term-1', os.homedir())
+    expect(result.sandbox.isolated).toBe(true)
+    const [, args] = mocks.spawn.mock.calls[0]
+    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:/workspace/repo`, '-w', '/workspace/repo']))
+    const volumes = args.flatMap((value: string, index: number) => (index > 0 && args[index - 1] === '-v' ? [value] : []))
+    expect(volumes).toHaveLength(2)
+    expect(volumes[0]).toBe(`${workspace}:/workspace/repo`)
+    expect(volumes.some((volume: string) => volume.startsWith(`${os.homedir()}:`))).toBe(false)
+    expect(args).not.toContain(os.homedir())
+    expect(args.join(' ')).not.toContain('--privileged')
+    expect(args.join(' ')).not.toContain('docker.sock')
+  })
+
+  it('missing Docker image: banner and legacy shell, no image pull', async () => {
+    const workspace = tempDir('pit-term-ws-')
+    mocks.spawnSync.mockImplementation((cmd: string, args: string[] = []) => {
+      if ((cmd === 'where.exe' || cmd === 'which') && args[0] === 'docker') return { status: 0, stdout: 'docker\n' }
+      if (cmd === 'docker' && args[0] === 'info') return { status: 0, stdout: '27.0\n' }
+      if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') return { status: 1, stdout: '' }
+      if (cmd === 'docker' && args[0] === 'ps') return { status: 0, stdout: '' }
+      return { status: 1, stdout: '' }
+    })
+    resetTerminalSandboxDetectionCache()
+    mocks.settings = { terminalSandbox: 'auto', terminalFilterEnv: false }
+    registerTerminalHandlers(() => [], () => [workspace], () => workspace)
+    const create = mocks.handlers.get('terminal:create')!
+    const result = await create(null, 'term-1', workspace)
+    expect(result.sandbox).toEqual({
+      requested: true, isolated: false, backend: 'docker',
+      banner: 'Not sandboxed: Docker image alpine:3.20 is not present (run: docker pull alpine:3.20)',
+    })
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      process.platform === 'win32' ? 'powershell.exe' : 'bash', [],
+      expect.objectContaining({ cwd: workspace }),
+    )
+    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && Array.isArray(argv) && argv.includes('pull'))).toBe(false)
   })
 })
 

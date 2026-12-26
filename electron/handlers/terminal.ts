@@ -21,6 +21,7 @@ import {
   filterTerminalEnv,
   normalizeTerminalSandboxSetting,
   removeTerminalContainer,
+  type TerminalSandboxRootInput,
 } from '../terminalSandbox'
 import { loadRuntimeSettings } from './settings'
 
@@ -40,7 +41,8 @@ export function resolveTerminalSpawnEnv(
 
 export function registerTerminalHandlers(
   getWindows: () => BrowserWindow[],
-  getWorkspacePath: () => string | null | undefined = () => null,
+  getWorkspaceRoots: () => ReadonlyArray<TerminalSandboxRootInput> | null | undefined = () => [],
+  getPrimaryRootPath: () => string | null | undefined = () => null,
 ) {
   const send = (channel: string, ...args: unknown[]) => {
     for (const window of getWindows()) if (!window.isDestroyed()) window.webContents.send(channel, ...args)
@@ -59,10 +61,13 @@ export function registerTerminalHandlers(
   ipcMain.handle('terminal:create', async (_event, termId: string, cwd: string) => {
     try {
       const settings = await loadRuntimeSettings()
+      const roots: TerminalSandboxRootInput[] = (getWorkspaceRoots() || []).map((root) =>
+        typeof root === 'string' ? root : { path: root?.path, name: root?.name })
       const plan = buildTerminalShellPlan({
         setting: normalizeTerminalSandboxSetting(settings.terminalSandbox),
         termId,
-        workspace: getWorkspacePath() || cwd,
+        roots,
+        primaryRootPath: getPrimaryRootPath() || undefined,
         tempDir: defaultSandboxTemp(),
         network: false,
         shellCwd: cwd,

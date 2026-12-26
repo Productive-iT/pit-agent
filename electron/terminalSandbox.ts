@@ -8,20 +8,42 @@ export type TerminalSandboxBackend = 'windows-job-object' | 'docker' | 'wsl-bwra
 export type TerminalSandboxPolicy = { workspace: string; tempDir: string; network: boolean; mode: TerminalSandboxMode; containerName?: string }
 export type SandboxDetection = { backend: TerminalSandboxBackend; available: boolean; isolated: boolean; guarantee: string; distro?: string }
 export type PreparedSandbox = { command: string; cwd: string; env: NodeJS.ProcessEnv; backend: SandboxDetection; isolated: boolean; guardLabel: 'best-effort' | 'os-isolated'; containerName?: string }
+export type TerminalSandboxRootInput = { path?: string; name?: string } | string
+export type TerminalSandboxProbes = {
+  docker?: () => SandboxDetection
+  'wsl-bwrap'?: () => SandboxDetection
+  bubblewrap?: () => SandboxDetection
+  'sandbox-exec'?: () => SandboxDetection
+  dockerImage?: () => boolean
+}
+export const TERMINAL_SANDBOX_DOCKER_IMAGE = 'alpine:3.20'
 
 function commandExists(command: string): boolean {
   try { return spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [command], { stdio: 'ignore' }).status === 0 } catch { return false }
 }
-export function dockerImageAvailable(image = 'alpine:3.20'): boolean {
+export function dockerImageAvailable(image = TERMINAL_SANDBOX_DOCKER_IMAGE): boolean {
   if (!commandExists('docker')) return false
   try { return spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore', timeout: 1500 }).status === 0 } catch { return false }
 }
+const TERMINAL_SANDBOX_IMAGE_TTL_MS = 60_000
+let dockerImageCache: { at: number; image: string; value: boolean } | null = null
+
+/** Cached `docker image inspect` probe with a bounded timeout. Never pulls the image. */
+export function dockerImageProbeCached(image = TERMINAL_SANDBOX_DOCKER_IMAGE, options: { refresh?: boolean; ttlMs?: number } = {}): boolean {
+  // Test seam for the smoke script: simulates a missing local image without touching Docker.
+  if (process.env.PIT_TERM_SANDBOX_TEST_SEAM === 'missing-docker-image') return false
+  const now = Date.now()
+  const ttl = options.ttlMs ?? TERMINAL_SANDBOX_IMAGE_TTL_MS
+  if (!options.refresh && dockerImageCache && dockerImageCache.image === image && now - dockerImageCache.at < ttl) return dockerImageCache.value
+  let value = false
+  try { value = dockerImageAvailable(image) } catch { value = false }
+  dockerImageCache = { at: Date.now(), image, value }
+  return value
+}
+/** Docker daemon probe only; the local image is checked separately before any container spawn. */
 function dockerAvailable(): boolean {
   if (!commandExists('docker')) return false
-  try {
-    if (spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { stdio: 'ignore', timeout: 1500 }).status !== 0) return false
-    return dockerImageAvailable()
-  } catch { return false }
+  try { return spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { stdio: 'ignore', timeout: 1500 }).status === 0 } catch { return false }
 }
 function wslBwrapDistro(): string | undefined {
   try {
@@ -91,7 +113,7 @@ function wslPath(value: string): string {
   return normalized[0] && normalized[1] === ':' ? `/mnt/${normalized[0].toLowerCase()}${normalized.slice(2)}` : normalized
 }
 function buildBwrap(policy: TerminalSandboxPolicy, command: string): string {
-  const binds = ['--ro-bind /usr /usr', '--ro-bind /bin /bin', '--ro-bind /lib /lib', '--ro-bind /lib64 /lib64', '--proc /proc', '--dev /dev', `--bind ${shellQuote(policy.workspace)} /workspace`, `--bind ${shellQuote(policy.tempDir)} /tmp`]
+  const binds = ['--ro-bind /usr /usr', '--ro-bind-try /bin /bin', '--ro-bind /lib /lib', '--ro-bind-try /lib64 /lib64', '--proc /proc', '--dev /dev', `--bind ${shellQuote(policy.workspace)} /workspace`, `--bind ${shellQuote(policy.tempDir)} /tmp`]
   if (policy.network) binds.push('--share-net', '--ro-bind /etc/resolv.conf /etc/resolv.conf')
   else binds.push('--unshare-net')
   return `bwrap --die-with-parent --unshare-all --new-session ${binds.join(' ')} --chdir /workspace -- sh -lc ${shellQuote(command)}`
@@ -116,6 +138,8 @@ export function prepareSandbox(policy: TerminalSandboxPolicy, command: string, d
   if (policy.network === false && blockedNetworkCommand(command)) return { error: 'Network access is disabled for this terminal task.' }
   const workspace = path.resolve(policy.workspace)
   const tempDir = path.resolve(policy.tempDir)
+  // Defensive check: a home folder or drive/filesystem root is never a sandbox mount.
+  if (isUnsafeSandboxRoot(workspace, process.env)) return { error: 'Sandbox workspace is unavailable.' }
   if (!fs.existsSync(workspace)) return { error: 'Sandbox workspace is unavailable.' }
   if (!fs.existsSync(tempDir)) { try { fs.mkdirSync(tempDir, { recursive: true }) } catch { return { error: 'Sandbox temporary directory is unavailable.' } } }
   // Best-effort redirect/path guard. Isolated backends remount the workspace at /workspace
@@ -163,6 +187,7 @@ export function detectTerminalSandboxCached(options: { refresh?: boolean; ttlMs?
 
 export function resetTerminalSandboxDetectionCache(): void {
   detectionCache = null
+  dockerImageCache = null
 }
 
 /** Every backend this machine can use for the integrated terminal (for the settings page). */
@@ -205,7 +230,12 @@ export type TerminalShellPlan = {
 export type TerminalShellPlanInput = {
   setting: TerminalSandboxSetting
   termId: string
+  /** Legacy single workspace path; used only when `roots` is not supplied. */
   workspace?: string | null
+  /** Active workspace roots from main-process state; each is mounted at /workspace/<safeRootName>. */
+  roots?: TerminalSandboxRootInput[] | null
+  /** Primary root path; its mount is the sandbox working directory. */
+  primaryRootPath?: string | null
   tempDir?: string
   network?: boolean
   /** Legacy interactive cwd (used when the shell is not sandboxed). */
@@ -215,12 +245,43 @@ export type TerminalShellPlanInput = {
   platform?: NodeJS.Platform
   /** Test seam: skip live detection and use this backend result. */
   detected?: SandboxDetection
+  /** Test seam: override backend and Docker image probes. */
+  probes?: TerminalSandboxProbes
 }
 
-/** Explicit backend setting or auto; an unavailable explicit backend is never silently replaced. */
+/** Probe one explicit backend directly; never compare it with the auto-detected backend. */
+export function probeTerminalSandboxBackend(
+  backend: TerminalSandboxBackend,
+  probes?: TerminalSandboxProbes,
+): SandboxDetection {
+  const custom = probes ? (probes[backend as keyof TerminalSandboxProbes] as (() => SandboxDetection) | undefined) : undefined
+  if (typeof custom === 'function') return custom()
+  const unavailable = (guarantee: string): SandboxDetection => ({ backend, available: false, isolated: false, guarantee })
+  if (backend === 'docker') {
+    if (!dockerAvailable()) return unavailable('Docker is not available.')
+    return { backend: 'docker', available: true, isolated: true, guarantee: 'Docker container isolation with workspace bind mounts, non-root user, CPU/memory limits, and network policy.' }
+  }
+  if (backend === 'wsl-bwrap') {
+    const distro = wslBwrapDistro()
+    if (!distro) return unavailable('WSL with bubblewrap is not available.')
+    return { backend: 'wsl-bwrap', available: true, isolated: true, distro, guarantee: 'WSL2 bubblewrap isolation with workspace/temp bind mounts and network namespace policy.' }
+  }
+  if (backend === 'bubblewrap') {
+    if (!commandExists('bwrap')) return unavailable('bubblewrap (bwrap) is not installed.')
+    return { backend: 'bubblewrap', available: true, isolated: true, guarantee: 'Bubblewrap OS isolation with all namespaces unshared and workspace/temp bind mounts.' }
+  }
+  if (backend === 'sandbox-exec') {
+    if (!commandExists('sandbox-exec')) return unavailable('sandbox-exec is not available.')
+    return { backend: 'sandbox-exec', available: true, isolated: true, guarantee: 'Deny-by-default macOS profile with workspace/temp writes and policy-controlled network.' }
+  }
+  return unavailable('No OS isolation backend detected.')
+}
+
+/** Explicit backend setting or auto; an explicit backend checks its own availability and is never silently replaced. */
 export function selectTerminalSandboxBackend(
   setting: TerminalSandboxSetting,
   detected: SandboxDetection,
+  probes?: TerminalSandboxProbes,
 ): { backend: SandboxDetection; reason?: string } {
   if (setting === 'auto') return { backend: detected }
   const wanted: Partial<Record<TerminalSandboxSetting, TerminalSandboxBackend>> = {
@@ -231,7 +292,8 @@ export function selectTerminalSandboxBackend(
   }
   const backend = wanted[setting]
   if (!backend) return { backend: detected }
-  if (detected.backend === backend && detected.available && detected.isolated) return { backend: detected }
+  const probed = probeTerminalSandboxBackend(backend, probes)
+  if (probed.available && probed.isolated) return { backend: probed }
   return {
     backend: { backend, available: false, isolated: false, guarantee: `Requested backend ${setting} is not available.` },
     reason: `requested backend ${setting} is not available`,
@@ -244,27 +306,108 @@ function unsandboxedReason(backend: SandboxDetection): string {
   return `${backend.backend} is not available`
 }
 
-function bwrapInteractiveArgs(workspace: string, tempDir: string, network: boolean): string[] {
+type SandboxMount = { path: string; name: string; mount: string }
+
+function samePathKey(a: string, b: string): boolean {
+  const left = path.resolve(a).replace(/[\\/]+$/, '')
+  const right = path.resolve(b).replace(/[\\/]+$/, '')
+  return process.platform === 'win32' || process.platform === 'darwin' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+/** True for a drive/filesystem root or the user's home folder: never a sandbox mount. */
+function isUnsafeSandboxRoot(rootPath: string, env: NodeJS.ProcessEnv): boolean {
+  const resolved = path.resolve(rootPath)
+  if (path.dirname(resolved) === resolved) return true
+  if (/^[A-Za-z]:[\\/]?$/.test(rootPath.trim())) return true
+  if (resolved === '/' || resolved === '\\') return true
+  const homes = [os.homedir(), env.HOME, env.USERPROFILE, process.env.HOME, process.env.USERPROFILE]
+  for (const home of homes) {
+    if (typeof home === 'string' && home.trim() && samePathKey(resolved, home)) return true
+  }
+  return false
+}
+
+function safeSandboxRootName(raw: string | undefined, rootPath: string): string {
+  const base = String(raw || '').trim() || path.basename(path.resolve(rootPath))
+  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '').replace(/[-.]+$/, '').slice(0, 64)
+  return cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : 'root'
+}
+
+/** Only active workspace roots from main-process state become mounts; renderer cwd is never used. */
+function resolveSandboxRoots(
+  input: TerminalShellPlanInput,
+  env: NodeJS.ProcessEnv,
+): { mounts: SandboxMount[]; reason?: 'none' | 'unavailable' } {
+  const rawList: TerminalSandboxRootInput[] = Array.isArray(input.roots) && input.roots.length
+    ? input.roots
+    : (typeof input.workspace === 'string' && input.workspace.trim() ? [input.workspace] : [])
+  if (!rawList.length) return { mounts: [], reason: 'none' }
+  const entries: Array<{ path: string; name?: string }> = []
+  for (const item of rawList) {
+    const rawPath = typeof item === 'string' ? item : item?.path
+    if (typeof rawPath !== 'string' || !rawPath.trim()) continue
+    const resolved = path.resolve(rawPath.trim())
+    if (isUnsafeSandboxRoot(resolved, env)) continue
+    entries.push({ path: resolved, name: typeof item === 'string' ? undefined : item?.name })
+  }
+  if (!entries.length) return { mounts: [], reason: 'none' }
+  const primaryRaw = typeof input.primaryRootPath === 'string' && input.primaryRootPath.trim() ? path.resolve(input.primaryRootPath.trim()) : null
+  if (primaryRaw) {
+    const index = entries.findIndex((entry) => samePathKey(entry.path, primaryRaw))
+    if (index > 0) entries.unshift(...entries.splice(index, 1))
+  }
+  const used = new Set<string>()
+  const mounts: SandboxMount[] = []
+  for (const entry of entries) {
+    let stat: fs.Stats | null = null
+    try { stat = fs.statSync(entry.path) } catch { stat = null }
+    if (!stat?.isDirectory()) continue
+    let name = safeSandboxRootName(entry.name, entry.path)
+    if (used.has(name.toLowerCase())) {
+      let suffix = 2
+      while (used.has(`${name.toLowerCase()}-${suffix}`)) suffix++
+      name = `${name}-${suffix}`
+    }
+    used.add(name.toLowerCase())
+    mounts.push({ path: entry.path, name, mount: `/workspace/${name}` })
+  }
+  if (!mounts.length) return { mounts: [], reason: 'unavailable' }
+  return { mounts }
+}
+
+function bwrapInteractiveArgs(roots: SandboxMount[], tempDir: string, network: boolean): string[] {
   const args = [
     '--die-with-parent', '--unshare-all', '--new-session',
-    '--ro-bind', '/usr', '/usr', '--ro-bind', '/bin', '/bin', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64',
+    '--ro-bind', '/usr', '/usr', '--ro-bind-try', '/bin', '/bin', '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
     '--proc', '/proc', '--dev', '/dev',
-    '--bind', workspace, '/workspace', '--bind', tempDir, '/tmp',
+    ...roots.flatMap((root) => ['--bind', root.path, root.mount]),
+    '--bind', tempDir, '/tmp',
   ]
   if (network) args.push('--share-net', '--ro-bind', '/etc/resolv.conf', '/etc/resolv.conf')
   else args.push('--unshare-net')
-  args.push('--chdir', '/workspace', '--', 'sh')
+  args.push('--chdir', roots[0].mount, '--', 'sh')
   return args
 }
 
-function macInteractiveProfile(workspace: string, tempDir: string, network: boolean): string {
-  return `(version 1) (deny default) (allow process*) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/lib") (subpath "/System")) (allow file-write* (subpath ${JSON.stringify(workspace)}) (subpath ${JSON.stringify(tempDir)})) ${network ? '(allow network*)' : '(deny network*)'}`
+function macInteractiveProfile(roots: SandboxMount[], tempDir: string, network: boolean): string {
+  const writes = [...roots.map((root) => `(subpath ${JSON.stringify(root.path)})`), `(subpath ${JSON.stringify(tempDir)})`].join(' ')
+  return `(version 1) (deny default) (allow process*) (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/lib") (subpath "/System")) (allow file-write* ${writes}) ${network ? '(allow network*)' : '(deny network*)'}`
+}
+
+function dockerInteractiveArgs(roots: SandboxMount[], tempDir: string, network: boolean, name: string): string[] {
+  return [
+    'run', '-it', '--rm', '--pull', 'never', '--name', name, '--init',
+    '--network', network ? 'bridge' : 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
+    ...roots.flatMap((root) => ['-v', `${root.path}:${root.mount}`]),
+    '-v', `${tempDir}:/tmp`, '-w', roots[0].mount, TERMINAL_SANDBOX_DOCKER_IMAGE, 'sh',
+  ]
 }
 
 /**
  * Build the PTY command for the integrated terminal (#96). Setting 'off' returns the exact
  * legacy spawn (shell path, no args, same env reference when filtering is off). Any requested
  * sandbox that cannot isolate falls back to the normal shell with an explicit banner.
+ * Only active workspace roots from main-process state are mounted, each at /workspace/<name>.
  */
 export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalShellPlan {
   const env = input.env || process.env
@@ -284,41 +427,40 @@ export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalS
   if (setting === 'off') return legacy(false, 'none')
 
   const detected = input.detected || detectTerminalSandboxCached()
-  const selected = selectTerminalSandboxBackend(setting, detected)
+  const selected = selectTerminalSandboxBackend(setting, detected, input.probes)
   const backend = selected.backend
   if (!backend.available || !backend.isolated) return legacy(true, backend.backend, `Not sandboxed: ${selected.reason || unsandboxedReason(backend)}`)
 
-  const workspaceRaw = typeof input.workspace === 'string' ? input.workspace.trim() : ''
-  if (!workspaceRaw) return legacy(true, backend.backend, 'Not sandboxed: no workspace folder is open')
-  const workspace = path.resolve(workspaceRaw)
-  if (!fs.existsSync(workspace)) return legacy(true, backend.backend, 'Not sandboxed: the workspace folder is unavailable')
+  const resolved = resolveSandboxRoots(input, env)
+  if (!resolved.mounts.length) {
+    return legacy(true, backend.backend, resolved.reason === 'none'
+      ? 'Not sandboxed: no workspace folder is open'
+      : 'Not sandboxed: the workspace folder is unavailable')
+  }
+  const roots = resolved.mounts
+  if (backend.backend === 'docker') {
+    const imageReady = input.probes?.dockerImage ? input.probes.dockerImage() : dockerImageProbeCached(TERMINAL_SANDBOX_DOCKER_IMAGE)
+    if (!imageReady) return legacy(true, 'docker', `Not sandboxed: Docker image ${TERMINAL_SANDBOX_DOCKER_IMAGE} is not present (run: docker pull ${TERMINAL_SANDBOX_DOCKER_IMAGE})`)
+  }
   const tempDir = path.resolve(input.tempDir || defaultSandboxTemp())
   if (!fs.existsSync(tempDir)) {
     try { fs.mkdirSync(tempDir, { recursive: true }) } catch { return legacy(true, backend.backend, 'Not sandboxed: the temporary folder is unavailable') }
   }
   const network = input.network === true
-  const base = { cwd: workspace, env: filterTerminalEnv(env), backend: backend.backend, isolated: true, sandboxRequested: true }
+  const base = { cwd: roots[0].path, env: filterTerminalEnv(env), backend: backend.backend, isolated: true, sandboxRequested: true }
   if (backend.backend === 'docker') {
     const name = terminalContainerName(input.termId)
-    return {
-      ...base,
-      command: 'docker',
-      containerName: name,
-      args: [
-        'run', '-it', '--rm', '--pull', 'never', '--name', name, '--init',
-        '--network', network ? 'bridge' : 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
-        '-v', `${workspace}:/workspace`, '-v', `${tempDir}:/tmp`, '-w', '/workspace', 'alpine:3.20', 'sh',
-      ],
-    }
+    return { ...base, command: 'docker', containerName: name, args: dockerInteractiveArgs(roots, tempDir, network, name) }
   }
   if (backend.backend === 'bubblewrap') {
-    return { ...base, command: 'bwrap', args: bwrapInteractiveArgs(workspace, tempDir, network) }
+    return { ...base, command: 'bwrap', args: bwrapInteractiveArgs(roots, tempDir, network) }
   }
   if (backend.backend === 'wsl-bwrap' && backend.distro) {
-    return { ...base, command: 'wsl.exe', args: ['-d', backend.distro, '--', 'bwrap', ...bwrapInteractiveArgs(wslPath(workspace), wslPath(tempDir), network)] }
+    const wslRoots = roots.map((root) => ({ ...root, path: wslPath(root.path) }))
+    return { ...base, command: 'wsl.exe', args: ['-d', backend.distro, '--', 'bwrap', ...bwrapInteractiveArgs(wslRoots, wslPath(tempDir), network)] }
   }
   if (backend.backend === 'sandbox-exec') {
-    return { ...base, command: 'sandbox-exec', args: ['-p', macInteractiveProfile(workspace, tempDir, network), '/bin/sh'] }
+    return { ...base, command: 'sandbox-exec', args: ['-p', macInteractiveProfile(roots, tempDir, network), '/bin/sh'] }
   }
   return legacy(true, backend.backend, `Not sandboxed: ${unsandboxedReason(backend)}`)
 }
