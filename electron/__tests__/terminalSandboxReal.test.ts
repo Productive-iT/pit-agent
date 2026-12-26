@@ -27,6 +27,7 @@ import {
   dockerImageAvailable,
   probeTerminalSandboxBackend,
   resetTerminalSandboxDetectionCache,
+  sandboxRootMountName,
   TERMINAL_SANDBOX_DOCKER_IMAGE,
   type SandboxDetection,
   type TerminalShellPlan,
@@ -166,7 +167,7 @@ for (const backend of backends) {
 
       const mac = backend.backend === 'sandbox-exec'
       const wsl = backend.backend === 'wsl-bwrap'
-      const inside = (name: string, hostPath: string) => (mac ? hostPath : `/workspace/${name}`)
+      const inside = (name: string, hostPath: string) => (mac ? hostPath : `/workspace/${sandboxRootMountName(name, hostPath)}`)
       const toSandboxPath = (value: string) => (wsl ? wslPathForTest(value) : value)
       const outsideReadPath = mac ? outsideSecret : toSandboxPath(outsideSecret)
       // Docker on Windows cannot use a Windows host path inside the Linux container; /etc is outside every mount.
@@ -176,7 +177,7 @@ for (const backend of backends) {
       const alphaFile = `${inside('alpha', alpha)}/alpha.txt`
       const betaFile = `${inside('beta', beta)}/beta.txt`
       const betaWrite = `${inside('beta', beta)}/from-sandbox.txt`
-      const expectedCwd = mac ? fs.realpathSync(beta) : '/workspace/beta'
+      const expectedCwd = mac ? fs.realpathSync(beta) : `/workspace/${sandboxRootMountName('beta', beta)}`
 
       const result = await withLocalTcpServer(async (port) => {
         const networkProbe = backend.backend === 'docker'

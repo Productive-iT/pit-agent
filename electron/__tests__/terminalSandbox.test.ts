@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { blockedNetworkCommand, detectTerminalSandbox, dockerImageAvailable, filterTerminalEnv, pathIsInsideRoot, prepareSandbox, redirectTargetsOutsideWorkspace, type SandboxDetection } from '../terminalSandbox'
+import { blockedNetworkCommand, detectTerminalSandbox, dockerImageAvailable, filterTerminalEnv, pathIsInsideRoot, prepareSandbox, redirectTargetsOutsideWorkspace, sandboxRootMountName, type SandboxDetection } from '../terminalSandbox'
 
 describe('terminal sandbox policy', () => {
   const dockerOnPath = (() => { try { execFileSync('docker', ['version', '--format', '{{.ServerVersion}}'], { stdio: 'ignore' }); return true } catch { return false } })()
@@ -163,42 +163,53 @@ describe('agent sandbox multi-root mounts', () => {
     const result = prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }], primaryRootPath: beta, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
     expect(result).not.toHaveProperty('error')
     const command = (result as any).command as string
-    expect(command).toContain(`${alpha}:/workspace/alpha`)
-    expect(command).toContain(`${beta}:/workspace/beta`)
-    expect(command).toContain('-w /workspace/beta')
-    expect(command.indexOf(`${beta}:/workspace/beta`)).toBeLessThan(command.indexOf(`${alpha}:/workspace/alpha`))
+    const alphaMount = `/workspace/${sandboxRootMountName('alpha', alpha)}`
+    const betaMount = `/workspace/${sandboxRootMountName('beta', beta)}`
+    expect(command).toContain(`${alpha}:${alphaMount}`)
+    expect(command).toContain(`${beta}:${betaMount}`)
+    expect(command).toContain(`-w ${betaMount}`)
+    expect(command.indexOf(`${beta}:${betaMount}`)).toBeLessThan(command.indexOf(`${alpha}:${alphaMount}`))
   })
 
   it('keeps the existing /workspace mount for a single root', async () => {
     const { alpha, tempDir } = await twoRoots()
+    const namedMount = `/workspace/${sandboxRootMountName('alpha', alpha)}`
     const legacy = prepareSandbox({ workspace: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
     expect((legacy as any).command).toContain(`${alpha}:/workspace"`)
     expect((legacy as any).command).toContain('-w /workspace ')
-    expect((legacy as any).command).not.toContain('/workspace/alpha')
+    expect((legacy as any).command).not.toContain(namedMount)
     const single = prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'alpha' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
     expect((single as any).command).toContain(`${alpha}:/workspace"`)
-    expect((single as any).command).not.toContain('/workspace/alpha')
+    expect((single as any).command).not.toContain(namedMount)
   })
 
-  it('deduplicates equal root names with -2 suffixes', async () => {
+  it('gives equal root names stable path-based mounts that do not depend on root order', async () => {
     const { alpha, beta, tempDir } = await twoRoots()
-    const result = prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'app' }, { path: beta, name: 'app' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
-    const command = (result as any).command as string
-    expect(command).toContain(`${alpha}:/workspace/app"`)
-    expect(command).toContain(`${beta}:/workspace/app-2"`)
+    const alphaMount = `/workspace/${sandboxRootMountName('app', alpha)}`
+    const betaMount = `/workspace/${sandboxRootMountName('app', beta)}`
+    expect(alphaMount).not.toBe(betaMount)
+    expect(alphaMount.startsWith('/workspace/app-')).toBe(true)
+    const forward = (prepareSandbox({ workspace: alpha, roots: [{ path: alpha, name: 'app' }, { path: beta, name: 'app' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection) as any).command as string
+    const reversed = (prepareSandbox({ workspace: beta, roots: [{ path: beta, name: 'app' }, { path: alpha, name: 'app' }], primaryRootPath: beta, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection) as any).command as string
+    expect(forward).toContain(`${alpha}:${alphaMount}`)
+    expect(forward).toContain(`${beta}:${betaMount}`)
+    expect(reversed).toContain(`${alpha}:${alphaMount}`)
+    expect(reversed).toContain(`${beta}:${betaMount}`)
   })
 
   it('binds every root for bubblewrap, WSL and macOS', async () => {
     const { alpha, beta, tempDir } = await twoRoots()
     const policy = { workspace: alpha, roots: [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' as const }
+    const alphaMount = `/workspace/${sandboxRootMountName('alpha', alpha)}`
+    const betaMount = `/workspace/${sandboxRootMountName('beta', beta)}`
     const bwrap = (prepareSandbox(policy, 'whoami', bwrapDetection) as any).command as string
-    expect(bwrap).toContain(`${alpha}' /workspace/alpha`)
-    expect(bwrap).toContain(`${beta}' /workspace/beta`)
-    expect(bwrap).toContain('--chdir /workspace/alpha')
+    expect(bwrap).toContain(`${alpha}' ${alphaMount}`)
+    expect(bwrap).toContain(`${beta}' ${betaMount}`)
+    expect(bwrap).toContain(`--chdir ${alphaMount}`)
     const wsl = (prepareSandbox(policy, 'whoami', wslDetection) as any).command as string
-    expect(wsl).toContain('/workspace/alpha')
-    expect(wsl).toContain('/workspace/beta')
-    expect(wsl).toContain('--chdir /workspace/alpha')
+    expect(wsl).toContain(alphaMount)
+    expect(wsl).toContain(betaMount)
+    expect(wsl).toContain(`--chdir ${alphaMount}`)
     const mac = (prepareSandbox(policy, 'whoami', macDetection) as any).command as string
     expect(mac).toContain(JSON.stringify(alpha))
     expect(mac).toContain(JSON.stringify(beta))
@@ -219,8 +230,8 @@ describe('agent sandbox multi-root mounts', () => {
     const missing = path.join(base, 'missing')
     const skipped = prepareSandbox({ workspace: missing, roots: [{ path: missing }, { path: beta, name: 'beta' }], primaryRootPath: missing, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
     expect(skipped).not.toHaveProperty('error')
-    expect((skipped as any).command).toContain(`${beta}:/workspace/beta`)
-    expect((skipped as any).command).toContain('-w /workspace/beta')
+    expect((skipped as any).command).toContain(`${beta}:/workspace/${sandboxRootMountName('beta', beta)}`)
+    expect((skipped as any).command).toContain(`-w /workspace/${sandboxRootMountName('beta', beta)}`)
     const homeSkipped = prepareSandbox({ workspace: os.homedir(), roots: [os.homedir(), alpha], primaryRootPath: alpha, tempDir, network: true, mode: 'prefer' }, 'whoami', dockerDetection)
     expect(homeSkipped).not.toHaveProperty('error')
     expect((homeSkipped as any).command).toContain(`${alpha}:/workspace"`)

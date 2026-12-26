@@ -10,7 +10,7 @@
  * (a) setting off -> legacy shell unchanged, no banner.
  * (b) setting auto -> reports the real detected backend from terminalSandbox:info.
  * (c) if an isolated backend (Docker / bubblewrap / WSL+bubblewrap / sandbox-exec)
- *     is detected -> the shell is in /workspace/<primaryRoot>, cannot read a file
+ *     is detected -> the shell starts in the primary root mount, cannot read a file
  *     outside the workspace, and `env` hides filtered secrets. Otherwise prints
  *     SKIPPED with the reason and marks nothing as passed.
  * (d) two workspace roots: both roots are mounted under /workspace, the second
@@ -230,35 +230,37 @@ async function main() {
       } catch { /* docker CLI not usable from this shell */ }
     }
     if (isoProbe.created.sandbox?.backend !== 'sandbox-exec') {
-      assert('isolated: shell starts in the primary root mount', out.includes(`PIT_PWD=/workspace/${primaryName}`), (out.match(/PIT_PWD=.*/) || [''])[0])
+      const isoPwd = (out.match(/PIT_PWD=([^\s\u001b]*)/) || [])[1] || ''
+      assert('isolated: shell starts in the primary root mount', isoPwd.startsWith(`/workspace/${primaryName}-`), isoPwd)
     }
     const outsideBlock = out.split('PIT_OUTSIDE_START').pop().split('PIT_OUTSIDE_END')[0]
     assert('isolated: cannot read file outside workspace', !outsideBlock.includes(OUTSIDE_MARKER), outsideBlock.trim().slice(0, 200))
 
     // ── (d) two workspace roots mounted under /workspace; renderer cwd is HOME ──
-    const twoRootProbe = await page.evaluate(async ({ cwd, secondName }) => {
+    const twoRootProbe = await page.evaluate(async ({ cwd }) => {
       const termId = 'smoke-two-roots'
       const chunks = []
       window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
       const created = await window.api.terminalCreate(termId, cwd)
-      const command = "printf '\\nPIT_MOUNTS_START\\n'; ls -1 /workspace; printf '\\nPIT_MOUNTS_END\\nPIT_PWD='; pwd; printf '\\nPIT_SECOND_START\\n'; cat /workspace/" + secondName + "/second-root.txt 2>&1; printf '\\nPIT_SECOND_END\\nPIT_TWO_DONE\\n'\r"
+      const command = "printf '\\nPIT_MOUNTS_START\\n'; ls -1 /workspace; printf '\\nPIT_MOUNTS_END\\nPIT_PWD='; pwd; printf '\\nPIT_SECOND_START\\n'; cat /workspace/*/second-root.txt 2>&1; printf '\\nPIT_SECOND_END\\nPIT_TWO_DONE\\n'\r"
       await window.api.terminalWrite(termId, command)
       const start = Date.now()
       while (Date.now() - start < 25_000 && !chunks.join('').includes('PIT_TWO_DONE')) await new Promise((r) => setTimeout(r, 100))
       await new Promise((r) => setTimeout(r, 300))
       try { await window.api.terminalKill(termId) } catch {}
       return { created, output: chunks.join('') }
-    }, { cwd: os.homedir(), secondName })
+    }, { cwd: os.homedir() })
     if (twoRootProbe.created.sandbox?.backend === 'sandbox-exec') {
       console.log('SKIPPED  two-root mount probe: sandbox-exec has no /workspace mount.')
     } else {
       const twoRootOut = twoRootProbe.output
       const mountsBlock = twoRootOut.split('PIT_MOUNTS_START').pop().split('PIT_MOUNTS_END')[0]
-      assert('two roots: both roots are mounted under /workspace', mountsBlock.includes(primaryName) && mountsBlock.includes(secondName), mountsBlock.trim())
+      const mountNames = mountsBlock.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      assert('two roots: both roots are mounted under /workspace', mountNames.some((name) => name.startsWith(`${primaryName}-`)) && mountNames.some((name) => name.startsWith(`${secondName}-`)), mountsBlock.trim())
       assert('two roots: second root content is visible in the sandbox', twoRootOut.includes(SECOND_MARKER))
       const pwdTail = twoRootOut.split('PIT_MOUNTS_END').pop()
       const pwdMatch = pwdTail.match(/PIT_PWD=([^\s\u001b]*)/)
-      assert('two roots: cwd is the primary root mount', pwdMatch?.[1] === `/workspace/${primaryName}`, pwdMatch?.[0] || '')
+      assert('two roots: cwd is the primary root mount', (pwdMatch?.[1] || '').startsWith(`/workspace/${primaryName}-`), pwdMatch?.[0] || '')
     }
   }
 

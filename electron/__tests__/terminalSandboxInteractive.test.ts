@@ -68,6 +68,7 @@ import {
   normalizeTerminalSandboxSetting,
   removeTerminalContainer,
   resetTerminalSandboxDetectionCache,
+  sandboxRootMountName,
   terminalContainerName,
   type SandboxDetection,
 } from '../terminalSandbox'
@@ -155,13 +156,13 @@ describe('buildTerminalShellPlan (#96)', () => {
       setting: 'auto', termId: 'term-1', workspace, tempDir: temp, network: false,
       env: SECRET_ENV, detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux',
     })
-    const wsName = path.basename(workspace)
+    const wsMount = `/workspace/${sandboxRootMountName(path.basename(workspace), workspace)}`
     expect(plan.command).toBe('docker')
     expect(plan.containerName).toBe('pit-term-term-1')
     expect(plan.args).toEqual([
       'run', '-it', '--rm', '--pull', 'never', '--name', 'pit-term-term-1', '--init',
       '--network', 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
-      '-v', `${workspace}:/workspace/${wsName}`, '-v', `${temp}:/tmp`, '-w', `/workspace/${wsName}`, 'alpine:3.20', 'sh',
+      '-v', `${workspace}:${wsMount}`, '-v', `${temp}:/tmp`, '-w', wsMount, 'alpine:3.20', 'sh',
     ])
     expect(plan.args).not.toContain('--privileged')
     expect(plan.args.join(' ')).not.toContain('docker.sock')
@@ -180,13 +181,14 @@ describe('buildTerminalShellPlan (#96)', () => {
     const workspace = tempDir('pit-term-ws-')
     const temp = tempDir('pit-term-tmp-')
     const offline = buildTerminalShellPlan({ setting: 'auto', termId: 'term-2', workspace, tempDir: temp, network: false, env: SECRET_ENV, detected: bwrapDetected, platform: 'linux' })
+    const wsMount = `/workspace/${sandboxRootMountName(path.basename(workspace), workspace)}`
     expect(offline.command).toBe('bwrap')
     expect(offline.args).toEqual([
       '--die-with-parent', '--unshare-all', '--new-session',
       '--ro-bind', '/usr', '/usr', '--ro-bind-try', '/bin', '/bin', '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
       '--proc', '/proc', '--dev', '/dev',
-      '--bind', workspace, `/workspace/${path.basename(workspace)}`, '--bind', temp, '/tmp',
-      '--unshare-net', '--chdir', `/workspace/${path.basename(workspace)}`, '--', 'sh',
+      '--bind', workspace, wsMount, '--bind', temp, '/tmp',
+      '--unshare-net', '--chdir', wsMount, '--', 'sh',
     ])
     expect(offline.args.join(' ')).not.toContain('/home/tester')
     const online = buildTerminalShellPlan({ setting: 'auto', termId: 'term-2', workspace, tempDir: temp, network: true, env: SECRET_ENV, detected: bwrapDetected, platform: 'linux' })
@@ -199,6 +201,7 @@ describe('buildTerminalShellPlan (#96)', () => {
     const workspace = tempDir('pit-term-ws-')
     const temp = tempDir('pit-term-tmp-')
     const wslWs = 'D:\\work\\repo'
+    const wsMount = `/workspace/${sandboxRootMountName(path.basename(workspace), workspace)}`
     // Use this machine's real temp folders as workspace/temp so the existence check passes on any OS.
     const wsl = buildTerminalShellPlan({ setting: 'auto', termId: 'term-3', workspace, tempDir: temp, network: false, env: SECRET_ENV, detected: wslDetected, platform: 'win32' })
     expect(wsl.command).toBe('wsl.exe')
@@ -211,8 +214,8 @@ describe('buildTerminalShellPlan (#96)', () => {
     } else {
       expect(wsl.args[bindIndex + 1]).toBe(workspace)
     }
-    expect(wsl.args[bindIndex + 2]).toBe(`/workspace/${path.basename(workspace)}`)
-    expect(wsl.args[wsl.args.indexOf('--chdir') + 1]).toBe(`/workspace/${path.basename(workspace)}`)
+    expect(wsl.args[bindIndex + 2]).toBe(wsMount)
+    expect(wsl.args[wsl.args.indexOf('--chdir') + 1]).toBe(wsMount)
     expect(wslPathForTest(wslWs)).toMatch(/^\/mnt\/d\/work\/repo$/)
     expect(wsl.args).toContain('--unshare-net')
     expect(wsl.isolated).toBe(true)
@@ -262,6 +265,8 @@ describe('buildTerminalShellPlan (#96)', () => {
     const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
     const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
     const temp = tempDir('pit-term-tmp-')
+    const alphaMount = `/workspace/${sandboxRootMountName('alpha', alpha)}`
+    const betaMount = `/workspace/${sandboxRootMountName('beta', beta)}`
     const plan = buildTerminalShellPlan({
       setting: 'auto', termId: 'term-two',
       roots: [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }],
@@ -272,8 +277,8 @@ describe('buildTerminalShellPlan (#96)', () => {
     expect(plan.args).toEqual([
       'run', '-it', '--rm', '--pull', 'never', '--name', 'pit-term-term-two', '--init',
       '--network', 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
-      '-v', `${alpha}:/workspace/alpha`, '-v', `${beta}:/workspace/beta`, '-v', `${temp}:/tmp`,
-      '-w', '/workspace/alpha', 'alpine:3.20', 'sh',
+      '-v', `${alpha}:${alphaMount}`, '-v', `${beta}:${betaMount}`, '-v', `${temp}:/tmp`,
+      '-w', alphaMount, 'alpine:3.20', 'sh',
     ])
     expect(plan.args).not.toContain('--privileged')
     expect(plan.args.join(' ')).not.toContain('docker.sock')
@@ -281,21 +286,32 @@ describe('buildTerminalShellPlan (#96)', () => {
     expect(plan.cwd).toBe(alpha)
     expect(plan.isolated).toBe(true)
 
+    const sameAlpha = `/workspace/${sandboxRootMountName('same', alpha)}`
+    const sameBeta = `/workspace/${sandboxRootMountName('same', beta)}`
+    expect(sameAlpha).not.toBe(sameBeta)
     const dup = buildTerminalShellPlan({
       setting: 'auto', termId: 'term-dup',
       roots: [{ path: alpha, name: 'same' }, { path: beta, name: 'same' }],
       tempDir: temp, network: false, env: SECRET_ENV,
       detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux',
     })
-    expect(dup.args).toEqual(expect.arrayContaining(['-v', `${alpha}:/workspace/same`, '-v', `${beta}:/workspace/same-2`, '-w', '/workspace/same']))
+    expect(dup.args).toEqual(expect.arrayContaining(['-v', `${alpha}:${sameAlpha}`, '-v', `${beta}:${sameBeta}`, '-w', sameAlpha]))
+    const dupReversed = buildTerminalShellPlan({
+      setting: 'auto', termId: 'term-dup',
+      roots: [{ path: beta, name: 'same' }, { path: alpha, name: 'same' }],
+      primaryRootPath: beta,
+      tempDir: temp, network: false, env: SECRET_ENV,
+      detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux',
+    })
+    expect(dupReversed.args).toEqual(expect.arrayContaining(['-v', `${alpha}:${sameAlpha}`, '-v', `${beta}:${sameBeta}`, '-w', sameBeta]))
 
     const twoRoots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
     const bwrap = buildTerminalShellPlan({ setting: 'auto', termId: 'term-bw', roots: twoRoots, tempDir: temp, network: false, env: SECRET_ENV, detected: bwrapDetected, platform: 'linux' })
-    expect(bwrap.args).toEqual(expect.arrayContaining(['--bind', alpha, '/workspace/alpha', '--bind', beta, '/workspace/beta']))
-    expect(bwrap.args[bwrap.args.indexOf('--chdir') + 1]).toBe('/workspace/alpha')
+    expect(bwrap.args).toEqual(expect.arrayContaining(['--bind', alpha, alphaMount, '--bind', beta, betaMount]))
+    expect(bwrap.args[bwrap.args.indexOf('--chdir') + 1]).toBe(alphaMount)
     const wsl = buildTerminalShellPlan({ setting: 'auto', termId: 'term-wsl', roots: twoRoots, tempDir: temp, network: false, env: SECRET_ENV, detected: wslDetected, platform: 'win32' })
-    expect(wsl.args).toEqual(expect.arrayContaining(['--bind', wslPathForTest(alpha), '/workspace/alpha', '--bind', wslPathForTest(beta), '/workspace/beta']))
-    expect(wsl.args[wsl.args.indexOf('--chdir') + 1]).toBe('/workspace/alpha')
+    expect(wsl.args).toEqual(expect.arrayContaining(['--bind', wslPathForTest(alpha), alphaMount, '--bind', wslPathForTest(beta), betaMount]))
+    expect(wsl.args[wsl.args.indexOf('--chdir') + 1]).toBe(alphaMount)
     const mac = buildTerminalShellPlan({ setting: 'auto', termId: 'term-mac', roots: twoRoots, tempDir: temp, network: false, env: SECRET_ENV, detected: macDetected, platform: 'darwin' })
     expect(mac.args[1]).toContain(`(subpath ${JSON.stringify(fs.realpathSync(alpha))})`)
     expect(mac.args[1]).toContain(`(subpath ${JSON.stringify(fs.realpathSync(beta))})`)
@@ -416,7 +432,7 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
     expect(command).toBe('docker')
     expect(args).toContain('-it')
     expect(args).toContain('--rm')
-    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:/workspace/${path.basename(workspace)}`, '--name', 'pit-term-term-1']))
+    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:/workspace/${sandboxRootMountName(path.basename(workspace), workspace)}`, '--name', 'pit-term-term-1']))
     expect(options.cwd).toBe(workspace)
     expect(options.env).not.toBe(process.env)
     // Stale container with the same name is removed before start, then docker run.
@@ -482,10 +498,11 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
     const result = await create(null, 'term-1', os.homedir())
     expect(result.sandbox.isolated).toBe(true)
     const [, args] = mocks.spawn.mock.calls[0]
-    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:/workspace/repo`, '-w', '/workspace/repo']))
+    const repoMount = `/workspace/${sandboxRootMountName('repo', workspace)}`
+    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:${repoMount}`, '-w', repoMount]))
     const volumes = args.flatMap((value: string, index: number) => (index > 0 && args[index - 1] === '-v' ? [value] : []))
     expect(volumes).toHaveLength(2)
-    expect(volumes[0]).toBe(`${workspace}:/workspace/repo`)
+    expect(volumes[0]).toBe(`${workspace}:${repoMount}`)
     expect(volumes.some((volume: string) => volume.startsWith(`${os.homedir()}:`))).toBe(false)
     expect(args).not.toContain(os.homedir())
     expect(args.join(' ')).not.toContain('--privileged')

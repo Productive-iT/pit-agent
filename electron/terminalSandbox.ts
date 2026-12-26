@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -171,7 +172,7 @@ export function prepareSandbox(policy: TerminalSandboxPolicy, command: string, d
   const roots: TerminalSandboxRootInput[] = Array.isArray(policy.roots) && policy.roots.length ? policy.roots : [{ path: policy.workspace }]
   const resolved = resolveSandboxRoots({ roots, primaryRootPath: policy.primaryRootPath || policy.workspace }, process.env)
   if (!resolved.mounts.length) return { error: 'Sandbox workspace is unavailable.' }
-  // One root keeps the existing /workspace mount; several roots use /workspace/<rootName> like the terminal.
+  // One root keeps the existing /workspace mount; several roots use /workspace/<rootName>-<pathHash> like the terminal.
   const mounts: SandboxMount[] = resolved.named ? resolved.mounts : [{ ...resolved.mounts[0], mount: '/workspace' }]
   const workspace = mounts[0].path
   const cwdMount = mounts[0].mount
@@ -266,7 +267,7 @@ export type TerminalShellPlanInput = {
   termId: string
   /** Legacy single workspace path; used only when `roots` is not supplied. */
   workspace?: string | null
-  /** Active workspace roots from main-process state; each is mounted at /workspace/<safeRootName>. */
+  /** Active workspace roots from main-process state; each is mounted at /workspace/<rootName>-<pathHash>. */
   roots?: TerminalSandboxRootInput[] | null
   /** Primary root path; its mount is the sandbox working directory. */
   primaryRootPath?: string | null
@@ -361,10 +362,18 @@ function isUnsafeSandboxRoot(rootPath: string, env: NodeJS.ProcessEnv): boolean 
   return false
 }
 
-function safeSandboxRootName(raw: string | undefined, rootPath: string): string {
+/**
+ * Stable sandbox mount folder name: a safe root label plus a short hash of the full
+ * root path. The same folder keeps the same mount when the root order changes.
+ */
+export function sandboxRootMountName(raw: string | undefined, rootPath: string): string {
   const base = String(raw || '').trim() || path.basename(path.resolve(rootPath))
-  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '').replace(/[-.]+$/, '').slice(0, 64)
-  return cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : 'root'
+  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '').replace(/[-.]+$/, '').slice(0, 48)
+  const label = cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : 'root'
+  const key = path.resolve(rootPath).replace(/\\/g, '/').replace(/\/+$/, '')
+  const normalized = process.platform === 'win32' || process.platform === 'darwin' ? key.toLowerCase() : key
+  const hash = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 8)
+  return `${label}-${hash}`
 }
 
 /** Only active workspace roots from main-process state become mounts; renderer cwd is never used. */
@@ -390,19 +399,12 @@ function resolveSandboxRoots(
     const index = entries.findIndex((entry) => samePathKey(entry.path, primaryRaw))
     if (index > 0) entries.unshift(...entries.splice(index, 1))
   }
-  const used = new Set<string>()
   const mounts: SandboxMount[] = []
   for (const entry of entries) {
     let stat: fs.Stats | null = null
     try { stat = fs.statSync(entry.path) } catch { stat = null }
     if (!stat?.isDirectory()) continue
-    let name = safeSandboxRootName(entry.name, entry.path)
-    if (used.has(name.toLowerCase())) {
-      let suffix = 2
-      while (used.has(`${name.toLowerCase()}-${suffix}`)) suffix++
-      name = `${name}-${suffix}`
-    }
-    used.add(name.toLowerCase())
+    const name = sandboxRootMountName(entry.name, entry.path)
     mounts.push({ path: entry.path, name, mount: `/workspace/${name}` })
   }
   if (!mounts.length) return { mounts: [], reason: 'unavailable', named: entries.length > 1 }
@@ -436,7 +438,7 @@ function dockerInteractiveArgs(roots: SandboxMount[], tempDir: string, network: 
  * Build the PTY command for the integrated terminal (#96). Setting 'off' returns the exact
  * legacy spawn (shell path, no args, same env reference when filtering is off). Any requested
  * sandbox that cannot isolate falls back to the normal shell with an explicit banner.
- * Only active workspace roots from main-process state are mounted, each at /workspace/<name>.
+ * Only active workspace roots from main-process state are mounted, each at /workspace/<name>-<pathHash>.
  */
 export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalShellPlan {
   const env = input.env || process.env
