@@ -55,6 +55,7 @@ For a reproducible problem, use **Settings > Export diagnostics**. The JSON repo
 | Push rejected | Pull first (`git pull --rebase`), then push. |
 | A banner says `workspace.json` is corrupt | PIT Agent first tries the automatic last-known-good `workspace.json.bak` in the user data folder. The banner shows only when the primary file and the `.bak` are both unreadable or invalid. The bad files were kept and multi-root changes are disabled. Click **Reset workspace** in the banner: the bad file is copied to `workspace.json.corrupt-<time>.bak`, a fresh `.bak` is written when the workspace restarts from the legacy single folder, and the workspace starts again from that folder (or stays empty if there is none). |
 | Multi-root folders are missing after a restart | `workspace.json` was corrupt or unreadable, so PIT Agent loaded the last-known-good `workspace.json.bak` instead and kept the bad primary file for diagnosis. Check the folders and use **Add folder** again if needed; the next workspace change writes a fresh valid `workspace.json`. |
+| A workspace folder is marked **Unavailable** in the Explorer | The folder is missing or was moved on disk, so its files and agent paths are refused. Restore the folder and click **Refresh** in the Explorer, or remove the root from the workspace with **×**. |
 
 ## Chat history
 

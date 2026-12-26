@@ -633,6 +633,38 @@ describe('workspace persistence (#92)', () => {
     if (!recovered.ok) expect(recovered.error).toContain('not corrupt')
   })
 
+  it('refreshes root availability in workspace:get and returns it from workspace:removeRoot', async () => {
+    mocks.handlers.clear()
+    const base = tempDir('pit-mr-ipc-unavailable-')
+    const alpha = path.join(base, 'alpha')
+    const beta = path.join(base, 'beta')
+    fs.mkdirSync(alpha)
+    fs.mkdirSync(beta)
+    const file = path.join(base, 'workspace.json')
+    const writer = new WorkspaceStore(file)
+    await writer.load(alpha)
+    expect((await writer.addRoot(beta)).ok).toBe(true)
+
+    const store = new WorkspaceStore(file)
+    await store.load()
+    expect(store.rootModels().map((root) => [root.name, root.available])).toEqual([['alpha', true], ['beta', true]])
+    fs.rmSync(beta, { recursive: true, force: true })
+    registerWorkspaceHandlers({
+      getMainWindow: () => null,
+      store,
+      rememberRoot: async () => {},
+      broadcast: () => {},
+    })
+    const snapshot = await mocks.handlers.get('workspace:get')!()
+    expect(snapshot.workspace.roots.map((root: { name: string; available?: boolean }) => [root.name, root.available])).toEqual([['alpha', true], ['beta', false]])
+
+    const removed = await mocks.handlers.get('workspace:removeRoot')!(null, store.rootModels()[0].id)
+    expect(removed.error).toBeUndefined()
+    expect(removed.workspace.roots).toHaveLength(1)
+    expect(removed.workspace.roots[0].name).toBe('beta')
+    expect(removed.workspace.roots[0].available).toBe(false)
+  })
+
   it('exposes the recovery action through workspace:recoverCorrupt and broadcasts the new state', async () => {
     mocks.handlers.clear()
     const base = tempDir('pit-mr-recover-ipc-')

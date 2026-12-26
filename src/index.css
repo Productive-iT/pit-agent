@@ -566,6 +566,8 @@ kbd {
 .vd-code-explorer-tree .vd-code-tree-twistie { width: 10px; flex: 0 0 auto; }
 .vd-code-explorer-tree .vd-code-tree-more, .vd-code-explorer-tree .vd-code-tree-status { display: block; width: 100%; padding: 5px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; text-align: left; font-size: 11px; }
 .vd-code-explorer-tree .vd-code-treeitem.symlink { font-style: italic; }
+.vd-code-explorer-tree .vd-code-treeitem.unavailable { color: var(--text-muted); font-style: italic; }
+.vd-code-explorer-tree .vd-code-tree-root-badge { padding: 1px 5px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-muted); font-size: 9px; font-style: normal; }
 .vd-code-empty { padding: 12px 8px; color: var(--text-muted); font-size: 10px; line-height: 1.5; }
 .vd-code-empty .btn { display: block; margin-top: 8px; }
 .vd-code-outline, .vd-code-timeline { flex: 0 0 auto; max-height: 180px; overflow: auto; border-top: 1px solid var(--border); }

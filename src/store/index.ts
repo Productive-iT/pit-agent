@@ -46,6 +46,7 @@ import { buildConversationSummary, compactConversation, summarizeMessages } from
 import { PERSONA_OFF_ID } from '../lib/personas'
 import { MAX_RECENT_FILES, type PaletteMode } from '../lib/paletteSearch'
 import { MAX_AGENT_ACTIVITY_DETAIL_CHARS, MAX_AGENT_ACTIVITY_STEPS } from '../lib/agentActivity'
+import type { WorkspaceRootInfo } from '../lib/workspaceRoots'
 
 export const AUTOSAVE_DELAY_MS = 800
 export const MAX_SESSIONS_IN_MEMORY = 100
@@ -167,8 +168,8 @@ interface AppState {
   // Workspace
   workspacePath: string
   setWorkspacePath: (path: string) => void
-  workspaceRoots: Array<{ id: string; path: string; name: string }>
-  setWorkspaceRoots: (roots: Array<{ id: string; path: string; name: string }>) => void
+  workspaceRoots: WorkspaceRootInfo[]
+  setWorkspaceRoots: (roots: WorkspaceRootInfo[]) => void
   workspaceCorrupt: boolean
   workspaceCorruptMessage: string
   setWorkspaceCorrupt: (corrupt: boolean, message?: string) => void

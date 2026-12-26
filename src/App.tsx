@@ -32,6 +32,7 @@ import { APP_NAME } from './lib/brand'
 import { applyThemePreference, normalizeThemePreference } from './lib/theme'
 import { attachDialogFocus } from './lib/dialogFocus'
 import { createCleanTab, isTabDirty, markTabSaved, type EditorTabState } from './lib/editorTabs'
+import type { WorkspaceInfo } from './lib/workspaceRoots'
 
 type StoreSnapshot = ReturnType<typeof useStore.getState>
 type ScheduledApproval = { taskId: string; runId: string; taskName?: string; prompt: string }
@@ -199,7 +200,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    type RootListPayload = { workspace?: { id: string; primaryRootId: string; roots: Array<{ id: string; path: string; name: string }> } | null; corrupt?: boolean; corruptMessage?: string } | null | undefined
+    type RootListPayload = { workspace?: WorkspaceInfo | null; corrupt?: boolean; corruptMessage?: string } | null | undefined
     const applyWorkspace = (payload: RootListPayload) => {
       if (cancelled || !payload || typeof payload !== 'object') return
       setWorkspaceCorrupt(payload.corrupt === true, payload.corruptMessage || '')

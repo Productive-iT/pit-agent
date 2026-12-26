@@ -76,6 +76,13 @@ export class WorkspaceStore {
     this.corruptMessage = reason
   }
 
+  /** Re-check each root folder on disk and return the current workspace. */
+  async refreshAvailability(): Promise<Workspace | null> {
+    if (!this.workspace) return null
+    this.workspace = await markAvailability(this.workspace)
+    return this.workspace
+  }
+
   private backupFile(): string {
     return `${this.file}.bak`
   }

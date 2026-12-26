@@ -30,6 +30,22 @@ describe('multi-root ExplorerTree and root badges (#92)', () => {
     expect(onRemoveRoot).toHaveBeenCalledWith('root-2')
   })
 
+  it('marks an unavailable root, skips reading it, and still allows removing it', async () => {
+    const readDirectory = window.api.readDirectory as unknown as ReturnType<typeof vi.fn>
+    readDirectory.mockReset()
+    readDirectory.mockResolvedValue([])
+    const onRemoveRoot = vi.fn()
+    const withMissing = [...roots, { id: 'root-3', path: 'C:/work/missing', name: 'missing', available: false }]
+    render(<ExplorerTree workspacePath="C:/work/alpha" roots={withMissing} selectedPath={null} onSelect={vi.fn()} onOpenFile={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onOpenFolder={vi.fn()} onRemoveRoot={onRemoveRoot} />)
+    expect(screen.getByText('Unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Folder not found. Restore it and click Refresh, or remove it.')).toBeInTheDocument()
+    await waitFor(() => expect(readDirectory).toHaveBeenCalledWith('C:/work/alpha'))
+    expect(readDirectory).toHaveBeenCalledWith('C:/work/beta')
+    expect(readDirectory).not.toHaveBeenCalledWith('C:/work/missing')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove missing from workspace' }))
+    expect(onRemoveRoot).toHaveBeenCalledWith('root-3')
+  })
+
   it('shows a root badge only when the same file name exists in two roots', () => {
     expect(rootBadgeForPath('C:/work/alpha/index.ts', roots, ['C:/work/alpha/index.ts', 'C:/work/beta/index.ts'])).toBe('alpha')
     expect(rootBadgeForPath('C:/work/beta/index.ts', roots, ['C:/work/alpha/index.ts', 'C:/work/beta/index.ts'])).toBe('beta')

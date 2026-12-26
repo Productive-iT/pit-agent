@@ -17,7 +17,10 @@ export function registerWorkspaceHandlers(deps: {
     corruptMessage: deps.store.corruptReason(),
   })
 
-  ipcMain.handle('workspace:get', () => snapshot())
+  ipcMain.handle('workspace:get', async () => {
+    await deps.store.refreshAvailability()
+    return snapshot()
+  })
 
   ipcMain.handle('workspace:addRoot', async () => {
     try {
@@ -32,7 +35,7 @@ export function registerWorkspaceHandlers(deps: {
       if (!result.ok) return { error: result.error }
       await deps.rememberRoot(result.root.path)
       deps.broadcast()
-      return { workspace: result.workspace, root: result.root }
+      return { workspace: deps.store.get(), root: result.root }
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }
     }
@@ -44,7 +47,7 @@ export function registerWorkspaceHandlers(deps: {
       const result = await deps.store.removeRoot(rootId)
       if (!result.ok) return { error: result.error }
       deps.broadcast()
-      return { workspace: result.workspace }
+      return { workspace: deps.store.get() }
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }
     }

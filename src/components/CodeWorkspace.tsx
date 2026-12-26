@@ -10,6 +10,7 @@ import { retargetEditorModel } from '../lib/editorModels'
 import { useStore } from '../store'
 import type { FileEntry } from '../types'
 import type { LayoutPreferences } from '../lib/layoutPersistence'
+import { isFileInRoot } from '../lib/workspaceRoots'
 
 type CodeWorkspaceProps = {
   layout: LayoutPreferences
@@ -129,6 +130,15 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
 
   const refreshFiles = async () => {
     if (!workspacePath) return
+    try {
+      const snapshot = await window.api.workspaceGet?.()
+      if (snapshot && 'workspace' in snapshot && snapshot.workspace?.roots) setWorkspaceRoots(snapshot.workspace.roots)
+    } catch { /* keep the current roots when the snapshot fails */ }
+    const primary = useStore.getState().workspaceRoots.find((root) => isFileInRoot(workspacePath, root.path))
+    if (primary && primary.available === false) {
+      setStatus('The open folder is unavailable.')
+      return
+    }
     const next = await window.api.walkDirectory(workspacePath)
     if (Array.isArray(next)) setAllFiles(next)
     explorerRef.current?.reloadDirs([workspacePath])
