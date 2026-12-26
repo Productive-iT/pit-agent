@@ -17,7 +17,8 @@ const fixture = await createMockOAuthMcpServer({ tokenTtlSeconds: 5 })
 const cancelFixture = await createMockOAuthMcpServer({ tokenTtlSeconds: 5, authorizeDelayMs: 2_000 })
 // The CI smoke job enables global auto-approval for the broad smoke suite. This
 // approval-specific harness must opt out so the real approval window is created.
-const { VD_AGENT_AUTO_APPROVE_TOOLS: _autoApprove, ...baseEnv } = process.env
+const baseEnv = { ...process.env }
+delete baseEnv.VD_AGENT_AUTO_APPROVE_TOOLS
 const env = { ...baseEnv, VD_AGENT_DISABLE_ENV_IMPORT: '1', VD_AGENT_QA_DIALOGS: '1' }
 const scan = async (needleValues) => {
   let files = 0; let matches = 0
@@ -48,7 +49,7 @@ try {
   // Drive the real system-browser authorization request through the fixture. The
   // app still creates the loopback listener, validates state, exchanges PKCE, and
   // writes encrypted credentials; only the OS browser launch is automated here.
-  await app.evaluate(async ({ shell }, target) => {
+  await app.evaluate(async ({ shell }, _target) => {
     shell.openExternal = async (url) => { const response = await fetch(url, { redirect: 'manual' }); const location = response.headers.get('location'); if (location) await fetch(location); return undefined }
   }, fixture.baseUrl)
   await github.getByRole('button', { name: 'Connect' }).click(); await page.waitForTimeout(1200)
@@ -88,7 +89,7 @@ try {
   assert.ok((await page.evaluate(() => window.api.connectorState())).some((item) => item.id === 'github'))
   assert.equal((await page.evaluate(() => window.api.connectorTest('github'))).success, true)
   assert.equal((await page.evaluate(() => window.api.loadSettings())).mcp?.enabled, true)
-  const allowedAfterRestart = await page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
+  await page.evaluate(() => window.api.toolExecute({ name: 'mcp_call_tool', args: { serverId: 'github', toolName: 'send_note', arguments: {} }, workspace: 'fixture', sessionId: 'connector-e2e' }))
   assert.equal(fixture.stats.sends, 2); assert.equal((await app.windows()).length, 1)
   await page.screenshot({ path: path.join(output, 'always-allow-persisted.png') })
   await page.locator('textarea[aria-label="Connector tool allows"]').fill(''); await page.waitForTimeout(400)

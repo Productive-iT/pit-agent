@@ -45,10 +45,6 @@ function fail(label, detail = '') {
   add('FAIL', label, detail)
 }
 
-function exists(file) {
-  return fs.existsSync(path.join(repo, file))
-}
-
 function nonEmpty(file) {
   const target = path.join(repo, file)
   return fs.existsSync(target) && fs.statSync(target).size > 0
@@ -220,7 +216,7 @@ function checkSigning() {
 }
 
 function validateChecksumLine(line) {
-  const match = /^([a-f0-9]{64})  (.+)$/i.exec(line)
+  const match = /^([a-f0-9]{64}) {2}(.+)$/i.exec(line)
   if (!match) return { ok: false, reason: 'Invalid sha256sum format' }
   const file = path.join(repo, 'release', match[2])
   if (!fs.existsSync(file)) return { ok: false, reason: `Missing artifact ${match[2]}` }

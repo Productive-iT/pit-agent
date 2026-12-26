@@ -67,11 +67,11 @@ try {
     } else await runScenario(scenario, page, q)
   }
 } finally {
-  try { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 5_000))]) } catch {}
+  try { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 5_000))]) } catch { /* ignore */ }
   try {
     const child = app.process()
     if (child && !child.killed) child.kill()
-  } catch {}
+  } catch { /* ignore */ }
   await q.save()
 }
 console.log(JSON.stringify({ evidence: path.join(root, 'evidence.json'), scenarios: (value('--scenario') || 'smoke').split(',') }))

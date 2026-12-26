@@ -172,7 +172,7 @@ async function stopApp(app) {
 }
 
 async function editorSnapshot(page, paneLabel = null) {
-  return page.evaluate((label) => {
+  return page.evaluate((_label) => {
     const monaco = window.__VD_MONACO
     if (!monaco?.editor?.getEditors) return { ready: false, editors: [] }
     const editors = monaco.editor.getEditors().map((editor) => {

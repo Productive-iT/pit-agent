@@ -128,7 +128,7 @@ function lockEvidence(target) {
     return LOCK_CODES.has(code) ? { path: target, code, message: error.message } : null
   } finally {
     if (handle !== undefined) {
-      try { fs.closeSync(handle) } catch {}
+      try { fs.closeSync(handle) } catch { /* ignore */ }
     }
   }
 }
@@ -276,7 +276,7 @@ function validateSourceVsix({ root, pkg }) {
     return { checks, source, resource }
   }
   let size = 0
-  try { size = fs.statSync(source).size } catch {}
+  try { size = fs.statSync(source).size } catch { /* ignore */ }
   if (size <= 0) checks.push(result('FAIL', 'source VSIX', `${formatPath(root, source)} is empty`))
   else checks.push(result('PASS', 'source VSIX', `${formatPath(root, source)} (${size} bytes)`))
   if (path.basename(source).toLowerCase() !== path.basename(resource.to).toLowerCase()) {

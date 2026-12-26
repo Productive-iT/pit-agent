@@ -32,7 +32,7 @@ const exited = new Promise((resolve) => child.on('exit', resolve))
 let status = null
 for (let i = 0; i < 120; i++) {
   if (fs.existsSync(result)) {
-    try { status = JSON.parse(fs.readFileSync(result, 'utf8')); break } catch {}
+    try { status = JSON.parse(fs.readFileSync(result, 'utf8')); break } catch { /* ignore */ }
   }
   if (child.exitCode !== null) break
   await new Promise((resolve) => setTimeout(resolve, 1000))

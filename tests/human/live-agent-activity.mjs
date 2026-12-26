@@ -26,7 +26,7 @@ await fs.writeFile(path.join(fixture, 'activity-fixture.txt'), 'ACTIVITY_FIXTURE
 
 let playwright
 for (const candidate of [process.env.PLAYWRIGHT_PACKAGE, 'playwright', 'playwright-core'].filter(Boolean)) {
-  try { playwright = require(candidate); break } catch {}
+  try { playwright = require(candidate); break } catch { /* ignore */ }
 }
 if (!playwright?._electron) throw new Error('Playwright Electron support is required; set PLAYWRIGHT_PACKAGE to an installed Playwright package.')
 
@@ -48,7 +48,7 @@ const provider = http.createServer((request, response) => {
   request.on('data', (chunk) => { raw += chunk })
   request.on('end', () => {
     let body = {}
-    try { body = JSON.parse(raw) } catch {}
+    try { body = JSON.parse(raw) } catch { /* ignore */ }
     const transcript = JSON.stringify(body.messages || [])
     let content
     if (transcript.includes('ACTIVITY_STOP_QUERY')) {

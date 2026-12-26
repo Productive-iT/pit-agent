@@ -139,11 +139,11 @@ export function generateVmChecklist({ evidence, output }) {
     handle = fs.openSync(output, 'wx')
     fs.writeFileSync(handle, checklist({ evidence, output }), 'utf8')
   } catch (error) {
-    if (error?.code === 'EEXIST') throw new Error(`Refusing to overwrite existing VM checklist: ${output}`)
+    if (error?.code === 'EEXIST') throw new Error(`Refusing to overwrite existing VM checklist: ${output}`, { cause: error })
     throw error
   } finally {
     if (handle !== undefined) {
-      try { fs.closeSync(handle) } catch {}
+      try { fs.closeSync(handle) } catch { /* ignore */ }
     }
   }
   return output

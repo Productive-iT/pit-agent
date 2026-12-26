@@ -31,7 +31,7 @@ child.on('exit', () => { exited = true })
 const stop = () => {
   if (exited) return
   if (process.platform === 'win32') {
-    try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
+    try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch { /* ignore */ }
   } else child.kill('SIGTERM')
 }
 
@@ -46,7 +46,7 @@ try {
     try {
       const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
       target = pages.find((entry) => entry.type === 'page' && !entry.url.startsWith('devtools://'))
-    } catch {}
+    } catch { /* ignore */ }
   }
   if (!target) throw new Error('Installed app did not expose a renderer for updater QA.')
 
@@ -124,12 +124,12 @@ try {
   }
   if (triggerInstall) {
     output.installTriggered = true
-    try { await evaluate(`window.api.installUpdate()`, 10_000) } catch {}
+    try { await evaluate(`window.api.installUpdate()`, 10_000) } catch { /* ignore */ }
     for (let i = 0; i < 300 && !exited; i++) await sleep(100)
     if (!exited) throw new Error('The app did not exit after requesting update installation.')
   }
   console.log(JSON.stringify(output, null, 2))
 } finally {
-  try { socket?.close() } catch {}
+  try { socket?.close() } catch { /* ignore */ }
   if (!triggerInstall) stop()
 }
