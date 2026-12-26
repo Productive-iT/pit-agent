@@ -694,6 +694,30 @@ describe('workspace persistence (#92)', () => {
   })
 })
 
+describe('cross-drive move guard (#92)', () => {
+  beforeEach(() => {
+    mocks.handlers.clear()
+  })
+
+  it('moves a file between roots when rename fails with EXDEV', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'drive-a.txt')
+    const destination = path.join(beta, 'drive-b.txt')
+    fs.writeFileSync(source, 'payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      await expect(rename(null, source, destination)).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(fs.existsSync(source)).toBe(false)
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('payload')
+  })
+})
+
 describe('tree, search, and diff across two roots (#92)', () => {
   beforeEach(() => {
     mocks.handlers.clear()

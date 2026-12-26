@@ -49,6 +49,17 @@ async function guardMutation(
   return resolved
 }
 
+/** Rename within a drive, or copy and delete across drives (#92). */
+async function renamePath(from: string, to: string): Promise<void> {
+  try {
+    await fs.promises.rename(from, to)
+  } catch (err: any) {
+    if (err?.code !== 'EXDEV') throw err
+    await fs.promises.copyFile(from, to)
+    await fs.promises.unlink(from)
+  }
+}
+
 function mutationFailure(error: unknown): { error: string; code?: string } {
   const guarded = workspaceGuardErrorPayload(error)
   if (guarded) return guarded
@@ -192,7 +203,7 @@ export function registerFsHandlers(
   ipcMain.handle('fs:rename', async (_event, oldPath: string, newPath: string) => {
     try {
       const [from, to] = await guardMutation(getWorkspacePath, getWorkspaceRoots, oldPath, newPath)
-      await fs.promises.rename(from, to)
+      await renamePath(from, to)
       notifySemanticIndexFilesChanged([from, to])
       return { success: true }
     } catch (err: any) {
