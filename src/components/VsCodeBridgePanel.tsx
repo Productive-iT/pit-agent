@@ -61,10 +61,17 @@ export default function VsCodeBridgePanel() {
   }, [workspacePath])
 
   useEffect(() => {
-    void refresh()
+    let cancelled = false
+    if (workspacePath) {
+      void window.api.vscodeStatus(workspacePath).then((next) => {
+        if (cancelled) return
+        if ('error' in next) { setActionResult(next.error); return }
+        setStatus(next)
+      }).catch(() => {})
+    }
     const timer = window.setInterval(() => { void refresh() }, 2500)
-    return () => window.clearInterval(timer)
-  }, [refresh])
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [refresh, workspacePath])
 
   const runTool = async (name: string, args: Record<string, unknown>) => {
     if (!workspacePath) return

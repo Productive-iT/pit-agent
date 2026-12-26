@@ -19,7 +19,7 @@ vi.mock('electron', () => ({
 vi.mock('fs', () => ({ default: { promises: { readFile: mocks.read, writeFile: mocks.write, rename: mocks.rename }, existsSync: () => false } }))
 vi.mock('../browserTool', () => ({ closeBrowserSessions: vi.fn() }))
 
-import { loadRuntimeSettings, registerSettingsHandlers } from '../handlers/settings'
+import { registerSettingsHandlers } from '../handlers/settings'
 import { setActiveWorkspaceRegistry } from '../lib/workspaceRegistry'
 import { UNTRUSTED_WORKSPACE_SAVE_ERROR } from '../lib/workspaceTrust'
 

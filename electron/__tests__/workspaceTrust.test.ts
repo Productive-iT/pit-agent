@@ -31,7 +31,7 @@ describe('workspaceTrust', () => {
 
   it('gives one prompt for two concurrent untrusted publishes to the same path', () => {
     let prompts = 0
-    let gate = beginTrustPrompt('C:/untrusted-a')
+    const gate = beginTrustPrompt('C:/untrusted-a')
     prompts += 1
     const duplicate = onPublishDuringTrustPrompt(gate, 'C:/untrusted-a')
     expect(duplicate.disposition).toBe('drop')

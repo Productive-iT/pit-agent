@@ -118,7 +118,7 @@ function stamp(dir) {
     try {
       latest = Math.max(latest, fs.statSync(path.join(dir, String(entry))).mtimeMs)
       count++
-    } catch {}
+    } catch { /* ignore */ }
   }
   return `${count}:${latest}`
 }
@@ -145,7 +145,7 @@ async function launch(label) {
   const kill = async () => {
     if (exited === null) {
       if (process.platform === 'win32') {
-        try { execSync(`taskkill /PID ${proc.pid} /T /F`, { stdio: 'ignore' }) } catch {}
+        try { execSync(`taskkill /PID ${proc.pid} /T /F`, { stdio: 'ignore' }) } catch { /* ignore */ }
       } else {
         proc.kill('SIGTERM')
         for (let i = 0; i < 20 && exited === null; i++) await sleep(100)
@@ -173,7 +173,7 @@ async function launch(label) {
         const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
         const page = list.find((t) => t.type === 'page' && !t.url.startsWith('devtools://'))
         if (page) target = { ...page, port }
-      } catch {}
+      } catch { /* ignore */ }
     }
   } catch (e) {
     await kill()
@@ -235,7 +235,7 @@ async function launch(label) {
     }
   }
   const close = async () => {
-    try { ws.close() } catch {}
+    try { ws.close() } catch { /* ignore */ }
     await kill()
   }
   return { evaluate, screenshot, close, errors, pageCount }
@@ -325,7 +325,7 @@ function startMockProvider() {
     req.on('data', (chunk) => { raw += chunk })
     req.on('end', () => {
       let body = {}
-      try { body = JSON.parse(raw) } catch {}
+      try { body = JSON.parse(raw) } catch { /* ignore */ }
       requests.push({ provider, body })
       const reply = mockReply(provider, body)
       const sendReply = () => {
@@ -483,7 +483,7 @@ try {
   const browserText = await a.evaluate(`window.api.toolExecute({ name: 'browser', args: { operation: 'read_page_text' }, workspace: ${JSON.stringify(workspace)}, sessionId: 'browser-smoke' })`)
   const browserShot = await a.evaluate(`window.api.toolExecute({ name: 'browser', args: { operation: 'screenshot', width: 640, height: 480 }, workspace: ${JSON.stringify(workspace)}, sessionId: 'browser-smoke' })`)
   let screenshotInfo = null
-  try { screenshotInfo = JSON.parse(browserShot?.result || '') } catch {}
+  try { screenshotInfo = JSON.parse(browserShot?.result || '') } catch { /* ignore */ }
   check('browser tool opens and reads a local page', enabledBrowser?.success && openedBrowser?.result?.includes('Browser opened') && browserText?.result?.includes('SMOKE-BROWSER-TITLE') && browserText?.result?.includes('SMOKE-BROWSER-BODY'))
   const screenshotDetail = screenshotInfo?.operation === 'screenshot'
     ? (fs.existsSync(path.join(workspace, screenshotInfo.path)) ? `${screenshotInfo.width}x${screenshotInfo.height} ${screenshotInfo.path}` : `missing file ${screenshotInfo.path}`)
@@ -750,7 +750,7 @@ try {
   for (let i = 0; i < 20; i++) {
     try {
       refreshedCatalog = JSON.parse(fs.readFileSync(settingsFile, 'utf8')).providers?.find((p) => p.id === 'groq')
-    } catch {}
+    } catch { /* ignore */ }
     if (refreshedCatalog?.models?.includes('mock-model-b')) break
     await sleep(250)
   }
@@ -902,7 +902,7 @@ try {
   if (c) await c.close()
   if (mock) mock.server.close()
   for (const dir of [userData, workspace]) {
-    try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* ignore */ }
   }
 }
 

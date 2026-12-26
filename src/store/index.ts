@@ -496,7 +496,8 @@ export const useStore = create<AppState>((set, get) => ({
   },
   closeOpenFile: (path) => {
     set((s) => {
-      const { [path]: _removed, ...openTabs } = s.openTabs
+      const openTabs = { ...s.openTabs }
+      delete openTabs[path]
       const openFiles = s.openFiles.filter((f) => f !== path)
       const fallback = openFiles[openFiles.length - 1] || null
       let paneFiles = { ...s.paneFiles }
@@ -598,8 +599,9 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => {
       const tab = s.openTabs[oldPath]
       if (!tab) return {}
-      const { [oldPath]: _removed, ...rest } = s.openTabs
-      const openTabs = { ...rest, [newPath]: tab }
+      const openTabs = { ...s.openTabs }
+      delete openTabs[oldPath]
+      openTabs[newPath] = tab
       const openFiles = s.openFiles.map((path) => (path === oldPath ? newPath : path))
       const selectedFile = s.selectedFile === oldPath ? newPath : s.selectedFile
       const paneFiles = {

@@ -59,13 +59,13 @@ export default function ModelsNativePage() {
   const [pullConsent, setPullConsent] = useState(false)
   const [pulling, setPulling] = useState(false)
   useEffect(() => { void window.api.localModelsStatus?.().then(setLocal).catch(() => {}) }, [])
+  const refreshLocal = async () => { const next = await window.api.localModelsStatus?.(); if (next) setLocal(next) }
   useEffect(() => {
     const offProgress = window.api.onLocalModelsProgress?.((progress) => { if (!download || progress.id === download.id) setDownload({ id: progress.id, bytes: progress.bytes, total: progress.total }) })
     const offDone = window.api.onLocalModelsDone?.((payload) => { if (!download || payload.id === download.id) { setDownload(null); setMessage('Model download complete.'); void refreshLocal() } })
     const offError = window.api.onLocalModelsError?.((payload) => { if (!download || payload.id === download.id) { setDownload({ id: payload.id, bytes: 0, total: 0, error: payload.error }); setMessage(payload.error) } })
     return () => { offProgress?.(); offDone?.(); offError?.() }
   }, [download])
-  const refreshLocal = async () => { const next = await window.api.localModelsStatus?.(); if (next) setLocal(next) }
   const saveLocal = async (patch: any) => { setLocal((current: any) => ({ ...current, ...patch })); const result = await window.api.localModelsSaveSettings?.(patch); if (result && 'error' in result) { setMessage(result.error); await refreshLocal() } else await refreshLocal() }
   const addLocalFile = async () => { const picked = await window.api.localModelsPickFile?.(); if (!picked?.path) return; const mode = window.confirm('Copy the model into PIT Agent user data? Cancel uses the original file in place.'); const result = await window.api.localModelsAddFile?.(picked.path, mode ? 'copy' : 'reference'); if (result?.error) setMessage(result.error); else { setMessage('GGUF model added.'); await refreshLocal() } }
   const loadLocal = async (model: any) => { setUnderstood(false); const heavy = model.fit === 'too-heavy'; if (heavy && !window.confirm(`This model needs about ${bytes(model.estimatedNeedBytes)}. Cancel is the default. Continue only if you understand the freeze risk.`)) return; if (heavy && !understood) { setMessage('Tick “I understand” before loading a heavy model.'); return } const result = await window.api.localModelsLoad?.(model.id, heavy); if (result?.error) setMessage(result.error); else { setMessage('Local model loaded.'); await refreshLocal() } }

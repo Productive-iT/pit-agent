@@ -36,9 +36,9 @@ async function ghApi(args: string[]): Promise<unknown> {
     return JSON.parse(stdout)
   } catch (error: any) {
     const status = Number(error?.status || 0)
-    if (status === 403) throw new Error('GitHub review comments request was forbidden (403).')
-    if (status === 404) throw new Error('GitHub pull request or repository was not found (404).')
-    throw new Error('Unable to read GitHub review comments.')
+    if (status === 403) throw new Error('GitHub review comments request was forbidden (403).', { cause: error })
+    if (status === 404) throw new Error('GitHub pull request or repository was not found (404).', { cause: error })
+    throw new Error('Unable to read GitHub review comments.', { cause: error })
   }
 }
 

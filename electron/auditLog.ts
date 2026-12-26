@@ -53,7 +53,7 @@ export function appendAuditEvent(userDataDir: string, event: AuditEvent): void {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const line = JSON.stringify({ ...safeEvent(event), timestamp: new Date().toISOString() })
     let lines: string[] = []
-    try { lines = boundedLines(fs.readFileSync(file, 'utf8')) } catch {}
+    try { lines = boundedLines(fs.readFileSync(file, 'utf8')) } catch { /* ignore */ }
     lines.push(line)
     let content = lines.slice(-MAX_AUDIT_ENTRIES).join('\n') + '\n'
     while (Buffer.byteLength(content, 'utf8') > MAX_AUDIT_BYTES && lines.length > 1) {

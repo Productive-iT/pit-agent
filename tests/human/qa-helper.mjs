@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 export function loadPlaywright() {
   const require = createRequire(import.meta.url)
   const candidates = [process.env.PLAYWRIGHT_PACKAGE, 'playwright'].filter(Boolean)
-  for (const name of candidates) { try { return require(name) } catch {} }
+  for (const name of candidates) { try { return require(name) } catch { /* ignore */ } }
   throw new Error('Playwright is required. Set PLAYWRIGHT_PACKAGE to a package resolution path; no dependency was installed.')
 }
 

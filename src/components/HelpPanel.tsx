@@ -20,7 +20,11 @@ export default function HelpPanel() {
   const [payload, setPayload] = useState<DiagnosticsPayload | null>(null)
   const [message, setMessage] = useState('')
   const loadDiagnostics = useCallback(async () => { try { setPayload(await window.api.readDiagnostics()); setMessage('') } catch (error: any) { setMessage(`Diagnostics unavailable: ${error?.message || String(error)}`) } }, [])
-  useEffect(() => { void loadDiagnostics() }, [loadDiagnostics])
+  useEffect(() => {
+    let cancelled = false
+    void window.api.readDiagnostics().then((next) => { if (!cancelled) { setPayload(next); setMessage('') } }).catch((error: any) => { if (!cancelled) setMessage(`Diagnostics unavailable: ${error?.message || String(error)}`) })
+    return () => { cancelled = true }
+  }, [])
   const copyDiagnostics = async () => { if (!payload) return; const result = await window.api.copyDiagnostics(payload.reportText); setMessage(result.success ? 'Diagnostics copied to the clipboard.' : result.error || 'Copy failed.') }
   const lines = (payload?.lines || []).slice(-200)
   return <section className="vd-help-page" aria-label="Help">

@@ -5,7 +5,6 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
 import { createServer } from 'node:http'
 import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -86,7 +85,7 @@ class CdpPage {
     try {
       response = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
     } catch (error) {
-      throw new Error(`${error instanceof Error ? error.message : String(error)} [expression: ${expression.slice(0, 140)}]`)
+      throw new Error(`${error instanceof Error ? error.message : String(error)} [expression: ${expression.slice(0, 140)}]`, { cause: error })
     }
     if (response.result?.exceptionDetails) throw new Error(response.result.exceptionDetails.text || 'renderer evaluation failed')
     return response.result?.result?.value
@@ -110,7 +109,7 @@ class CdpPage {
   }
 
   close() {
-    try { this.socket.close() } catch {}
+    try { this.socket.close() } catch { /* ignore */ }
   }
 }
 
@@ -128,7 +127,7 @@ async function waitForPort(portFile) {
     try {
       const port = Number(fs.readFileSync(portFile, 'utf8').split(/\r?\n/)[0])
       if (port && (await targets(port)).length) return port
-    } catch {}
+    } catch { /* ignore */ }
   }
   throw new Error('Packaged application did not expose a DevTools page')
 }
@@ -141,7 +140,7 @@ async function waitForRole(port, role, known = new Set()) {
         const page = await connect(target)
         if (await page.evaluate('window.api?.windowRole') === role) return page
         page.close()
-      } catch {}
+      } catch { /* ignore */ }
     }
     await sleep(250)
   }
@@ -155,7 +154,7 @@ async function hasRole(port, role) {
       const matches = await page.evaluate('window.api?.windowRole') === role
       page.close()
       if (matches) return true
-    } catch {}
+    } catch { /* ignore */ }
   }
   return false
 }
@@ -218,7 +217,7 @@ async function prepareFixture() {
   await fsp.writeFile(path.join(workspace, 'locked.txt'), 'locked fixture\n', 'utf8')
   await fsp.writeFile(path.join(workspace, 'delete-me.txt'), 'delete fixture\n', 'utf8')
   await fsp.writeFile(path.join(workspace, 'rename-me.txt'), 'rename fixture\n', 'utf8')
-  try { await fsp.chmod(path.join(workspace, 'readonly.txt'), 0o444) } catch {}
+  try { await fsp.chmod(path.join(workspace, 'readonly.txt'), 0o444) } catch { /* ignore */ }
   execFileSync('git', ['-C', workspace, 'init'], { stdio: 'ignore', windowsHide: true })
   execFileSync('git', ['-C', workspace, 'config', 'user.email', 'vd-qa@example.invalid'], { stdio: 'ignore', windowsHide: true })
   execFileSync('git', ['-C', workspace, 'config', 'user.name', 'VD QA'], { stdio: 'ignore', windowsHide: true })
@@ -305,7 +304,7 @@ async function main() {
         noAccess: await window.api.readDirectory('C:/System Volume Information'),
       }
     })()`)
-    try { lockProcess.kill() } catch {}
+    try { lockProcess.kill() } catch { /* ignore */ }
     const permissionErrors = [permissionResults.readOnly, permissionResults.locked, permissionResults.noAccess].filter((item) => item && typeof item.error === 'string').length
     check('permission errors are returned without renderer crashes', permissionErrors >= 2 && mainPage.errors.length === 0, `${permissionErrors}/3 blocked; ${JSON.stringify(permissionResults)}`)
 
@@ -323,7 +322,7 @@ async function main() {
     await sleep(500)
     const ideTargets = []
     for (const target of await targets(port)) {
-      try { if (await (await connect(target)).evaluate('window.api?.windowRole') === 'ide') ideTargets.push(target) } catch {}
+      try { if (await (await connect(target)).evaluate('window.api?.windowRole') === 'ide') ideTargets.push(target) } catch { /* ignore */ }
     }
     check('IDE is single-instance and second open focuses it', ideTargets.length === 1, `${ideTargets.length} IDE targets`)
     await publishWorkspace(mainPage, safeSettings, ide)
@@ -430,7 +429,7 @@ async function main() {
     const longText = await mainPage.evaluate('document.body.innerText')
     check('long chat crosses the context warning threshold', /Context is getting full|tokens \(estimate\)/.test(longText), 'long fixture restored')
     await mainPage.screenshot('long-chat-banner.png')
-    const parentBefore = await mainPage.evaluate(`window.api.listConversations()`)
+    await mainPage.evaluate(`window.api.listConversations()`)
     await mainPage.evaluate(`[...document.querySelectorAll('button')].find((node) => node.textContent.includes('Summarize'))?.click()`)
     await sleep(800)
     const summaryRecord = await mainPage.evaluate(`window.api.listConversations()`)
@@ -472,7 +471,7 @@ async function main() {
   } finally {
     mainPage.close()
     localServer?.server?.close()
-    try { child.kill() } catch {}
+    try { child.kill() } catch { /* ignore */ }
     if (process.platform === 'win32') {
       await new Promise((resolve) => execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => resolve()))
     }

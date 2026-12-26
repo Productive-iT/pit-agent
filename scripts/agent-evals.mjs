@@ -73,10 +73,10 @@ function loadGolden() {
 function killProcessTree(pid) {
   if (!pid) return
   if (process.platform === 'win32') {
-    try { execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' }) } catch {}
+    try { execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' }) } catch { /* ignore */ }
     return
   }
-  try { process.kill(-pid, 'SIGTERM') } catch {}
+  try { process.kill(-pid, 'SIGTERM') } catch { /* ignore */ }
 }
 
 function run(label, command, args, opts = {}) {
@@ -132,7 +132,7 @@ function run(label, command, args, opts = {}) {
 }
 
 function stripAnsi(text) {
-  return String(text).replace(/\u001b\[[0-9;]*m/g, '')
+  return String(text).replace(new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g'), '')
 }
 
 function parseVitest(output, minimum) {

@@ -102,16 +102,12 @@ export default function CommandPalette() {
       { id: 'active-provider', label: `Active Model: ${settings.providers.find(p => p.id === settings.activeProvider)?.name || settings.activeProvider}`, category: 'Agent', icon: '🤖', action: () => { setActivePanel('settings'); setShowCommandPalette(false) } },
       ...SETTINGS_COMMANDS.map((item) => ({ ...item, action: () => { const page = item.category.replace(/^Settings · /, '') as any; requestSettingsPage(page); setActivePanel('settings'); setShowCommandPalette(false) } })),
     ]
-  }, [settings, workspacePath, requestSettingsPage, setMode, setShowCommandPalette, setWorkspacePath, clearMessages, setActivePanel, toggleLayoutFlag, updateLayoutSettings, splitEditor, closeSplit])
+  }, [settings, requestSettingsPage, setMode, setShowCommandPalette, setWorkspacePath, clearMessages, setActivePanel, toggleLayoutFlag, updateLayoutSettings, splitEditor, closeSplit])
 
   // Debounced filter query (used by quick-open file search)
   useEffect(() => {
     if (!showCommandPalette) return
-    if (!query) {
-      setDebouncedQuery('')
-      return
-    }
-    const timer = window.setTimeout(() => setDebouncedQuery(query), FILE_FILTER_DEBOUNCE_MS)
+    const timer = window.setTimeout(() => setDebouncedQuery(query), query ? FILE_FILTER_DEBOUNCE_MS : 0)
     return () => window.clearTimeout(timer)
   }, [query, showCommandPalette])
 
@@ -126,15 +122,29 @@ export default function CommandPalette() {
 
   const itemCount = mode === 'files' ? fileResults.length : commandResults.length
 
-  useEffect(() => {
+  const listResetKey = `${mode}\u0000${debouncedQuery}`
+  const [prevListResetKey, setPrevListResetKey] = useState(listResetKey)
+  if (listResetKey !== prevListResetKey) {
+    setPrevListResetKey(listResetKey)
     setSelectedIndex(0)
     setScrollTop(0)
+  }
+  const maxSelectedIndex = Math.max(0, itemCount - 1)
+  if (selectedIndex > maxSelectedIndex) setSelectedIndex(maxSelectedIndex)
+  useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0
   }, [debouncedQuery, mode])
 
-  useEffect(() => {
-    setSelectedIndex((index) => Math.min(index, Math.max(0, itemCount - 1)))
-  }, [itemCount])
+  const [prevShowPalette, setPrevShowPalette] = useState(showCommandPalette)
+  if (showCommandPalette !== prevShowPalette) {
+    setPrevShowPalette(showCommandPalette)
+    if (showCommandPalette) {
+      setQuery('')
+      setDebouncedQuery('')
+      setSelectedIndex(0)
+      setScrollTop(0)
+    }
+  }
 
   // Open: remember focus, reset the query, focus the input. Close: return focus.
   useEffect(() => {
@@ -143,10 +153,6 @@ export default function CommandPalette() {
       if (document.activeElement instanceof HTMLElement && document.activeElement !== inputRef.current) {
         previousFocusRef.current = document.activeElement
       }
-      setQuery('')
-      setDebouncedQuery('')
-      setSelectedIndex(0)
-      setScrollTop(0)
       inputRef.current?.focus()
       return
     }

@@ -241,9 +241,10 @@ export default function MultiTerminal() {
 
   // Cleanup all on unmount
   useEffect(() => {
+    const instances = instancesRef.current
     return () => {
-      instancesRef.current.forEach((inst) => inst.cleanup())
-      instancesRef.current.clear()
+      instances.forEach((inst) => inst.cleanup())
+      instances.clear()
     }
   }, [])
 
@@ -256,7 +257,7 @@ export default function MultiTerminal() {
       cwd: workspacePath || '',
     }
     addTerminalTab(newTab)
-  }, [workspacePath])
+  }, [workspacePath, addTerminalTab])
 
   const handleCloseTab = useCallback((e: React.MouseEvent, tabId: string) => {
     e.stopPropagation()
@@ -266,7 +267,7 @@ export default function MultiTerminal() {
       instancesRef.current.delete(tabId)
     }
     removeTerminalTab(tabId)
-  }, [])
+  }, [removeTerminalTab])
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>

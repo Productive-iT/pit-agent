@@ -314,7 +314,7 @@ export async function saveConversation(
       }
       await fs.promises.rename(tmp, target)
     } catch (err) {
-      try { await fs.promises.rename(backup, target) } catch {}
+      try { await fs.promises.rename(backup, target) } catch { /* ignore */ }
       await fs.promises.rm(tmp, { force: true })
       throw err
     }

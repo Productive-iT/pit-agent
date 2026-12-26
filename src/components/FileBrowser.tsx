@@ -63,7 +63,7 @@ export default function FileBrowser() {
         if (!('error' in status)) setGitStatus(status)
       }
     } catch (err) { console.error('Failed to open folder:', err) }
-  }, [])
+  }, [setWorkspacePath, setCurrentDirectory, setIsRepo, setGitStatus])
 
   const loadDir = useCallback(async (dirPath: string) => {
     try {
@@ -78,28 +78,36 @@ export default function FileBrowser() {
     } catch (err: any) {
       setError(err.message || 'Failed to load directory')
     }
-  }, [])
+  }, [setFiles])
 
   useEffect(() => {
-    if (currentDirectory) loadDir(currentDirectory)
-  }, [currentDirectory])
+    if (!currentDirectory) return
+    let cancelled = false
+    void window.api.readDirectory(currentDirectory).then((result) => {
+      if (cancelled) return
+      if ('error' in result) { setError(result.error); return }
+      setFiles(result as FileEntry[])
+      setError(null)
+    }).catch((err: any) => { if (!cancelled) setError(err.message || 'Failed to load directory') })
+    return () => { cancelled = true }
+  }, [currentDirectory, setFiles])
 
   const openFile = useCallback((filePath: string) => {
     setSelectedFile(filePath)
     addOpenFile(filePath)
-  }, [])
+  }, [setSelectedFile, addOpenFile])
 
   const navigateUp = useCallback(async () => {
     try {
       const parent = await window.api.getParentPath(currentDirectory)
       setCurrentDirectory(parent)
     } catch (err) { console.error('Failed to navigate up:', err) }
-  }, [currentDirectory])
+  }, [currentDirectory, setCurrentDirectory])
 
   const handleDirClick = useCallback((entry: FileEntry) => {
     toggleDir(entry.path)
     setCurrentDirectory(entry.path)
-  }, [])
+  }, [toggleDir, setCurrentDirectory])
 
   const handleContextMenu = useCallback((e: React.MouseEvent, file: FileEntry) => {
     e.preventDefault()

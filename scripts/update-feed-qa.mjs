@@ -60,11 +60,6 @@ function validSha512(value) {
   return /^[A-Za-z0-9+/]{80,90}={0,2}$/.test(value)
 }
 
-function artifactPath(feed, file) {
-  const name = feed.path || file?.url || ''
-  return name.replaceAll('\\', '/')
-}
-
 async function hashFile(file) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha512')

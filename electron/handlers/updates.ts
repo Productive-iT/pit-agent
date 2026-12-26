@@ -40,7 +40,7 @@ export function logUpdaterEvent(severity: 'info' | 'warn' | 'error', message: st
 function createUpdaterLogger() {
   const write = (severity: 'info' | 'warn' | 'error', message: string) => {
     logUpdaterEvent(severity, message)
-    const sink = severity === 'error' ? console.error : severity === 'warn' ? console.warn : console.info
+    const sink = severity === 'error' ? console.error : console.warn
     sink(`[updater] ${message}`)
   }
   return {

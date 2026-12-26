@@ -34,7 +34,7 @@ export default function BranchManager() {
       const result = await window.api.gitBranches(workspacePath)
       if (!('error' in result)) setGitBranches(result)
     } catch (err) { console.error('Failed to load branches:', err) }
-  }, [workspacePath])
+  }, [workspacePath, setGitBranches])
 
   useEffect(() => { loadBranches() }, [loadBranches])
 
@@ -54,7 +54,7 @@ export default function BranchManager() {
     setNewBranch('')
     await loadBranches()
     setLoading(false)
-  }, [newBranch, workspacePath])
+  }, [newBranch, workspacePath, addTerminalEntry, loadBranches])
 
   const handleSwitch = useCallback(async (branch: string) => {
     if (!workspacePath) return
@@ -71,7 +71,7 @@ export default function BranchManager() {
     }
     await loadBranches()
     setLoading(false)
-  }, [workspacePath])
+  }, [workspacePath, addTerminalEntry, loadBranches])
 
   const handleDelete = useCallback(async (branch: string) => {
     if (!workspacePath || !confirm(`Delete branch "${branch}"?`)) return
@@ -88,7 +88,7 @@ export default function BranchManager() {
     }
     await loadBranches()
     setLoading(false)
-  }, [workspacePath])
+  }, [workspacePath, addTerminalEntry, loadBranches])
 
   const handleStash = useCallback(async () => {
     if (!workspacePath) return
@@ -105,7 +105,7 @@ export default function BranchManager() {
       addTerminalEntry({ id: Date.now().toString(), type: 'error', content: `Stash error: ${err.message}`, timestamp: Date.now() })
     }
     setLoading(false)
-  }, [workspacePath])
+  }, [workspacePath, addTerminalEntry])
 
   const handleStashPop = useCallback(async () => {
     if (!workspacePath) return
@@ -122,7 +122,7 @@ export default function BranchManager() {
       addTerminalEntry({ id: Date.now().toString(), type: 'error', content: `Stash pop error: ${err.message}`, timestamp: Date.now() })
     }
     setLoading(false)
-  }, [workspacePath])
+  }, [workspacePath, addTerminalEntry])
 
   if (!workspacePath) {
     return (

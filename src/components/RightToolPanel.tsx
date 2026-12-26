@@ -7,7 +7,6 @@ import MultiTerminal from './MultiTerminal'
 import SearchResults from './SearchResults'
 import TaskPanel from './TaskPanel'
 import VsCodeBridgePanel from './VsCodeBridgePanel'
-import { useEffect, useState } from 'react'
 
 type RightToolPanelProps = {
   tab: RightPanelTab
@@ -39,8 +38,7 @@ function contentFor(tab: RightPanelTab, selectedFile: string | null) {
 
 export default function RightToolPanel({ tab, onTab, onCollapse, width, onResizeStart }: RightToolPanelProps) {
   const selectedFile = useStore((state) => state.selectedFile)
-  const [narrow, setNarrow] = useState(width < 300)
-  useEffect(() => setNarrow(width < 300), [width])
+  const narrow = width < 300
   const current = tabs.find((item) => item.id === tab) || tabs[0]
   return (
     <aside className="vd-right-tools" style={{ width }} aria-label="Right tools area">

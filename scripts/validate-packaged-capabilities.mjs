@@ -322,7 +322,7 @@ export async function validatePackagedCapabilities({
     resources,
   })
   let ocrManifest
-  try { ocrManifest = JSON.parse(fs.readFileSync(ocrManifestSource, 'utf8')) } catch {}
+  try { ocrManifest = JSON.parse(fs.readFileSync(ocrManifestSource, 'utf8')) } catch { /* ignore */ }
   if (!ocrManifest || !/^[a-f0-9]{64}$/i.test(ocrManifest.sha256 || '')) {
     addResult(results, 'FAIL', 'English OCR pinned SHA-256', `${relativePath(repoRoot, ocrManifestSource)} is missing a valid sha256`)
   } else if (!isNonEmptyFile(ocrSource) || !isNonEmptyFile(packagedOcr)) {

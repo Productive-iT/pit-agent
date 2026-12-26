@@ -27,7 +27,7 @@ import AppMenuBar from './components/AppMenuBar'
 import CodeWorkspace from './components/CodeWorkspace'
 import { isTerminalPanelShortcut, mergeLayoutPreferences, normalizeLayoutPreferences, type LayoutPreferences } from './lib/layoutPersistence'
 import { initialSharedStateReady } from './lib/sharedStateSync'
-import type { Panel, SharedAppState } from './types'
+import type { SharedAppState } from './types'
 import { APP_NAME } from './lib/brand'
 import { applyThemePreference, normalizeThemePreference } from './lib/theme'
 import { attachDialogFocus } from './lib/dialogFocus'
@@ -39,7 +39,7 @@ type ScheduledApproval = { taskId: string; runId: string; taskName?: string; pro
 function ScheduledTaskApprovalOverlay({ request, onDecision }: { request: ScheduledApproval | null; onDecision: (approved: boolean) => void }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(() => onDecision(false))
-  onCloseRef.current = () => onDecision(false)
+  useEffect(() => { onCloseRef.current = () => onDecision(false) })
   useEffect(() => {
     if (!request) return
     return attachDialogFocus(dialogRef.current, () => onCloseRef.current())
@@ -186,13 +186,13 @@ export default function App() {
     applyThemePreference(document.documentElement, settings.theme)
   }, [settings.theme])
 
-  const persistTerminalToggle = () => {
+  const persistTerminalToggle = useCallback(() => {
     const current = useStore.getState()
     const nextLayout = mergeLayoutPreferences(current.settings.layout, { rightPanelTab: 'terminal', launcherCollapsed: false })
     const nextSettings = { ...current.settings, layout: nextLayout }
     setSettings(nextSettings)
     void window.api.saveSettings(nextSettings)
-  }
+  }, [setSettings])
 
   useEffect(() => {
     let current = true
@@ -273,7 +273,7 @@ export default function App() {
       indexStatusCleanup()
       trustRejectedCleanup?.()
     }
-  }, [])
+  }, [isIdeWindow, setAllFiles, setFiles, setGitStatus, setIsRepo, setProjectMemory, setProjectNotes, setRepoIndexStatus, setSettings, setWorkspacePath])
 
   useEffect(() => {
     const publish = () => {
@@ -332,7 +332,7 @@ export default function App() {
       flushCleanup?.()
       if (syncTimer.current !== null) window.clearTimeout(syncTimer.current)
     }
-  }, [])
+  }, [isIdeWindow])
 
   useEffect(() => {
     const toggleCodeLayout = (key: 'sidebarCollapsed' | 'terminalCollapsed' | 'historyCollapsed') => {
@@ -356,7 +356,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [codeMode, setActivePanel, setSettings])
+  }, [codeMode, persistTerminalToggle, setActivePanel, setSettings])
 
   useEffect(() => () => { resizeCleanup.current?.() }, [])
 

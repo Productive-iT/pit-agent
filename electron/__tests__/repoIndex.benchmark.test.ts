@@ -17,7 +17,7 @@ describe('repoIndex 5k-file benchmark', () => {
       const incrementalStarted = performance.now()
       const second = await buildRepoIndex(root)
       const incrementalMs = Math.round(performance.now() - incrementalStarted)
-      console.log(`repoIndex benchmark: files=${first.files} initialMs=${initialMs} incrementalMs=${incrementalMs} reused=${second.reusedFiles}`)
+      console.warn(`repoIndex benchmark: files=${first.files} initialMs=${initialMs} incrementalMs=${incrementalMs} reused=${second.reusedFiles}`)
       expect(first.files).toBe(5_000)
       expect(second.cached).toBe(true)
       expect(second.reusedFiles).toBe(5_000)

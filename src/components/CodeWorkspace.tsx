@@ -8,7 +8,7 @@ import ExplorerTree, { parentDir, type ExplorerTreeHandle } from './ExplorerTree
 import { promptDeleteOpenFile } from './CodeEditor'
 import { retargetEditorModel } from '../lib/editorModels'
 import { useStore } from '../store'
-import type { FileEntry } from '../types'
+import type { FileEntry, GitLogEntry } from '../types'
 import type { LayoutPreferences } from '../lib/layoutPersistence'
 
 type CodeWorkspaceProps = {
@@ -58,22 +58,22 @@ function CodeMenuBar({ menus }: { menus: Record<string, CodeMenuItem[]> }) {
 export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettings, onHelp, onCommandPalette }: CodeWorkspaceProps) {
   const {
     workspacePath, setAllFiles, selectedFile, setSelectedFile, addOpenFile, openFiles, openTabs,
-    fileContent, fileDirty, gitStatus, gitLog, setGitLog, settings, retargetOpenTab,
+    fileContent, fileDirty, gitStatus, setGitLog, settings, retargetOpenTab,
     editorSplit, splitEditor, closeSplit,
   } = useStore()
   const [leftTab, setLeftTab] = useState<'explorer' | 'search' | 'source-control'>('explorer')
   const [status, setStatus] = useState('Ready')
-  const [diagnostics, setDiagnostics] = useState<Array<{ severity?: string }>>([])
+  const [diagnosticsState, setDiagnostics] = useState<Array<{ severity?: string }>>([])
   const [outlineOpen, setOutlineOpen] = useState(true)
   const [timelineOpen, setTimelineOpen] = useState(false)
-  const [fileGitLog, setFileGitLog] = useState<typeof gitLog>([])
+  const [fileGitLogState, setFileGitLogState] = useState<{ file: string; entries: GitLogEntry[] }>({ file: '', entries: [] })
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
   const resizeCleanup = useRef<(() => void) | null>(null)
   const explorerRef = useRef<ExplorerTreeHandle>(null)
 
   useEffect(() => () => resizeCleanup.current?.(), [])
   useEffect(() => {
-    if (!workspacePath || !selectedFile) { setDiagnostics([]); return }
+    if (!workspacePath || !selectedFile) return
     let cancelled = false
     void window.api.lspDiagnostics(workspacePath, selectedFile).then((next) => { if (!cancelled && Array.isArray(next)) setDiagnostics(next) })
     return () => { cancelled = true }
@@ -83,13 +83,13 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     void window.api.gitLog(workspacePath, 30).then((next) => { if (Array.isArray(next)) setGitLog(next) })
   }, [workspacePath, setGitLog])
   useEffect(() => {
-    if (!workspacePath || !selectedFile) { setFileGitLog([]); return }
+    if (!workspacePath || !selectedFile) return
     let cancelled = false
     const loadFileLog = window.api.gitFileLog
     if (typeof loadFileLog !== 'function') return
     void loadFileLog(workspacePath, selectedFile, 20).then((next) => {
-      if (!cancelled && Array.isArray(next)) setFileGitLog(next)
-    }).catch(() => { if (!cancelled) setFileGitLog([]) })
+      if (!cancelled && Array.isArray(next)) setFileGitLogState({ file: selectedFile, entries: next })
+    }).catch(() => { if (!cancelled) setFileGitLogState({ file: selectedFile, entries: [] }) })
     return () => { cancelled = true }
   }, [workspacePath, selectedFile])
   useEffect(() => {
@@ -189,6 +189,9 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     window.addEventListener('pointerup', up, { once: true })
     resizeCleanup.current = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
   }
+
+  const diagnostics = workspacePath && selectedFile ? diagnosticsState : []
+  const fileGitLog = workspacePath && selectedFile && fileGitLogState.file === selectedFile ? fileGitLogState.entries : []
 
   const menus: Record<string, CodeMenuItem[]> = {
     File: [

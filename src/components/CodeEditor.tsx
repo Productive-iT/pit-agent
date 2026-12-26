@@ -44,7 +44,6 @@ import {
   ensureEditorModel,
   getEditorModel,
   isModelChangeSuppressed,
-  retargetEditorModel,
   setEditorModelContent,
   setMonacoApi,
 } from '../lib/editorModels'
@@ -162,8 +161,8 @@ type CodeEditorProps = { pane?: 'primary' | 'secondary' }
 
 export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
   const {
-    selectedFile: focusedFile, setSelectedFile, fileContent, setFileContent,
-    fileDirty, openFiles, openTabs, addOpenFile, closeOpenFile,
+    selectedFile: focusedFile, setSelectedFile, fileContent,
+    openFiles, openTabs, addOpenFile, closeOpenFile,
     ensureOpenTab, applyTabEdit, markTabSaved, setTabSavedAltVersion, getDirtyFiles,
     allFiles, addTerminalEntry, workspacePath, fileEditHistory, removeFileEdit, settings,
     paneFiles, activePane, focusPane, setPaneFile,
@@ -221,7 +220,6 @@ export default function CodeEditor({ pane = 'primary' }: CodeEditorProps) {
   }, [settings.autocompleteEnabled, settings.inlineSuggestionsEnabled])
 
   const language = useMemo(() => selectedFile ? getLanguage(selectedFile) : 'plaintext', [selectedFile])
-  const hasTsLanguageService = language === 'typescript' || language === 'javascript'
   const hasLanguageService = hasLspSupport(language)
   const latestInlineEdit = useMemo(() => {
     if (!selectedFile) return null

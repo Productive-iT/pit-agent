@@ -113,7 +113,6 @@ try {
   // Clicking that screen location keeps this a real UI test even when the
   // overlay is not exposed as an accessibility node.
   await action(page, 'dismiss-sign-in', async () => {
-    const viewport = page.viewportSize() || { width: 1800, height: 1000 }
     const withoutSignIn = page.getByText(/Continue without Signing In/i).last()
     const getStarted = page.getByText('Get Started', { exact: true }).last()
     if (await getStarted.count() && await getStarted.isVisible().catch(() => false)) await getStarted.click()

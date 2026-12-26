@@ -68,7 +68,7 @@ const userDataMigration = qaUserData ? { status: 'skipped' as const, reason: 'sa
 app.setPath('userData', qaUserData || stableUserDataPath(appDataPath))
 if (userDataMigration.status === 'migrated') {
   const message = `${APP_NAME}: migrated userData from "${LEGACY_USER_DATA_FOLDER}" to "${USER_DATA_FOLDER}" (legacy folder kept)`
-  console.info(message)
+  console.warn(message)
   try {
     appendDiagnosticsLog(app.getPath('userData'), { source: 'main', severity: 'info', message })
   } catch {

@@ -78,9 +78,11 @@ export default function ModelCompare({ prompt, context, history, conversationId,
   const compareIdRef = useRef<string | null>(null)
   const bufferRef = useRef<CompareStreamEvent[]>([])
   const settingsRef = useRef(settings)
-  settingsRef.current = settings
   const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
+  useEffect(() => {
+    settingsRef.current = settings
+    onCloseRef.current = onClose
+  })
 
   const candidates = useMemo<CompareModelCandidate[]>(() => listCompareCandidates(settings), [settings])
   const providers = useMemo(() => settings.providers || [], [settings.providers])
@@ -138,11 +140,8 @@ export default function ModelCompare({ prompt, context, history, conversationId,
     return () => { unsubscribe?.() }
   }, [applyEvent])
 
-  useEffect(() => {
-    if (phase === 'running' && panes.length > 0 && panes.every((pane) => TERMINAL.includes(pane.status))) {
-      setPhase('done')
-    }
-  }, [panes, phase])
+  const allPanesTerminal = panes.length > 0 && panes.every((pane) => TERMINAL.includes(pane.status))
+  const displayPhase: Phase = phase === 'running' && allPanesTerminal ? 'done' : phase
 
   const flushBuffered = useCallback((compareId: string) => {
     const matching = bufferRef.current.filter((event) => event.compareId === compareId)
@@ -225,9 +224,9 @@ export default function ModelCompare({ prompt, context, history, conversationId,
   }, [])
 
   const close = useCallback(() => {
-    if (phase === 'running') void stopAll()
+    if (displayPhase === 'running') void stopAll()
     onCloseRef.current()
-  }, [phase, stopAll])
+  }, [displayPhase, stopAll])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -258,7 +257,7 @@ export default function ModelCompare({ prompt, context, history, conversationId,
     await onUseWinner({ providerId: pane.providerId, model: pane.model, content: pane.text, compared })
   }, [panes, onUseWinner])
 
-  if (phase === 'pick') {
+  if (displayPhase === 'pick') {
     const remoteKeys = new Set(remoteSelected.map((ref) => compareModelKey(ref)))
     return (
       <div className="vd-dialog-backdrop" onClick={close}>
@@ -308,7 +307,7 @@ export default function ModelCompare({ prompt, context, history, conversationId,
     )
   }
 
-  if (phase === 'confirm') {
+  if (displayPhase === 'confirm') {
     return (
       <div className="vd-dialog-backdrop" onClick={() => setPhase('pick')}>
         <div className="vd-compare-dialog" role="dialog" aria-label="Confirm remote models" data-testid="compare-confirm" onClick={(event) => event.stopPropagation()}>
@@ -336,7 +335,7 @@ export default function ModelCompare({ prompt, context, history, conversationId,
     )
   }
 
-  const running = phase === 'running'
+  const running = displayPhase === 'running'
   return (
     <div className="vd-dialog-backdrop">
       <div className="vd-compare-dialog" role="dialog" aria-label="Model compare results" data-testid="compare-panes" onClick={(event) => event.stopPropagation()}>

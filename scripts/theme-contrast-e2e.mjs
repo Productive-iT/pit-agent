@@ -101,7 +101,7 @@ const auditVisibleContrast = `(() => {
     const directText = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent || '').join(' ').trim()
     if (directText) {
       const large = Number.parseFloat(style.fontSize) >= 24 || (Number.parseFloat(style.fontSize) >= 18.66 && Number.parseInt(style.fontWeight || '400') >= 700)
-      const icon = /^[\s\p{P}\p{S}\p{Extended_Pictographic}]+$/u.test(directText)
+      const icon = /^[sp{P}p{S}p{Extended_Pictographic}]+$/u.test(directText)
       inspect(element.tagName.toLowerCase(), style.color, element, large || icon ? 3 : 4.5, directText)
     }
     if (element instanceof HTMLInputElement && element.placeholder && visible(element)) {

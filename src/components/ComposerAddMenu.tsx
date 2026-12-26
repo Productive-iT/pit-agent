@@ -108,7 +108,7 @@ export default function ComposerAddMenu(props: Props) {
     }
   }
 
-  let lastSection = ''
+  const sectionOf = (item: ComposerMenuItem) => item.group || (item.section === 'add' ? 'Add' : 'Tools')
   return (
     <div
       ref={menuRef}
@@ -128,9 +128,8 @@ export default function ComposerAddMenu(props: Props) {
       </div>
       {items.length === 0 && <div style={{ padding: 12, fontSize: 12, color: 'var(--text-muted)' }}>No matching capabilities.</div>}
       {items.map((item, index) => {
-        const section = item.group || (item.section === 'add' ? 'Add' : 'Tools')
-        const heading = section !== lastSection
-        lastSection = section
+        const section = sectionOf(item)
+        const heading = index === 0 || section !== sectionOf(items[index - 1])
         return (
           <div key={item.id}>
             {heading && <div style={{ padding: '8px 9px 4px', fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>{section}</div>}

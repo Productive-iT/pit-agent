@@ -253,7 +253,7 @@ export async function writeExcelFile(filePath: string, rows: unknown, sheetName 
 function decodePdfLiteral(value: string): string {
   if (value.startsWith('<') && value.endsWith('>')) {
     const hex = value.slice(1, -1).replace(/\s/g, '')
-    try { return Buffer.from(hex.length % 2 ? `${hex}0` : hex, 'hex').toString('utf16le').replace(/\u0000/g, '') } catch { return '' }
+    try { return Buffer.from(hex.length % 2 ? `${hex}0` : hex, 'hex').toString('utf16le').replaceAll('\u0000', '') } catch { return '' }
   }
   return value.slice(1, -1)
     .replace(/\\([\\()nrtbf])/g, (_match, escaped: string) => ({ '\\': '\\', '(': '(', ')': ')', n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' }[escaped] || escaped))

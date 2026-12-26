@@ -88,9 +88,9 @@ const DEFAULT_PROVIDERS = [
 
 function localFallbackKey(): Buffer {
   let machineId = ''
-  try { machineId = fs.readFileSync('/etc/machine-id', 'utf8').trim() } catch {}
+  try { machineId = fs.readFileSync('/etc/machine-id', 'utf8').trim() } catch { /* ignore */ }
   let username = ''
-  try { username = os.userInfo().username } catch {}
+  try { username = os.userInfo().username } catch { /* ignore */ }
   const identity = [process.platform, process.arch, os.hostname(), username, machineId, app.getPath('userData')].join('\0')
   return createHash('sha256').update(`VD Agent local keyring v1\0${identity}`).digest()
 }
@@ -154,7 +154,7 @@ function loadPrivateEnv(): Record<string, string> {
     try {
       if (!fs.existsSync(file)) continue
       Object.assign(merged, parseDotEnv(fs.readFileSync(file, 'utf-8')))
-    } catch {}
+    } catch { /* ignore */ }
   }
   return merged
 }
@@ -359,7 +359,9 @@ export function registerSettingsHandlers(deps: { onSaved?: (settings: Record<str
         mcp: normalizeMcpSettings(settings.mcp),
         pricingTable: normalizePricingTable(settings.pricingTable),
         providers: settings.providers?.map((provider: any) => {
-          const { hasKey: _hasKey, clearKey: _clearKey, ...rest } = provider
+          const rest = { ...provider }
+          delete rest.hasKey
+          delete rest.clearKey
           return {
             ...rest,
             apiKey: secureStoredApiKey(provider, previousKeys.get(provider.id), encryptApiKey),

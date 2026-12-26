@@ -6,7 +6,7 @@ import { createHash } from 'crypto'
 import { embeddingPrefixForModel, estimateMemoryNeed, fitBadge, isAllowedHuggingFaceUrl, isGguf, recommendModels, sanitizeModelFileName, type LocalHardware, type LocalModelRecord } from '../src/lib/localModels'
 import { appendDiagnosticsLog } from './diagnostics'
 import { confirmAgentAction } from './approvalDialog'
-import { cleanPartialModels, downloadModelFile, type DownloadRequest } from './localModelsDownload'
+import { cleanPartialModels, downloadModelFile } from './localModelsDownload'
 import { listHuggingFaceGgufFiles } from './localModelsHf'
 import { setSemanticEmbedder } from './memoryStore'
 import { SemanticEmbeddingSlot, prefixedEmbedding } from './semanticEmbedding'
@@ -36,7 +36,7 @@ async function loadState(): Promise<LocalState> {
   try { return { ...defaultState(), ...JSON.parse(await fs.promises.readFile(statePath(), 'utf8')) } } catch { return defaultState() }
 }
 async function saveState(state: LocalState) { await fs.promises.mkdir(path.dirname(statePath()), { recursive: true }); await fs.promises.writeFile(statePath(), JSON.stringify(state, null, 2), 'utf8') }
-function audit(message: string) { try { appendDiagnosticsLog(app.getPath('userData'), { source: 'main', severity: 'info', message }) } catch {} }
+function audit(message: string) { try { appendDiagnosticsLog(app.getPath('userData'), { source: 'main', severity: 'info', message }) } catch { /* ignore */ } }
 async function requireApproval(event: Electron.IpcMainInvokeEvent, title: string, detail: string): Promise<void> {
   const owner = BrowserWindow.fromWebContents(event.sender)
   const approval = await confirmAgentAction(owner, title, detail)
@@ -138,10 +138,10 @@ export type SemanticEmbeddingAccess = {
  */
 export async function acquireSemanticEmbedding(): Promise<SemanticEmbeddingAccess> {
   const settings = await loadRuntimeSettings()
-  let selected: LocalModelRecord | null = null
+  let selected: LocalModelRecord | null
   try { selected = await loadSemanticEmbeddingModel(settings) } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    throw new Error(`Local embedding model is unavailable (${detail}). Keyword search stays active.`)
+    throw new Error(`Local embedding model is unavailable (${detail}). Keyword search stays active.`, { cause: error })
   }
   if (!selected) throw new Error('No local embedding model is installed. Download a small embedding GGUF in Settings → Models → Local models. Keyword search stays active.')
   const prefixed = prefixedEmbedding(embeddingSlot, embeddingPrefixForModel(selected))
@@ -202,7 +202,7 @@ export function registerLocalModelHandlers() {
     return listHuggingFaceGgufFiles(repoOrUrl, async (input, init) => { const token = await readHfToken(); return fetch(input, { ...init, headers: { ...(init?.headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) } }) })
   })
   ipcMain.handle('localModels:download', async (event, request: { url: string; name: string; sizeBytes?: number; sha256?: string; id?: string }) => {
-    const state = await ensureEnabled(); const safeName = sanitizeModelFileName(request.name)
+    await ensureEnabled(); const safeName = sanitizeModelFileName(request.name)
     if (!isAllowedHuggingFaceUrl(request.url)) throw new Error('Only huggingface.co HTTPS URLs are allowed.')
     if (request.sizeBytes && hardware().freeDiskBytes > 0 && request.sizeBytes > hardware().freeDiskBytes) throw new Error('Not enough free disk space for this model.')
     await requireApproval(event, 'Approve local model download', `Download ${safeName} from Hugging Face? This writes a model file to local user data.`)

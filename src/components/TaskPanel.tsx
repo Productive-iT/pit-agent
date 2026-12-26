@@ -13,7 +13,7 @@
  * - Timestamps for each step
  * - Error display
  */
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useStore } from '../store'
 import type { AgentTask, CheckpointSummary, ToolExecutionSummary, VerificationSummary } from '../types'
 
@@ -101,9 +101,7 @@ export default function TaskPanel() {
     focusTask(ordered[nextIndex].id)
   }
 
-  useEffect(() => {
-    if (!expandedTask && tasks.length > 0) setExpandedTask(tasks[tasks.length - 1].id)
-  }, [tasks, expandedTask])
+  if (!expandedTask && tasks.length > 0) setExpandedTask(tasks[tasks.length - 1].id)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>

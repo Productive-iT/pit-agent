@@ -104,7 +104,6 @@ export function runAgentCommand(options: AgentCommandOptions): Promise<AgentComm
     let activityTail = ''
     let lastOutputAt = 0
     let outputTimer: ReturnType<typeof setTimeout> | undefined
-    let timeout: ReturnType<typeof setTimeout> | undefined
     let timedOut = false
     let spawnError: Error | undefined
     let settled = false
@@ -157,7 +156,7 @@ export function runAgentCommand(options: AgentCommandOptions): Promise<AgentComm
     child.stdout?.on('data', (chunk) => onChunk('stdout', chunk))
     child.stderr?.on('data', (chunk) => onChunk('stderr', chunk))
     child.once('error', (error) => { spawnError = error })
-    timeout = setTimeout(() => {
+    const timeout = setTimeout(() => {
       timedOut = true
       killAgentChild(child)
       if (prepared.containerName) killSandboxContainer(prepared.containerName)
@@ -166,7 +165,7 @@ export function runAgentCommand(options: AgentCommandOptions): Promise<AgentComm
     const settle = (code: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return
       settled = true
-      if (timeout) clearTimeout(timeout)
+      clearTimeout(timeout)
       if (outputTimer) clearTimeout(outputTimer)
       emitOutput(true)
       untrack(options.runId, child)

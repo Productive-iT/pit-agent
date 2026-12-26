@@ -34,7 +34,7 @@ function notesFile(baseDir: string, workspace: string) {
 const globalNotesFile = (baseDir: string) => path.join(baseDir, 'global-notes.json')
 
 export async function loadGlobalNotes(baseDir: string): Promise<GlobalNotes> {
-  try { const stored = JSON.parse(await fs.promises.readFile(globalNotesFile(baseDir), 'utf8')) as Partial<GlobalNotes>; if (stored.version === 1 && typeof stored.content === 'string') return { version: 1, updatedAt: Number(stored.updatedAt) || 0, content: redactWorkspaceContext(stored.content).slice(0, 12_000) } } catch {}
+  try { const stored = JSON.parse(await fs.promises.readFile(globalNotesFile(baseDir), 'utf8')) as Partial<GlobalNotes>; if (stored.version === 1 && typeof stored.content === 'string') return { version: 1, updatedAt: Number(stored.updatedAt) || 0, content: redactWorkspaceContext(stored.content).slice(0, 12_000) } } catch { /* ignore */ }
   return { version: 1, updatedAt: 0, content: '' }
 }
 export async function saveGlobalNotes(baseDir: string, content: string): Promise<GlobalNotes> {
@@ -48,7 +48,7 @@ export async function loadProjectNotes(baseDir: string, workspace: string): Prom
     if (stored.version === 1 && stored.workspace === root && typeof stored.content === 'string') {
       return { version: 1, workspace: root, updatedAt: typeof stored.updatedAt === 'number' ? stored.updatedAt : 0, content: stored.content.slice(0, 12_000) }
     }
-  } catch {}
+  } catch { /* ignore */ }
   return { version: 1, workspace: root, updatedAt: 0, content: '' }
 }
 
@@ -73,7 +73,7 @@ async function fingerprint(workspace: string) {
     try {
       const stat = await fs.promises.stat(path.join(workspace, name))
       parts.push(`${name}:${stat.size}:${stat.mtimeMs}`)
-    } catch {}
+    } catch { /* ignore */ }
   }
   return crypto.createHash('sha256').update(parts.join('|')).digest('hex')
 }
@@ -93,7 +93,7 @@ export async function buildProjectMemory(workspace: string): Promise<ProjectMemo
       sections.push(`Package: ${pkg.name || '(unnamed)'}${pkg.version ? ` v${pkg.version}` : ''}`)
       if (scripts) sections.push(`Commands: ${scripts}`)
       if (deps.length) sections.push(`Main dependencies: ${deps.join(', ')}`)
-    } catch {}
+    } catch { /* ignore */ }
   }
 
   const instructions = []
@@ -123,7 +123,7 @@ export async function loadProjectMemory(baseDir: string, workspace: string, forc
     try {
       const stored = JSON.parse(await fs.promises.readFile(target, 'utf-8')) as ProjectMemory
       if (stored?.version === 1 && stored.workspace === path.resolve(workspace) && stored.fingerprint === currentFingerprint) return stored
-    } catch {}
+    } catch { /* ignore */ }
   }
   const memory = await buildProjectMemory(workspace)
   await fs.promises.mkdir(baseDir, { recursive: true })

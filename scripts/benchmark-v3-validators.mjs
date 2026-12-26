@@ -6,7 +6,6 @@ import { promisify } from 'node:util'
 import yauzl from 'yauzl'
 
 const execFileAsync = promisify(execFile)
-const ZIP_SIGNATURE = Buffer.from([0x50, 0x4b, 0x03, 0x04])
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 export async function listFiles(root, options = {}) {
@@ -92,7 +91,7 @@ async function findNestedPackageClone(root) {
     try {
       const packageJson = JSON.parse(await readText(file))
       if (packageJson?.name === 'vd-agent' || (await fs.stat(path.join(candidate, 'src')).catch(() => null))?.isDirectory()) return candidate
-    } catch {}
+    } catch { /* ignore */ }
   }
   return null
 }

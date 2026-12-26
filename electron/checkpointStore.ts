@@ -301,7 +301,7 @@ export async function listCheckpoints(baseDir: string, sessionId: string): Promi
   for (const name of names.filter((n) => n.endsWith('.json'))) {
     try {
       checkpoints.push(await readCheckpoint(baseDir, sessionId, name.slice(0, -5)))
-    } catch {}
+    } catch { /* ignore */ }
   }
   return checkpoints.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
 }

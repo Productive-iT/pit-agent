@@ -57,11 +57,11 @@ export function generateChecklist({ options, template = fs.readFileSync(template
     handle = fs.openSync(options.output, 'wx')
     fs.writeFileSync(handle, render(template, options), 'utf8')
   } catch (error) {
-    if (error?.code === 'EEXIST') throw new Error(`Refusing to overwrite existing checklist: ${options.output}`)
+    if (error?.code === 'EEXIST') throw new Error(`Refusing to overwrite existing checklist: ${options.output}`, { cause: error })
     throw error
   } finally {
     if (handle !== undefined) {
-      try { fs.closeSync(handle) } catch {}
+      try { fs.closeSync(handle) } catch { /* ignore */ }
     }
   }
   return options.output

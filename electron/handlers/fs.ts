@@ -189,7 +189,7 @@ export function registerFsHandlers(
           results.push({ name: entry.name, path: fullPath, isDirectory: entry.isDirectory() })
           if (entry.isDirectory()) await walk(fullPath, depth + 1)
         }
-      } catch {}
+      } catch { /* ignore */ }
     }
     await walk(dirPath, 0)
     return results

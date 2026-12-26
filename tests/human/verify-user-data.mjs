@@ -1,5 +1,4 @@
 import path from 'node:path'
-import fs from 'node:fs/promises'
 import { loadPlaywright } from './qa-helper.mjs'
 
 const exe = path.resolve(process.argv[2])
