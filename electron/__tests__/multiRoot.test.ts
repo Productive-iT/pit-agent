@@ -1,0 +1,661 @@
+// @vitest-environment node
+/**
+ * @author Virender Dhiman
+ * @year 2026
+ * @project PIT Agent
+ * @license Proprietary. See LICENSE.
+ */
+/**
+ * Multi-root workspace coverage (#92): path guard, root model, persistence,
+ * legacy migration, search/tree across roots, agent writes, and diff mentions.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const mocks = vi.hoisted(() => ({
+  handlers: new Map<string, (...args: any[]) => any>(),
+  userData: '',
+}))
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, fn: (...args: any[]) => any) => { mocks.handlers.set(channel, fn) },
+    removeHandler: () => {},
+    on: () => {},
+  },
+  app: { getPath: () => mocks.userData, getAppPath: () => mocks.userData, isPackaged: false },
+  BrowserWindow: class {
+    static fromWebContents() { return null }
+    static getAllWindows() { return [] }
+  },
+  dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+  nativeImage: {},
+  safeStorage: { isEncryptionAvailable: () => false },
+  shell: {},
+}))
+
+vi.mock('../handlers/settings', () => ({
+  loadRuntimeSettings: async () => ({
+    permissionMode: 'auto',
+    restrictedCommandMode: false,
+    browserToolEnabled: false,
+    commandAllowlist: [],
+    neverRunCommands: [],
+    terminalSandboxMode: 'off',
+  }),
+}))
+
+vi.mock('../handlers/git', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../handlers/git')>()
+  return actual
+})
+
+import {
+  addRoot,
+  canonicalRootPath,
+  createWorkspaceFromPath,
+  MAX_WORKSPACE_ROOTS,
+  parseWorkspaceRecord,
+  pathKey,
+  removeRoot,
+  resolveAgentPath,
+  resolveInWorkspace,
+  serializeWorkspace,
+  WORKSPACE_SCHEMA_VERSION,
+  type Workspace,
+} from '../lib/multiRoot'
+import { WorkspaceStore } from '../lib/workspaceStore'
+import { registerFsHandlers } from '../handlers/fs'
+import { registerToolHandlers } from '../handlers/tools'
+import { gitDiffForMention } from '../handlers/git'
+import { searchWorkspaceFiles } from '../lib/workspaceSearch'
+import { resolveContextMentions } from '../mentions'
+
+const cleanups: string[] = []
+function tempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  cleanups.push(dir)
+  return dir
+}
+
+async function workspaceWithTwoRoots() {
+  const parent = tempDir('pit-mr-parent-')
+  const alpha = path.join(parent, 'alpha')
+  const beta = path.join(parent, 'beta')
+  fs.mkdirSync(alpha, { recursive: true })
+  fs.mkdirSync(beta, { recursive: true })
+  const single = createWorkspaceFromPath(alpha)
+  const added = await addRoot(single, beta)
+  if (!added.ok) throw new Error(added.error)
+  return { parent, alpha, beta, workspace: added.workspace, roots: added.workspace.roots }
+}
+
+function trySymlink(target: string, link: string): boolean {
+  try {
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+    return true
+  } catch {
+    return false
+  }
+}
+
+afterEach(() => {
+  for (const dir of cleanups.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+describe('multi-root workspace model (#92)', () => {
+  it('creates a one-root workspace from a legacy path without changing the path', () => {
+    const dir = tempDir('pit-mr-single-')
+    const workspace = createWorkspaceFromPath(dir)
+    expect(workspace.roots).toHaveLength(1)
+    expect(pathKey(workspace.roots[0].path)).toBe(pathKey(dir))
+    expect(workspace.primaryRootId).toBe(workspace.roots[0].id)
+    expect(workspace.roots[0].name).toBe(path.basename(dir))
+  })
+
+  it('adds a second root and rejects duplicates, nested roots, and containing roots by name', async () => {
+    const { parent, alpha, beta, workspace } = await workspaceWithTwoRoots()
+    expect(workspace.roots.map((root) => pathKey(root.path))).toEqual([pathKey(alpha), pathKey(beta)])
+
+    const duplicate = await addRoot(workspace, beta)
+    expect(duplicate.ok).toBe(false)
+    if (!duplicate.ok) expect(duplicate.error).toContain('already a workspace root')
+
+    if (process.platform === 'win32') {
+      const caseVariant = await addRoot(workspace, beta.toUpperCase())
+      expect(caseVariant.ok).toBe(false)
+    }
+
+    const inner = path.join(beta, 'nested')
+    fs.mkdirSync(inner, { recursive: true })
+    const nestedResult = await addRoot(workspace, inner)
+    expect(nestedResult.ok).toBe(false)
+    if (!nestedResult.ok) expect(nestedResult.error).toContain('is inside existing root beta')
+
+    const outerParent = path.join(parent, 'outer')
+    const child = path.join(outerParent, 'child')
+    fs.mkdirSync(child, { recursive: true })
+    const outerSingle = createWorkspaceFromPath(outerParent)
+    const containing = await addRoot(outerSingle, child)
+    expect(containing.ok).toBe(false)
+    if (!containing.ok) expect(containing.error).toContain('is inside existing root outer')
+
+    const parentWorkspace = createWorkspaceFromPath(child)
+    const parentResult = await addRoot(parentWorkspace, outerParent)
+    expect(parentResult.ok).toBe(false)
+    if (!parentResult.ok) expect(parentResult.error).toContain('contains existing root')
+  })
+
+  it('rejects a drive or filesystem root', async () => {
+    const rootPath = process.platform === 'win32' ? `${process.env.SystemDrive || 'C:'}\\` : '/'
+    const result = await canonicalRootPath(rootPath)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toContain('drive or filesystem root')
+  })
+
+  it('caps the workspace at 10 roots', async () => {
+    const base = tempDir('pit-mr-cap-')
+    let workspace: Workspace = createWorkspaceFromPath(path.join(base, 'root-0'))
+    for (let index = 1; index < MAX_WORKSPACE_ROOTS; index++) {
+      const dir = path.join(base, `root-${index}`)
+      fs.mkdirSync(dir, { recursive: true })
+      const added = await addRoot(workspace, dir)
+      expect(added.ok).toBe(true)
+      if (added.ok) workspace = added.workspace
+    }
+    const extra = path.join(base, 'root-extra')
+    fs.mkdirSync(extra, { recursive: true })
+    const overflow = await addRoot(workspace, extra)
+    expect(overflow.ok).toBe(false)
+    if (!overflow.ok) expect(overflow.error).toContain('at most 10 roots')
+  })
+
+  it('refuses to remove the last root and refuses removed roots afterwards', async () => {
+    const { workspace, beta, roots } = await workspaceWithTwoRoots()
+    const single = createWorkspaceFromPath(beta)
+    const last = removeRoot(single, single.roots[0].id)
+    expect(last.ok).toBe(false)
+
+    const removed = removeRoot(workspace, roots[1].id)
+    expect(removed.ok).toBe(true)
+    if (!removed.ok) return
+    expect(removed.workspace.roots).toHaveLength(1)
+    const hit = await resolveInWorkspace(path.join(beta, 'file.txt'), removed.workspace.roots)
+    expect('error' in hit).toBe(true)
+  })
+})
+
+describe('resolveInWorkspace guard (#92)', () => {
+  it('accepts each root and rejects paths outside all roots', async () => {
+    const { parent, alpha, beta } = await workspaceWithTwoRoots()
+    fs.writeFileSync(path.join(alpha, 'a.txt'), 'a')
+    fs.writeFileSync(path.join(beta, 'b.txt'), 'b')
+    const roots = (createWorkspaceFromPath(alpha)).roots
+    const two = (await addRoot({ ...createWorkspaceFromPath(alpha), roots, primaryRootId: roots[0].id }, beta))
+    expect(two.ok).toBe(true)
+    if (!two.ok) return
+    const hitA = await resolveInWorkspace(path.join(alpha, 'a.txt'), two.workspace.roots)
+    const hitB = await resolveInWorkspace(path.join(beta, 'b.txt'), two.workspace.roots)
+    expect('root' in hitA && hitA.root.name).toBe('alpha')
+    expect('root' in hitB && hitB.root.name).toBe('beta')
+    expect('root' in hitB && hitB.rel).toBe('b.txt')
+
+    const outside = path.join(parent, 'outside.txt')
+    const miss = await resolveInWorkspace(outside, two.workspace.roots)
+    expect('error' in miss && miss.code).toBe('OUTSIDE_WORKSPACE')
+  })
+
+  it('rejects the sibling-prefix trick (D:\\a vs D:\\ab)', async () => {
+    const parent = tempDir('pit-mr-prefix-')
+    const a = path.join(parent, 'a')
+    const ab = path.join(parent, 'ab')
+    fs.mkdirSync(a)
+    fs.mkdirSync(ab)
+    fs.writeFileSync(path.join(ab, 'secret.txt'), 'secret')
+    const hit = await resolveInWorkspace(path.join(ab, 'secret.txt'), [a])
+    expect('error' in hit).toBe(true)
+  })
+
+  it('rejects .. traversal out of a root', async () => {
+    const { parent, alpha, roots } = await workspaceWithTwoRoots()
+    const outside = path.join(parent, 'escape.txt')
+    fs.writeFileSync(outside, 'x')
+    const hit = await resolveInWorkspace(path.join(alpha, '..', 'escape.txt'), roots)
+    expect('error' in hit).toBe(true)
+    expect('error' in (await resolveInWorkspace(outside, roots))).toBe(true)
+  })
+
+  const symlinkProbe = (() => {
+    const root = tempDir('pit-mr-sym-probe-')
+    const outside = tempDir('pit-mr-sym-out-')
+    const ok = trySymlink(outside, path.join(root, 'escape'))
+    return ok
+  })()
+
+  ;(symlinkProbe ? it : it.skip)('rejects a symlink/junction escape into an outside directory', async () => {
+    const root = tempDir('pit-mr-sym-')
+    const outside = tempDir('pit-mr-sym-target-')
+    fs.symlinkSync(outside, path.join(root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
+    fs.writeFileSync(path.join(outside, 'leak.txt'), 'leak')
+    const hit = await resolveInWorkspace(path.join(root, 'escape', 'leak.txt'), [root])
+    expect('error' in hit).toBe(true)
+  })
+})
+
+describe('agent relative paths across roots (#92)', () => {
+  it('resolves "<rootName>/rel" to that root, plain paths to the primary root, and rejects ambiguous names', async () => {
+    const { alpha, beta } = await workspaceWithTwoRoots()
+    const workspace = (await addRoot(createWorkspaceFromPath(alpha), beta)) as { ok: true; workspace: Workspace }
+    const roots = workspace.workspace.roots
+    const primaryRootId = workspace.workspace.primaryRootId
+    const inBeta = await resolveAgentPath('beta/src/file.ts', roots, primaryRootId)
+    expect(inBeta.ok).toBe(true)
+    if (inBeta.ok) {
+      expect(pathKey(inBeta.root.path)).toBe(pathKey(beta))
+      expect(inBeta.rel).toBe('src/file.ts')
+    }
+    const inPrimary = await resolveAgentPath('README.md', roots, primaryRootId)
+    expect(inPrimary.ok && pathKey(inPrimary.root.path)).toBe(pathKey(alpha))
+    const escape = await resolveAgentPath('beta/../alpha/file.ts', roots, primaryRootId)
+    expect(escape.ok && pathKey(escape.root.path)).toBe(pathKey(alpha))
+
+    const parent = tempDir('pit-mr-ambiguous-')
+    const one = path.join(parent, 'one', 'shared')
+    const two = path.join(parent, 'two', 'shared')
+    fs.mkdirSync(one, { recursive: true })
+    fs.mkdirSync(two, { recursive: true })
+    const base = createWorkspaceFromPath(one)
+    const added = await addRoot(base, two)
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+    const ambiguous = await resolveAgentPath('shared/file.ts', added.workspace.roots, added.workspace.primaryRootId)
+    expect(ambiguous.ok).toBe(false)
+    if (!ambiguous.ok) expect(ambiguous.code).toBe('AMBIGUOUS_ROOT')
+  })
+})
+
+describe('stored root validation and shadowed root names (#92)', () => {
+  it('loads a tampered workspace.json read-only when a root is a drive or filesystem root, and keeps the file', async () => {
+    const base = tempDir('pit-mr-tamper-fs-')
+    const legacy = path.join(base, 'legacy')
+    fs.mkdirSync(legacy)
+    const file = path.join(base, 'workspace.json')
+    const badRoot = process.platform === 'win32' ? `${process.env.SystemDrive || 'C:'}\\` : '/'
+    const bytes = JSON.stringify({
+      schemaVersion: WORKSPACE_SCHEMA_VERSION,
+      workspace: {
+        id: 'ws-tampered',
+        primaryRootId: 'root-1',
+        roots: [
+          { id: 'root-1', path: legacy, name: 'legacy' },
+          { id: 'root-2', path: badRoot, name: 'bad' },
+        ],
+      },
+    }, null, 2)
+    fs.writeFileSync(file, bytes)
+
+    const store = new WorkspaceStore(file)
+    await store.load(legacy)
+    expect(store.isCorrupt()).toBe(true)
+    expect(store.corruptReason()).toContain('drive or filesystem root')
+    expect(store.corruptReason()).toContain(badRoot)
+    expect(store.roots()).toHaveLength(1)
+
+    const second = path.join(base, 'second')
+    fs.mkdirSync(second)
+    const added = await store.addRoot(second)
+    expect(added.ok).toBe(false)
+    if (!added.ok) {
+      expect(added.error).toContain('corrupt')
+      expect(added.error).toContain(badRoot)
+    }
+    expect(fs.readFileSync(file, 'utf-8')).toBe(bytes)
+  })
+
+  it('loads a tampered workspace.json read-only for a nested root, a duplicate root, and more than 10 roots', async () => {
+    const base = tempDir('pit-mr-tamper-tree-')
+    const parent = path.join(base, 'parent')
+    const nested = path.join(parent, 'nested')
+    fs.mkdirSync(nested, { recursive: true })
+    const file = path.join(base, 'workspace.json')
+    const writeRecord = (roots: Array<{ id: string; path: string; name: string }>) => JSON.stringify({
+      schemaVersion: WORKSPACE_SCHEMA_VERSION,
+      workspace: { id: 'ws-tampered', primaryRootId: roots[0].id, roots },
+    }, null, 2)
+
+    const nestedBytes = writeRecord([
+      { id: 'root-1', path: parent, name: 'parent' },
+      { id: 'root-2', path: nested, name: 'nested' },
+    ])
+    fs.writeFileSync(file, nestedBytes)
+    const nestedStore = new WorkspaceStore(file)
+    await nestedStore.load()
+    expect(nestedStore.isCorrupt()).toBe(true)
+    expect(nestedStore.corruptReason()).toContain(nested.replace(/\\/g, '\\'))
+    expect(nestedStore.corruptReason()).toContain('is inside root')
+    expect(nestedStore.get()).toBeNull()
+    const nestedAdd = await nestedStore.addRoot(parent)
+    expect(nestedAdd.ok).toBe(false)
+    expect(fs.readFileSync(file, 'utf-8')).toBe(nestedBytes)
+
+    const other = path.join(base, 'other')
+    fs.mkdirSync(other)
+    const dupBytes = writeRecord([
+      { id: 'root-1', path: parent, name: 'parent' },
+      { id: 'root-2', path: path.join(parent, '.', ''), name: 'parent-again' },
+    ])
+    fs.writeFileSync(file, dupBytes)
+    const dupStore = new WorkspaceStore(file)
+    await dupStore.load()
+    expect(dupStore.isCorrupt()).toBe(true)
+    expect(dupStore.corruptReason()).toContain('duplicate of root')
+    expect(fs.readFileSync(file, 'utf-8')).toBe(dupBytes)
+
+    const manyRoots = Array.from({ length: MAX_WORKSPACE_ROOTS + 1 }, (_, index) => {
+      const dir = path.join(base, `many-${index}`)
+      fs.mkdirSync(dir, { recursive: true })
+      return { id: `root-${index + 1}`, path: dir, name: `many-${index}` }
+    })
+    const manyBytes = writeRecord(manyRoots)
+    fs.writeFileSync(file, manyBytes)
+    const manyStore = new WorkspaceStore(file)
+    await manyStore.load()
+    expect(manyStore.isCorrupt()).toBe(true)
+    expect(manyStore.corruptReason()).toContain('at most 10 roots')
+    expect(manyStore.corruptReason()).toContain(manyRoots[MAX_WORKSPACE_ROOTS].path)
+    expect(fs.readFileSync(file, 'utf-8')).toBe(manyBytes)
+  })
+
+  it('keeps a missing root on disk as unavailable and the guard refuses its paths without crashing', async () => {
+    const base = tempDir('pit-mr-missing-')
+    const alpha = path.join(base, 'alpha')
+    const gone = path.join(base, 'gone')
+    fs.mkdirSync(alpha)
+    fs.mkdirSync(gone)
+    fs.writeFileSync(path.join(gone, 'old.txt'), 'old')
+    const file = path.join(base, 'workspace.json')
+    const store = new WorkspaceStore(file)
+    await store.load()
+    const alphaSingle = createWorkspaceFromPath(alpha)
+    const added = await addRoot(alphaSingle, gone)
+    expect(added.ok).toBe(true)
+    fs.rmSync(gone, { recursive: true, force: true })
+    fs.writeFileSync(file, serializeWorkspace((added as { ok: true; workspace: Workspace }).workspace))
+
+    const reloaded = new WorkspaceStore(file)
+    const loaded = await reloaded.load()
+    expect(reloaded.isCorrupt()).toBe(false)
+    expect(loaded?.roots).toHaveLength(2)
+    const goneRoot = loaded!.roots.find((root) => pathKey(root.path) === pathKey(gone))
+    expect(goneRoot?.available).toBe(false)
+    const alphaRoot = loaded!.roots.find((root) => pathKey(root.path) === pathKey(alpha))
+    expect(alphaRoot?.available).toBe(true)
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).workspace.roots[0].available).toBeUndefined()
+
+    const hit = await resolveInWorkspace(path.join(gone, 'old.txt'), loaded!.roots)
+    expect('error' in hit).toBe(true)
+    const rel = await resolveAgentPath('gone/old.txt', loaded!.roots, loaded!.primaryRootId)
+    expect(rel.ok).toBe(false)
+    const inside = await resolveInWorkspace(path.join(alpha, 'ok.txt'), loaded!.roots)
+    expect('root' in inside).toBe(true)
+  })
+
+  it('rejects a shadowed root name with AMBIGUOUS_ROOT and still resolves explicit primary and primary-name paths', async () => {
+    const { alpha, beta } = await workspaceWithTwoRoots()
+    fs.mkdirSync(path.join(alpha, 'beta'), { recursive: true })
+    fs.writeFileSync(path.join(alpha, 'beta', 'file.ts'), 'primary copy')
+    fs.writeFileSync(path.join(beta, 'file.ts'), 'beta copy')
+    fs.mkdirSync(path.join(alpha, 'src'), { recursive: true })
+    fs.writeFileSync(path.join(alpha, 'src', 'x.ts'), 'x')
+    const added = await addRoot(createWorkspaceFromPath(alpha), beta)
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+    const { roots, primaryRootId } = added.workspace
+
+    const shadowed = await resolveAgentPath('beta/file.ts', roots, primaryRootId)
+    expect(shadowed.ok).toBe(false)
+    if (!shadowed.ok) {
+      expect(shadowed.code).toBe('AMBIGUOUS_ROOT')
+      expect(shadowed.error).toContain(`Use ${path.basename(alpha)}/...`)
+      expect(shadowed.error).toContain('or an absolute path')
+    }
+
+    const explicitPrimary = await resolveAgentPath(`${path.basename(alpha)}/src/x.ts`, roots, primaryRootId)
+    expect(explicitPrimary.ok).toBe(true)
+    if (explicitPrimary.ok) {
+      expect(pathKey(explicitPrimary.root.path)).toBe(pathKey(alpha))
+      expect(explicitPrimary.rel).toBe('src/x.ts')
+    }
+
+    const plainPrimary = await resolveAgentPath('src/x.ts', roots, primaryRootId)
+    expect(plainPrimary.ok).toBe(true)
+    if (plainPrimary.ok) {
+      expect(pathKey(plainPrimary.root.path)).toBe(pathKey(alpha))
+      expect(plainPrimary.rel).toBe('src/x.ts')
+    }
+
+    const explicitPrimaryShadow = await resolveAgentPath(`${path.basename(alpha)}/beta/file.ts`, roots, primaryRootId)
+    expect(explicitPrimaryShadow.ok).toBe(true)
+    if (explicitPrimaryShadow.ok) {
+      expect(pathKey(explicitPrimaryShadow.root.path)).toBe(pathKey(alpha))
+      expect(explicitPrimaryShadow.rel).toBe('beta/file.ts')
+    }
+
+    const inBeta = await resolveAgentPath('beta/file.ts', roots, primaryRootId)
+    expect(inBeta.ok).toBe(false)
+  })
+})
+
+describe('workspace persistence (#92)', () => {
+  it('loads a legacy single-path workspace as one root, persists roots, and reloads them', async () => {
+    const base = tempDir('pit-mr-store-')
+    const legacy = path.join(base, 'legacy')
+    const second = path.join(base, 'second')
+    fs.mkdirSync(legacy)
+    fs.mkdirSync(second)
+    const file = path.join(base, 'workspace.json')
+
+    const store = new WorkspaceStore(file)
+    const loaded = await store.load(legacy)
+    expect(loaded?.roots).toHaveLength(1)
+    expect(pathKey(loaded!.roots[0].path)).toBe(pathKey(legacy))
+    expect(store.primaryPath()).toBeTruthy()
+
+    const added = await store.addRoot(second)
+    expect(added.ok).toBe(true)
+    const persisted = JSON.parse(fs.readFileSync(file, 'utf-8'))
+    expect(persisted.schemaVersion).toBe(WORKSPACE_SCHEMA_VERSION)
+    expect(persisted.workspace.roots).toHaveLength(2)
+
+    const reloaded = new WorkspaceStore(file)
+    const again = await reloaded.load(legacy)
+    expect(again?.roots.map((root) => pathKey(root.path))).toEqual([pathKey(legacy), pathKey(second)])
+    expect(parseWorkspaceRecord(persisted)?.roots).toHaveLength(2)
+    expect(serializeWorkspace(again!)).toContain(`"schemaVersion": ${WORKSPACE_SCHEMA_VERSION}`)
+
+    const removed = await reloaded.removeRoot(again!.roots[1].id)
+    expect(removed.ok).toBe(true)
+    const afterRemove = new WorkspaceStore(file)
+    await afterRemove.load(legacy)
+    expect(afterRemove.roots()).toHaveLength(1)
+  })
+
+  it('never overwrites a corrupt workspace file', async () => {
+    const base = tempDir('pit-mr-corrupt-')
+    const legacy = path.join(base, 'legacy')
+    const second = path.join(base, 'second')
+    fs.mkdirSync(legacy)
+    fs.mkdirSync(second)
+    const file = path.join(base, 'workspace.json')
+    const corruptBytes = '{ not valid json'
+    fs.writeFileSync(file, corruptBytes)
+
+    const store = new WorkspaceStore(file)
+    const loaded = await store.load(legacy)
+    expect(store.isCorrupt()).toBe(true)
+    expect(loaded?.roots).toHaveLength(1)
+
+    const added = await store.addRoot(second)
+    expect(added.ok).toBe(false)
+    if (!added.ok) expect(added.error).toContain('corrupt')
+    expect(fs.readFileSync(file, 'utf-8')).toBe(corruptBytes)
+    expect(store.roots()).toHaveLength(1)
+  })
+})
+
+describe('tree, search, and diff across two roots (#92)', () => {
+  beforeEach(() => {
+    mocks.handlers.clear()
+    mocks.userData = tempDir('pit-mr-userdata-')
+  })
+
+  it('fs:readDirectory accepts root 2 and rejects paths outside all roots', async () => {
+    const { parent, alpha, beta } = await workspaceWithTwoRoots()
+    fs.writeFileSync(path.join(beta, 'beta-file.ts'), 'export const beta = 1\n')
+    const outside = path.join(parent, 'outside.txt')
+    fs.writeFileSync(outside, 'no')
+    registerFsHandlers(() => null, () => alpha, undefined, () => [
+      { id: 'root-1', path: alpha, name: 'alpha' },
+      { id: 'root-2', path: beta, name: 'beta' },
+    ])
+    const read = mocks.handlers.get('fs:readDirectory')!
+    const entries = await read(null, beta)
+    expect(Array.isArray(entries)).toBe(true)
+    expect((entries as any[]).map((entry) => entry.name)).toContain('beta-file.ts')
+    const blocked = await read(null, parent)
+    expect((blocked as any).error).toContain('outside the open workspace')
+    const readFile = mocks.handlers.get('fs:readFile')!
+    const outsideRead = await readFile(null, outside)
+    expect((outsideRead as any).error).toContain('outside the open workspace')
+  })
+
+  it('search spans both roots with root labels and per-root ignore rules', async () => {
+    const { alpha, beta } = await workspaceWithTwoRoots()
+    fs.writeFileSync(path.join(alpha, 'a.ts'), 'const needle = "alpha"\n')
+    fs.writeFileSync(path.join(beta, 'b.ts'), 'const needle = "beta"\n')
+    fs.writeFileSync(path.join(beta, 'ignored.ts'), 'const needle = "ignored"\n')
+    fs.writeFileSync(path.join(beta, '.gitignore'), 'ignored.ts\n')
+    const result = await searchWorkspaceFiles([alpha, beta], { query: 'needle' })
+    const labels = [...new Set(result.matches.map((match) => match.root))].sort()
+    expect(labels).toEqual(['alpha', 'beta'])
+    const paths = result.matches.map((match) => match.path.replace(/\\/g, '/'))
+    expect(paths.some((file) => file.endsWith('/b.ts'))).toBe(true)
+    expect(paths.some((file) => file.endsWith('/ignored.ts'))).toBe(false)
+  })
+
+  it('agent write_file to root 2 is allowed and a path outside both roots is rejected', async () => {
+    const { parent, alpha, beta } = await workspaceWithTwoRoots()
+    const roots = [
+      { id: 'root-1', path: alpha, name: 'alpha' },
+      { id: 'root-2', path: beta, name: 'beta' },
+    ]
+    registerToolHandlers(() => alpha, () => roots)
+    const execute = mocks.handlers.get('tool:execute')!
+    const allowed = await execute({ sender: { send: () => {} } }, {
+      name: 'write_file',
+      args: { path: path.join(beta, 'written.txt'), content: 'ok' },
+      workspace: alpha,
+    })
+    expect(allowed.error).toBeUndefined()
+    expect(fs.readFileSync(path.join(beta, 'written.txt'), 'utf-8')).toBe('ok')
+
+    const outsidePath = path.join(parent, 'blocked.txt')
+    const blocked = await execute({ sender: { send: () => {} } }, {
+      name: 'write_file',
+      args: { path: outsidePath, content: 'no' },
+      workspace: alpha,
+    })
+    expect(blocked.error).toContain('inside the open workspace')
+    expect(fs.existsSync(outsidePath)).toBe(false)
+
+    const relativeBlocked = await execute({ sender: { send: () => {} } }, {
+      name: 'write_file',
+      args: { path: 'beta/../outside-relative.txt', content: 'no' },
+      workspace: alpha,
+    })
+    expect(relativeBlocked.error).toBeTruthy()
+    expect(fs.existsSync(path.join(parent, 'outside-relative.txt'))).toBe(false)
+  })
+
+  it('agent relative path "<rootName>/rel" writes into root 2', async () => {
+    const { alpha, beta } = await workspaceWithTwoRoots()
+    const roots = [
+      { id: 'root-1', path: alpha, name: 'alpha' },
+      { id: 'root-2', path: beta, name: 'beta' },
+    ]
+    registerToolHandlers(() => alpha, () => roots)
+    const execute = mocks.handlers.get('tool:execute')!
+    const result = await execute({ sender: { send: () => {} } }, {
+      name: 'write_file',
+      args: { path: 'beta/relative.txt', content: 'rel' },
+      workspace: alpha,
+    })
+    expect(result.error).toBeUndefined()
+    expect(fs.readFileSync(path.join(beta, 'relative.txt'), 'utf-8')).toBe('rel')
+  })
+
+  it('git diff mentions run per root with --relative from the root', async () => {
+    const repoTop = tempDir('pit-mr-repo-')
+    const subRoot = path.join(repoTop, 'sub')
+    fs.mkdirSync(subRoot)
+    fs.writeFileSync(path.join(repoTop, 'top.txt'), 'one\n')
+    fs.writeFileSync(path.join(subRoot, 'note.txt'), 'one\n')
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repoTop, stdio: 'ignore' })
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    git('add', '.')
+    git('commit', '-q', '-m', 'init')
+    fs.writeFileSync(path.join(repoTop, 'top.txt'), 'two\n')
+    fs.writeFileSync(path.join(subRoot, 'note.txt'), 'two\n')
+
+    const topDiff = await gitDiffForMention(repoTop, 'working')
+    expect(typeof topDiff).toBe('string')
+    expect(String(topDiff)).toContain('top.txt')
+    expect(String(topDiff)).toContain('sub/note.txt')
+
+    const subDiff = await gitDiffForMention(subRoot, 'working')
+    expect(String(subDiff)).toContain('a/note.txt')
+    expect(String(subDiff)).not.toContain('a/sub/note.txt')
+    expect(String(subDiff)).not.toContain('top.txt')
+
+    const subFileDiff = await gitDiffForMention(subRoot, 'file', 'note.txt')
+    expect(String(subFileDiff)).toContain('a/note.txt')
+    expect(String(subFileDiff)).not.toContain('top.txt')
+  })
+
+  it('resolves a file mention and a diff mention in root 2 through the multi-root guard', async () => {
+    const { alpha, beta, workspace } = await workspaceWithTwoRoots()
+    fs.writeFileSync(path.join(alpha, 'a.txt'), 'alpha\n')
+    fs.writeFileSync(path.join(beta, 'b.txt'), 'beta\n')
+    const rootModels = workspace.roots
+    const workspaceRoot = await resolveInWorkspace(alpha, rootModels)
+    expect('root' in workspaceRoot).toBe(true)
+    const primaryRootId = workspace.primaryRootId
+    const calls: Array<{ root: string; scope: string; filePath?: string }> = []
+    const response = await resolveContextMentions({
+      workspace: alpha,
+      roots: rootModels,
+      primaryRootId,
+      mentions: [
+        { kind: 'file', path: 'beta/b.txt' },
+        { kind: 'diff', scope: 'file', path: 'beta/b.txt' },
+      ],
+      budgetTokens: 4000,
+      readGitDiff: async (scope, filePath) => {
+        calls.push({ root: alpha, scope, filePath: filePath || '' })
+        return 'diff --git a/b.txt b/b.txt\n+beta\n'
+      },
+    })
+    expect(response.ok).toBe(true)
+    if (!response.ok) return
+    const fileMention = response.mentions.find((mention) => mention.kind === 'file')
+    expect(fileMention?.content).toContain('beta\n')
+    const diffMention = response.mentions.find((mention) => mention.kind === 'diff')
+    expect(diffMention?.content).toContain('beta/b.txt')
+    expect(calls[0]?.filePath).toContain('beta/b.txt')
+  })
+})

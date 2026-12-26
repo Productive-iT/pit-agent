@@ -16,6 +16,8 @@ export type WorkspaceSearchOptions = {
 export type WorkspaceSearchMatch = {
   id: string
   path: string
+  /** Workspace root label for multi-root search hits (#92). */
+  root?: string
   line: number
   column: number
   endColumn: number

@@ -16,6 +16,7 @@ import {
   WORKSPACE_SEARCH_DEFAULT_LIMIT,
 } from '../../src/lib/workspaceSearchReplace'
 import { assertInWorkspace } from './workspaceGuard'
+import { isSemanticIndexExcluded } from '../semanticIndex'
 
 const TEXT_EXTS = new Set([
   '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.md', '.css', '.scss', '.html',
@@ -89,11 +90,19 @@ export type WorkspaceSearchResult = {
 }
 
 export async function searchWorkspaceFiles(
-  root: string,
+  root: string | string[],
   options: WorkspaceSearchOptions,
   signal?: AbortSignal,
 ): Promise<WorkspaceSearchResult> {
-  const workspace = await assertInWorkspace(root, [root])
+  const inputRoots = (Array.isArray(root) ? root : [root]).filter((item) => typeof item === 'string' && item.trim())
+  if (inputRoots.length === 0) throw new Error('Open a folder before searching.')
+  const workspaces: Array<{ path: string; label: string }> = []
+  for (const item of inputRoots) {
+    const guarded = await assertInWorkspace(item, inputRoots)
+    if (!workspaces.some((entry) => pathKeyOf(entry.path) === pathKeyOf(guarded))) {
+      workspaces.push({ path: guarded, label: path.basename(guarded) || guarded })
+    }
+  }
   const query = String(options.query || '')
   if (!query.trim()) {
     return { matches: [], truncated: false, skipped: [], fingerprints: {}, filesSearched: 0 }
@@ -108,8 +117,6 @@ export async function searchWorkspaceFiles(
   const includeGlobs = options.includeGlobs || []
   const excludeGlobs = options.excludeGlobs || []
   const replaceTemplate = options.replace || ''
-  const rules = await readGitignore(workspace)
-  const realRoot = await fs.promises.realpath(workspace).catch(() => workspace)
   const matches: WorkspaceSearchMatch[] = []
   const skipped: SkippedFile[] = []
   const fingerprints: Record<string, FileFingerprint> = {}
@@ -117,78 +124,87 @@ export async function searchWorkspaceFiles(
   let truncated = false
   let fileCount = 0
 
-  async function walk(dir: string, depth: number): Promise<void> {
-    if (signal?.aborted || truncated || fileCount >= MAX_FILES || depth > 10) return
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries) {
-      if (signal?.aborted || truncated) return
-      if (entry.name.startsWith('.')) continue
-      const file = path.join(dir, entry.name)
-      const relativePath = relative(workspace, file)
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name) && !ignoredByGitignore(relativePath, true, rules)) {
-          const realDir = await fs.promises.realpath(file).catch(() => '')
-          if (realDir && insideRoot(realRoot, realDir)) await walk(file, depth + 1)
+  // Each root has its own .gitignore rules, #86 exclusions, and symlink boundary.
+  for (const entry of workspaces) {
+    if (signal?.aborted || truncated || fileCount >= MAX_FILES) break
+    const workspace = entry.path
+    const label = entry.label
+    const rules = await readGitignore(workspace)
+    const realRoot = await fs.promises.realpath(workspace).catch(() => workspace)
+    const walk = async (dir: string, depth: number): Promise<void> => {
+      if (signal?.aborted || truncated || fileCount >= MAX_FILES || depth > 10) return
+      const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])
+      for (const item of entries) {
+        if (signal?.aborted || truncated) return
+        if (item.name.startsWith('.')) continue
+        const file = path.join(dir, item.name)
+        const relativePath = relative(workspace, file)
+        if (item.isDirectory()) {
+          if (!SKIP_DIRS.has(item.name) && !ignoredByGitignore(relativePath, true, rules) && !isSemanticIndexExcluded(relativePath)) {
+            const realDir = await fs.promises.realpath(file).catch(() => '')
+            if (realDir && insideRoot(realRoot, realDir)) await walk(file, depth + 1)
+          }
+          continue
         }
-        continue
-      }
-      if (ignoredByGitignore(relativePath, false, rules)) {
-        skipped.push({ path: file, reason: 'ignored' })
-        continue
-      }
-      if (!pathMatchesGlobs(relativePath, includeGlobs, excludeGlobs)) continue
-      if (!isTextFile(file)) {
-        skipped.push({ path: file, reason: 'binary' })
-        continue
-      }
-      const stat = await fs.promises.stat(file).catch(() => null)
-      if (!stat) {
-        skipped.push({ path: file, reason: 'unreadable' })
-        continue
-      }
-      if (stat.size > WORKSPACE_SEARCH_MAX_FILE_BYTES) {
-        skipped.push({ path: file, reason: 'large' })
-        continue
-      }
-      const realFile = await fs.promises.realpath(file).catch(() => '')
-      if (!realFile || !insideRoot(realRoot, realFile)) continue
-      fileCount += 1
-      const buffer = await fs.promises.readFile(file).catch(() => null)
-      if (!buffer) {
-        skipped.push({ path: file, reason: 'unreadable' })
-        continue
-      }
-      if (isBinaryBuffer(buffer)) {
-        skipped.push({ path: file, reason: 'binary' })
-        continue
-      }
-      const content = buffer.toString('utf8')
-      filesSearched += 1
-      fingerprints[file] = {
-        mtimeMs: Math.round(stat.mtimeMs),
-        size: stat.size,
-        hash: crypto.createHash('sha1').update(buffer).digest('hex'),
-      }
-      const remaining = limit - matches.length
-      if (remaining <= 0) {
-        truncated = true
-        return
-      }
-      const found = findMatchesInContent(file, content, regexp, replaceTemplate, remaining + 1)
-      if (found.length > remaining) {
-        matches.push(...found.slice(0, remaining))
-        truncated = true
-        return
-      }
-      matches.push(...found)
-      if (matches.length >= limit) {
-        truncated = true
-        return
+        if (ignoredByGitignore(relativePath, false, rules)) {
+          skipped.push({ path: file, reason: 'ignored' })
+          continue
+        }
+        if (isSemanticIndexExcluded(relativePath)) continue
+        if (!pathMatchesGlobs(relativePath, includeGlobs, excludeGlobs)) continue
+        if (!isTextFile(file)) {
+          skipped.push({ path: file, reason: 'binary' })
+          continue
+        }
+        const stat = await fs.promises.stat(file).catch(() => null)
+        if (!stat) {
+          skipped.push({ path: file, reason: 'unreadable' })
+          continue
+        }
+        if (stat.size > WORKSPACE_SEARCH_MAX_FILE_BYTES) {
+          skipped.push({ path: file, reason: 'large' })
+          continue
+        }
+        const realFile = await fs.promises.realpath(file).catch(() => '')
+        if (!realFile || !insideRoot(realRoot, realFile)) continue
+        fileCount += 1
+        const buffer = await fs.promises.readFile(file).catch(() => null)
+        if (!buffer) {
+          skipped.push({ path: file, reason: 'unreadable' })
+          continue
+        }
+        if (isBinaryBuffer(buffer)) {
+          skipped.push({ path: file, reason: 'binary' })
+          continue
+        }
+        const content = buffer.toString('utf8')
+        filesSearched += 1
+        fingerprints[file] = {
+          mtimeMs: Math.round(stat.mtimeMs),
+          size: stat.size,
+          hash: crypto.createHash('sha1').update(buffer).digest('hex'),
+        }
+        const remaining = limit - matches.length
+        if (remaining <= 0) {
+          truncated = true
+          return
+        }
+        const found = findMatchesInContent(file, content, regexp, replaceTemplate, remaining + 1)
+          .map((match) => ({ ...match, root: label }))
+        if (found.length > remaining) {
+          matches.push(...found.slice(0, remaining))
+          truncated = true
+          return
+        }
+        matches.push(...found)
+        if (matches.length >= limit) {
+          truncated = true
+          return
+        }
       }
     }
+    await walk(workspace, 0)
   }
-
-  await walk(workspace, 0)
   if (signal?.aborted) {
     const abortError = new Error('Search cancelled.')
     abortError.name = 'AbortError'
@@ -197,9 +213,15 @@ export async function searchWorkspaceFiles(
   return { matches, truncated, skipped, fingerprints, filesSearched }
 }
 
-export async function readWorkspaceFileFingerprint(root: string, filePath: string): Promise<FileFingerprint | { error: string }> {
+function pathKeyOf(value: string): string {
+  const normalized = path.resolve(value).replace(/[\\/]+$/, '')
+  return process.platform === 'win32' || process.platform === 'darwin' ? normalized.toLowerCase() : normalized
+}
+
+export async function readWorkspaceFileFingerprint(root: string | string[], filePath: string): Promise<FileFingerprint | { error: string }> {
   try {
-    const target = await assertInWorkspace(filePath, [root])
+    const roots = Array.isArray(root) ? root : [root]
+    const target = await assertInWorkspace(filePath, roots)
     const buffer = await fs.promises.readFile(target)
     const stat = await fs.promises.stat(target)
     return {

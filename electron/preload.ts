@@ -76,6 +76,14 @@ contextBridge.exposeInMainWorld('api', {
   // Browse, read, write, create, delete files and directories
   // File System
   openDirectory: () => invokeWithTimeout('fs:openDirectory'),
+  workspaceGet: () => invokeWithTimeout('workspace:get'),
+  workspaceAddRoot: () => invokeWithTimeout('workspace:addRoot'),
+  workspaceRemoveRoot: (rootId: string) => invokeWithTimeout('workspace:removeRoot', rootId),
+  onWorkspaceChanged: (cb: (payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => void) => {
+    const listener = (_event: unknown, payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => cb(payload)
+    ipcRenderer.on('workspace:changed', listener)
+    return () => { ipcRenderer.removeListener('workspace:changed', listener) }
+  },
   pickContext: (workspacePath: string) => invokeWithTimeout('fs:pickContext', workspacePath),
   readDirectory: (dirPath: string) => invokeWithTimeout('fs:readDirectory', dirPath),
   readFile: (filePath: string) => invokeWithTimeout('fs:readFile', filePath),
@@ -433,6 +441,10 @@ export type ElectronAPI = {
   qaSetDirtyState?: (filePath: string, content: string) => Promise<{ success: boolean }>
   qaCloseWindow?: () => Promise<{ success: boolean }>
   openDirectory: () => Promise<string | null>
+  workspaceGet?: () => Promise<{ workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string } | null>
+  workspaceAddRoot?: () => Promise<{ workspace?: import('../src/lib/workspaceRoots').WorkspaceInfo; root?: import('../src/lib/workspaceRoots').WorkspaceRootInfo; error?: string; cancelled?: boolean } | null>
+  workspaceRemoveRoot?: (rootId: string) => Promise<{ workspace?: import('../src/lib/workspaceRoots').WorkspaceInfo; error?: string } | null>
+  onWorkspaceChanged?: (cb: (payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => void) => () => void
   pickContext: (workspacePath: string) => Promise<string[] | { error: string }>
   readDirectory: (dirPath: string) => Promise<FileEntry[] | { error: string }>
   readFile: (filePath: string) => Promise<{ content: string; path: string } | { error: string }>

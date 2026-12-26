@@ -8,13 +8,17 @@ import { clearMemories, deleteMemory, exportMemories, listMemories, memoryToolDi
 import { loadRuntimeSettings } from './settings'
 import { ensureSemanticEmbeddingInBackground, semanticLoadNoticeForUi } from '../localModels'
 import { normalizeMemorySettings } from '../../src/lib/memorySettings'
+import { toRootModels, type WorkspaceRootLike } from '../lib/multiRoot'
 
 const checkpointsDir = () => path.join(app.getPath('userData'), 'checkpoints')
 const memoriesDir = () => path.join(app.getPath('userData'), 'project-memory')
 const notesDir = () => path.join(app.getPath('userData'), 'project-notes')
 const memoryDir = () => path.join(app.getPath('userData'), 'memory')
 
-export function registerWorkspaceStateHandlers(getWorkspacePath: () => string | null | undefined = () => null) {
+export function registerWorkspaceStateHandlers(
+  getWorkspacePath: () => string | null | undefined = () => null,
+  getWorkspaceRoots: () => WorkspaceRootLike[] = () => [],
+) {
   ipcMain.handle('projectMemory:load', async (_event, workspace: string, force = false) => {
     try {
       if (!workspace) throw new Error('Open a workspace first')
@@ -87,8 +91,9 @@ export function registerWorkspaceStateHandlers(getWorkspacePath: () => string | 
       // Restore is a file mutation. Use only the main-process active workspace from #75;
       // renderer-supplied arguments are ignored, and no workspace means no restore.
       const activeWorkspace = getWorkspacePath()
-      const workspace = typeof activeWorkspace === 'string' && activeWorkspace.trim() ? activeWorkspace : null
-      const restored = await restoreCheckpoint(checkpointsDir(), sessionId, checkpointId, { workspace })
+      const roots = toRootModels(getWorkspaceRoots()).map((root) => root.path)
+      const workspace = typeof activeWorkspace === 'string' && activeWorkspace.trim() ? activeWorkspace : (roots[0] || null)
+      const restored = await restoreCheckpoint(checkpointsDir(), sessionId, checkpointId, { workspace, roots })
       return {
         success: true,
         restored: restored.restored,

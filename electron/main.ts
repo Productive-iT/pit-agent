@@ -58,6 +58,8 @@ import { remainingDirtyAfterPartialSave, saveDirtyFileSnapshots } from './lib/sa
 import { registerAgentActivityBridge } from './agentActivityBridge'
 import { loadRuntimeSettings } from './handlers/settings'
 import { setActiveWorkspaceRegistry, WorkspaceRegistry } from './lib/workspaceRegistry'
+import { WorkspaceStore } from './lib/workspaceStore'
+import { registerWorkspaceHandlers } from './handlers/workspace'
 
 // package.json has "type": "module", so the main bundle is ESM and has no CommonJS __dirname.
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -87,6 +89,21 @@ const getMainWindow = () => mainWindow
 const sharedState = new SharedStateStore()
 const workspaceRegistry = new WorkspaceRegistry(path.join(app.getPath('userData'), 'recent-workspaces.json'))
 setActiveWorkspaceRegistry(workspaceRegistry)
+const workspaceStore = new WorkspaceStore(path.join(app.getPath('userData'), 'workspace.json'))
+const getActiveWorkspacePath = () => workspaceStore.primaryPath()
+const getActiveWorkspaceRoots = () => workspaceStore.rootModels()
+const broadcastWorkspaceChanged = () => {
+  const payload = {
+    workspace: workspaceStore.get(),
+    corrupt: workspaceStore.isCorrupt(),
+    corruptMessage: workspaceStore.corruptReason(),
+  }
+  for (const window of getRendererWindows()) {
+    try {
+      if (!window.isDestroyed()) window.webContents.send('workspace:changed', payload)
+    } catch { /* a closing window must not break the update */ }
+  }
+}
 let ideCloseAllowed = false
 let mainCloseAllowed = false
 let qaDirtyStateLocked = false
@@ -240,9 +257,10 @@ async function saveSharedDirtyFiles(): Promise<{ ok: true } | { ok: false; path:
   const state = sharedState.get()
   const dirty = dirtyFilesFromState(state)
   if (!state || dirty.length === 0 || !state.workspacePath) return { ok: false, path: '', error: 'Nothing to save.' }
+  const activeRoots = workspaceStore.roots()
   const saved = await saveDirtyFileSnapshots(
     dirty,
-    state.workspacePath,
+    activeRoots.length ? activeRoots : state.workspacePath,
     assertInWorkspace,
     (target, content, encoding) => fs.promises.writeFile(target, content, encoding),
   )
@@ -429,12 +447,17 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler(() => false)
 
   await workspaceRegistry.load()
+  let legacyWorkspacePath = ''
   try {
     const settings = await loadRuntimeSettings()
     if (typeof settings?.workspacePath === 'string' && settings.workspacePath.trim()) {
+      legacyWorkspacePath = settings.workspacePath
       await workspaceRegistry.remember(settings.workspacePath, false)
     }
   } catch { /* settings may be unavailable on first launch */ }
+  // A legacy single-path workspace loads as a one-root workspace (#92).
+  await workspaceStore.load(legacyWorkspacePath)
+  for (const root of workspaceStore.rootModels()) await workspaceRegistry.remember(root.path, false)
 
   createWindow()
 
@@ -488,34 +511,51 @@ app.whenReady().then(async () => {
     isWorkspaceTrusted: (workspace) => workspaceRegistry.isTrusted(workspace),
     rememberWorkspace: (workspace) => workspaceRegistry.remember(workspace),
     isDirtyStateLocked: () => qaDirtyStateLocked,
-    onWorkspaceApplied: () => { void semanticIndexApi?.applySettings() },
+    onWorkspaceApplied: (state) => {
+      void workspaceStore.syncPrimaryFromShared(state.workspacePath)
+        .then((changed) => { if (changed) broadcastWorkspaceChanged() })
+        .catch(() => {})
+      void semanticIndexApi?.applySettings()
+    },
+  })
+  registerWorkspaceHandlers({
+    getMainWindow,
+    store: workspaceStore,
+    rememberRoot: (rootPath) => workspaceRegistry.remember(rootPath),
+    broadcast: broadcastWorkspaceChanged,
   })
 
-  // Register all IPC handler modules
+  // Register all IPC handler modules. The active workspace and its roots come from
+  // the main-process workspace store (#92), never from renderer arguments.
   registerFsHandlers(
     getMainWindow,
-    () => sharedState.get()?.workspacePath,
-    (workspacePath) => workspaceRegistry.remember(workspacePath),
+    getActiveWorkspacePath,
+    async (workspacePath) => {
+      await workspaceRegistry.remember(workspacePath)
+      await workspaceStore.openSingle(workspacePath)
+      broadcastWorkspaceChanged()
+    },
+    getActiveWorkspaceRoots,
   )
-  registerGitHandlers()
-  registerTerminalHandlers(getRendererWindows, () => sharedState.get()?.workspacePath)
-  registerToolHandlers(() => sharedState.get()?.workspacePath)
-  registerRepoMcpHandlers(() => sharedState.get()?.workspacePath)
+  registerGitHandlers(getActiveWorkspaceRoots)
+  registerTerminalHandlers(getRendererWindows, getActiveWorkspacePath)
+  registerToolHandlers(getActiveWorkspacePath, getActiveWorkspaceRoots)
+  registerRepoMcpHandlers(getActiveWorkspacePath)
   registerAgentActivityBridge(getRendererWindows, cancelActiveAgentCommands, async () => {
     const settings = await loadRuntimeSettings()
     const providerKeys = (settings.providers || []).map((provider: { apiKey?: unknown }) => provider.apiKey)
     const environmentValues = Object.values(process.env)
     return [...providerKeys, ...environmentValues].filter((value): value is string => typeof value === 'string' && value.length >= 8)
   })
-  semanticIndexApi = registerSemanticIndexHandlers(() => sharedState.get()?.workspacePath, getRendererWindows)
-  registerMentionHandlers(() => sharedState.get()?.workspacePath)
+  semanticIndexApi = registerSemanticIndexHandlers(getActiveWorkspacePath, getRendererWindows, getActiveWorkspaceRoots)
+  registerMentionHandlers(getActiveWorkspacePath, getActiveWorkspaceRoots)
   registerSettingsHandlers({ onSaved: () => { void semanticIndexApi?.applySettings() } })
   registerConversationHandlers()
-  registerWorkspaceStateHandlers(() => sharedState.get()?.workspacePath)
+  registerWorkspaceStateHandlers(getActiveWorkspacePath, getActiveWorkspaceRoots)
   registerUpdateHandlers(getRendererWindows)
   registerDiagnosticsHandlers()
-  registerLspHandlers(() => sharedState.get()?.workspacePath)
-  registerWorkspaceSearchHandlers(() => sharedState.get()?.workspacePath)
+  registerLspHandlers(getActiveWorkspacePath)
+  registerWorkspaceSearchHandlers(getActiveWorkspacePath, getActiveWorkspaceRoots)
   registerAiHandlers(getRendererWindows)
   registerShellHandlers()
   registerPrerequisiteHandlers(getMainWindow)
