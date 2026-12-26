@@ -56,7 +56,7 @@ export default function SettingsPanel() {
   const [connectorMessage, setConnectorMessage] = useState('')
   const [connectorUrls, setConnectorUrls] = useState<Record<string, string>>({})
   const [connectingConnector, setConnectingConnector] = useState<string | null>(null)
-  const [terminalSandboxInfo, setTerminalSandboxInfo] = useState<{ detected: { backend: string; available: boolean; isolated: boolean }; available: string[]; image: { name: string; present: boolean } } | null>(null)
+  const [terminalSandboxInfo, setTerminalSandboxInfo] = useState<Awaited<ReturnType<typeof window.api.terminalSandboxInfo>> | null>(null)
   const [scheduledState, setScheduledState] = useState<any>({ config: { enabled: false, maxRunsPerHour: 10 }, tasks: [] })
   const [scheduledDraft, setScheduledDraft] = useState<any>({ name: '', frequency: 'daily', hours: 4, prompt: '', enabled: true })
   const [scheduledEditing, setScheduledEditing] = useState<string | null>(null)
