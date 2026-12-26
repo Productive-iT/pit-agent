@@ -61,10 +61,10 @@ const monacoState = vi.hoisted(() => {
 
 const disposeCalls = vi.hoisted(() => [] as Array<{ path: string; primary: string | null; secondary: string | null }>)
 
-vi.mock('../lib/monacoEditor', () => {
-  const React = require('react')
+vi.mock('../lib/monacoEditor', async () => {
+  const React = await import('react')
   const FakeEditor = React.forwardRef(function FakeEditor(props: any, _ref: unknown) {
-    const mountedEditor = React.useRef(null)
+    const mountedEditorRef = React.useRef<any>(null)
     React.useEffect(() => {
       const base: any = {
         currentModel: null,
@@ -90,23 +90,26 @@ vi.mock('../lib/monacoEditor', () => {
         },
       })
       monacoState.editors.push(editor)
-      mountedEditor.current = editor
+      mountedEditorRef.current = editor
       props.onMount?.(editor, monacoState.api)
       // @monaco-editor/react disposes the current model on unmount unless keepCurrentModel is set.
       return () => {
         if (!props.keepCurrentModel) base.currentModel?.dispose?.()
-        mountedEditor.current = null
+        mountedEditorRef.current = null
       }
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- test mock mounts the editor once (mirrors Monaco).
     }, [])
-    return React.createElement('textarea', {
-      'aria-label': 'Fake Monaco',
-      defaultValue: props.defaultValue || '',
-      onChange: (event: any) => {
-        const value = event.target.value
-        mountedEditor.current?.getModel()?.setValue?.(value)
-        props.onChange?.(value)
-      },
-    })
+    return (
+      <textarea
+        aria-label="Fake Monaco"
+        defaultValue={props.defaultValue || ''}
+        onChange={(event) => {
+          const value = event.target.value
+          mountedEditorRef.current?.getModel()?.setValue?.(value)
+          props.onChange?.(value)
+        }}
+      />
+    )
   })
   return {
     default: FakeEditor,

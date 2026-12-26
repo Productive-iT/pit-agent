@@ -19,7 +19,8 @@ export function isLocalPlaceholderKey(key: string): boolean {
 
 /** Real secrets stay in the main process. Local placeholders are not secrets. */
 export function maskProviderForRenderer<T extends KeyedProvider>(provider: T): T {
-  const { clearKey: _clear, ...rest } = provider
+  const rest: T = { ...provider }
+  delete rest.clearKey
   const key = typeof rest.apiKey === 'string' ? rest.apiKey : ''
   if (!key || isLocalPlaceholderKey(key)) return rest as T
   return { ...rest, apiKey: '', hasKey: true } as T

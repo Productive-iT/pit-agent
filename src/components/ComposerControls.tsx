@@ -37,8 +37,9 @@ export default function ComposerControls({ settings, activeProvider, availableMo
     setModelOpen(false)
   }
   const onCloseRef = useRef(() => closePicker(true))
-  onCloseRef.current = () => closePicker(true)
-  const models = useMemo(() => [...new Set([...(activeProvider?.model ? [activeProvider.model] : []), ...availableModels])], [activeProvider?.model, availableModels])
+  useEffect(() => { onCloseRef.current = () => closePicker(true) })
+  const activeModel = activeProvider?.model
+  const models = useMemo(() => [...new Set([...(activeModel ? [activeModel] : []), ...availableModels])], [activeModel, availableModels])
   const visibleModels = models.filter((model) => tierForModel(model) === budgetTab)
   const localProviders = settings.providers.filter((provider) => getProviderCategory(provider) === 'local')
   const cloudProviders = settings.providers.filter((provider) => getProviderCategory(provider) !== 'local')

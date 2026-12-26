@@ -25,7 +25,7 @@ function shortPath(workspacePath: string | null, filePath: string): string {
   if (!workspacePath) return filePath
   const root = workspacePath.replace(/[\\/]+$/, '')
   if (filePath.toLowerCase().startsWith(root.toLowerCase())) {
-    return `~${filePath.slice(root.length)}` || '~'
+    return `~${filePath.slice(root.length)}`
   }
   return filePath
 }
@@ -150,10 +150,11 @@ export default function WorkspaceSearchPanel() {
   }
 
   const requestReplace = (mode: ConfirmState['mode'], filePath?: string) => {
-    let target: WorkspaceSearchMatch[] = []
-    if (mode === 'selected') target = matches.filter((match) => selected.has(match.id))
-    else if (mode === 'file' && filePath) target = matches.filter((match) => match.path === filePath)
-    else target = matches
+    const target: WorkspaceSearchMatch[] = mode === 'selected'
+      ? matches.filter((match) => selected.has(match.id))
+      : mode === 'file' && filePath
+        ? matches.filter((match) => match.path === filePath)
+        : matches
     if (target.length === 0) {
       setStatus('No matches selected.')
       return

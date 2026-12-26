@@ -84,11 +84,6 @@ function relativePath(workspacePath: string, filePath: string): string {
   return lowerValue === lowerRoot ? '.' : lowerValue.startsWith(`${lowerRoot}/`) ? value.slice(root.length + 1) : value
 }
 
-function baseName(filePath: string): string {
-  const normalized = String(filePath || '').replace(/\\/g, '/').replace(/\/+$/, '')
-  return normalized.split('/').pop() || normalized
-}
-
 function kindFor(item: FileEntry): ContextMentionKind {
   if (item.name.toLocaleLowerCase() === 'agents.md') return 'rules'
   if (item.isDirectory) return 'folder'

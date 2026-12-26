@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useStore } from '../store'
 
 export default function SurfaceSwitch() {
   const isIdeWindow = window.api.windowRole === 'ide'

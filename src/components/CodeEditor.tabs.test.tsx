@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStore } from '../store'
 import CodeEditor from './CodeEditor'
 
-vi.mock('../lib/monacoEditor', () => {
-  const React = require('react')
+vi.mock('../lib/monacoEditor', async () => {
+  const React = await import('react')
   const FakeEditor = React.forwardRef(function FakeEditor(props: any, _ref: unknown) {
     return React.createElement('textarea', {
       'aria-label': 'Fake Monaco',

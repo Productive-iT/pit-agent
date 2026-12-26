@@ -4,7 +4,7 @@
  * @project PIT Agent
  * @license Proprietary. See LICENSE.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { attachDialogFocus } from './dialogFocus'
@@ -21,7 +21,7 @@ function ApprovalOverlay({
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(() => onDecision(false))
-  onCloseRef.current = () => onDecision(false)
+  useEffect(() => { onCloseRef.current = () => onDecision(false) })
   useEffect(() => {
     if (!request) return
     return attachDialogFocus(dialogRef.current, () => onCloseRef.current())

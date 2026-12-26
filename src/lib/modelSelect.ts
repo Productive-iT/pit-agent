@@ -19,7 +19,7 @@ const NON_CHAT_PATTERNS: RegExp[] = [
   /moderation/,
   /guard/,
   /whisper/,
-  /(^|[/\-_.])tts([\-_.]|$)/,
+  /(^|[/\-_.])tts([-_.]|$)/,
   /text-to-speech/,
   /orpheus/,
   /speech/,
@@ -55,7 +55,7 @@ export function isUsableChatModel(id: string): boolean {
 
 export function isFreeModel(id: string): boolean {
   const m = id.toLowerCase()
-  return m.endsWith(':free') || m.endsWith('/free') || /(^|[/\-_.])free([\-_.]|$)/.test(m)
+  return m.endsWith(':free') || m.endsWith('/free') || /(^|[/\-_.])free([-_.]|$)/.test(m)
 }
 
 export type ModelRankOptions = {
@@ -108,8 +108,8 @@ export function scoreModel(id: string, options: ModelRankOptions = {}): number {
   if (/pro|max|ultra|large|frontier/.test(m)) score += budget === 'cheap' ? 1 : 5
   if (/medium/.test(m)) score += budget === 'cheap' ? 3 : 2
   // Slow chain-of-thought output and unstable previews are worse for a tool loop.
-  if (/thinking|reasoning|(^|[/\-_])r1([\-_:]|$)|qwq/.test(m)) score -= 10
-  if (/preview|experimental|(^|[\-_])exp([\-_]|$)|beta|alpha/.test(m)) score -= 8
+  if (/thinking|reasoning|(^|[/\-_])r1([-_:]|$)|qwq/.test(m)) score -= 10
+  if (/preview|experimental|(^|[-_])exp([-_]|$)|beta|alpha/.test(m)) score -= 8
   if (/mini|small|lite/.test(m)) score += budget === 'cheap' ? 8 : -4
   if (/nano|tiny/.test(m)) score -= budget === 'cheap' ? 5 : 20
 
@@ -126,7 +126,6 @@ export function normalizeModelId(id: string): string {
  */
 export function rankModels(ids: string[], options: ModelRankOptions = {}): string[] {
   const usable = [...new Set(ids.map(normalizeModelId).filter(isUsableChatModel))]
-  const budget = options.budget || 'balanced'
   const preferFree = options.preferFree !== false
   const free = usable.filter(isFreeModel)
   const pool = preferFree && free.length > 0 ? free : usable

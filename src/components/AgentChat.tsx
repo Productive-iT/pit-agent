@@ -21,7 +21,7 @@
  * - Chat history auto-saved to disk
  * - Token/cost tracking, diff viewer for file edits, context window usage bar
  */
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import DiffViewer from './DiffViewer'
 import WorkingModeSelector from './WorkingModeSelector'
 import ComposerAddMenu from './ComposerAddMenu'
@@ -409,7 +409,7 @@ function InlineMarkdown({ text }: { text: string }) {
     lastIndex = match.index + match[0].length
   }
   if (lastIndex < text.length) {
-    parts.push(<span key={key++}>{text.slice(lastIndex)}</span>)
+    parts.push(<span key={key}>{text.slice(lastIndex)}</span>)
   }
   return <>{parts}</>
 }
@@ -558,7 +558,6 @@ export default function AgentChat() {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const queryQueueRef = useRef<QueuedQuery[]>([])
-  const activeQueriesRef = useRef(0)
   const pumpingQueueRef = useRef(false)
   const runQueuedQueryRef = useRef<((job: QueuedQuery) => Promise<void>) | null>(null)
   const voiceDraftBaseRef = useRef('')
@@ -601,7 +600,7 @@ export default function AgentChat() {
   }, [])
 
   const { allFiles, newChat, currentSessionId, setActivePanel,
-    planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules, setWorkspaceRules } = useStore()
+    planMode, setPlanMode, settings: appSettings, setSettings: setAppSettings, setCancelRequested, workspaceRules } = useStore()
   const { personas: availablePersonas } = normalizePersonaSettings(appSettings)
   const defaultPersona = resolveChatPersona(appSettings, workspacePath, '')
   const activePersona = resolveChatPersona(appSettings, workspacePath, chatPersonaId)
@@ -616,8 +615,12 @@ export default function AgentChat() {
   const [contextDismissed, setContextDismissed] = useState(false)
   const [showProjectNotes, setShowProjectNotes] = useState(false)
   const [notesDraft, setNotesDraft] = useState(projectNotes)
+  const [prevProjectNotes, setPrevProjectNotes] = useState(projectNotes)
+  if (projectNotes !== prevProjectNotes) {
+    setPrevProjectNotes(projectNotes)
+    setNotesDraft(projectNotes)
+  }
   const [chatConnectors, setChatConnectors] = useState<Record<string, boolean>>({})
-  useEffect(() => setNotesDraft(projectNotes), [projectNotes])
   const composerItems: ComposerMenuItem[] = [
     ...getComposerMenuItems(AGENT_TOOLS.filter((tool) => (window.api.platform || 'win32') === 'win32' || !tool.name.startsWith('computer_')).map((tool) => tool.name)),
     ...(appSettings.mcp?.servers || []).map((server) => ({
@@ -632,7 +635,7 @@ export default function AgentChat() {
     })),
   ]
   const semanticIndexOn = appSettings.semanticIndexEnabled === true
-  const mentionCandidates = buildMentionMenuItems({
+  const mentionCandidates = useMemo(() => buildMentionMenuItems({
     files: allFiles,
     workspacePath,
     symbols: mentionSymbols,
@@ -640,9 +643,12 @@ export default function AgentChat() {
     query: addMenuQuery,
     semanticIndexEnabled: semanticIndexOn,
     semanticIndexReady: semanticIndexOn && semanticIndexReady,
-  })
-  const mentionCandidateById = new Map<string, ContextMentionItem>()
-  for (const candidate of mentionCandidates) mentionCandidateById.set(mentionMenuItemId(candidate), candidate)
+  }), [allFiles, workspacePath, mentionSymbols, mentionChangedFiles, addMenuQuery, semanticIndexOn, semanticIndexReady])
+  const mentionCandidateById = useMemo(() => {
+    const map = new Map<string, ContextMentionItem>()
+    for (const candidate of mentionCandidates) map.set(mentionMenuItemId(candidate), candidate)
+    return map
+  }, [mentionCandidates])
   const contextMenuItems: ComposerMenuItem[] = [
     ...filterComposerItems([WEB_MENTION_ITEM], addMenuQuery),
     ...mentionCandidates.map((candidate) => ({
@@ -827,7 +833,7 @@ export default function AgentChat() {
       })
       closeAddMenu()
     }
-  }, [addMenuTrigger, addMention, appSettings, appSettings.composerGoal, closeAddMenu, mentionCandidateById, setActivePanel, setAppSettings, togglePlanMode, workspacePath, setVoiceStatus])
+  }, [addMenuTrigger, addMention, appSettings, closeAddMenu, mentionCandidateById, setActivePanel, setAppSettings, togglePlanMode, workspacePath, setVoiceStatus])
 
   const syncQueryQueue = useCallback((updater: (jobs: QueuedQuery[]) => QueuedQuery[]) => {
     const next = updater(queryQueueRef.current)
@@ -865,8 +871,13 @@ export default function AgentChat() {
     return undefined
   }, [showAddMenu, addMenuTrigger, workspacePath])
 
+  const [prevSemanticIndexEnabled, setPrevSemanticIndexEnabled] = useState(appSettings.semanticIndexEnabled)
+  if (appSettings.semanticIndexEnabled !== prevSemanticIndexEnabled) {
+    setPrevSemanticIndexEnabled(appSettings.semanticIndexEnabled)
+    if (appSettings.semanticIndexEnabled !== true) setSemanticIndexReady(false)
+  }
   useEffect(() => {
-    if (appSettings.semanticIndexEnabled !== true) { setSemanticIndexReady(false); return undefined }
+    if (appSettings.semanticIndexEnabled !== true) return undefined
     let stale = false
     const apply = (status: { state?: string } | null | undefined) => { if (!stale) setSemanticIndexReady(status?.state === 'ready') }
     void Promise.resolve(window.api.semanticIndexStatus?.()).then(apply).catch(() => {})
@@ -886,9 +897,14 @@ export default function AgentChat() {
   useEffect(() => window.api.onAIStream((token: string) => appendStreamingContent(token)), [appendStreamingContent])
 
   // Models the active provider's key can call, for the header picker
-  useEffect(() => {
+  const modelCatalogKey = [activeProvider?.id || '', activeProvider?.apiKey || '', activeProvider?.hasKey ? '1' : '0', activeProvider?.baseUrl || '', appSettings.teamTokenBudget || 'balanced', appSettings.allowPaidModels ? '1' : '0'].join('\u0000')
+  const [prevModelCatalogKey, setPrevModelCatalogKey] = useState(modelCatalogKey)
+  if (modelCatalogKey !== prevModelCatalogKey) {
+    setPrevModelCatalogKey(modelCatalogKey)
     setModelOverride(null)
     setAvailableModels([])
+  }
+  useEffect(() => {
     if (!activeProvider || !providerIsConfigured(activeProvider)) return
     let stale = false
     Promise.resolve(window.api.aiListModels({
@@ -986,7 +1002,7 @@ export default function AgentChat() {
     } catch (err: any) {
       return { error: `Tool execution failed: ${err?.message || err}` }
     }
-  }, [publishActivity])
+  }, [publishActivity, addTerminalEntry])
 
   /** Runs every tool block in the reply and records each run. Returns null when the reply has no tool blocks at all. */
   const processToolCalls = useCallback(async (content: string, taskId: string, activityRunId: string, runs: ToolRun[]) => {
@@ -1082,7 +1098,7 @@ export default function AgentChat() {
       ))
     }
     return results.join('\n\n')
-  }, [executeTool, addTerminalEntry, addStepToTask, addOpenFile, setSelectedFile, recordToolExecution, setLastVerification, publishActivity])
+  }, [executeTool, addStepToTask, addOpenFile, setSelectedFile, recordToolExecution, setLastVerification, publishActivity, addToolExecution, settings.activeProvider])
 
   /**
    * Active provider first, then official free providers with keys. Auto can recover from an
@@ -1357,7 +1373,7 @@ export default function AgentChat() {
     }
 
     let analyst = ''
-    let specialistBriefs: string[] = []
+    const specialistBriefs: string[] = []
     if (teamEnabled) {
       analyst = await callRole(
         'Analyst',
@@ -1591,8 +1607,8 @@ export default function AgentChat() {
       if (!outcome) return
       addTokens(0, Math.ceil(outcome.content.length / 4))
     }
-  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, appSettings.customRules, appSettings.personas, appSettings.activePersonaId, appSettings.workspacePersonas, chatPersonaId, appSettings.strictGrounding, appSettings.autoVerifyFix, appSettings.teamTokenBudget, appSettings.teamPreset, appSettings.teamProfile, appSettings.teamMode, appSettings.dynamicTeam, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity])
-  runQueuedQueryRef.current = runQueuedQuery
+  }, [workspacePath, selectedFile, fileContent, openFiles, allFiles, fileEditHistory, projectMemory, workspaceRules, projectNotes, pinnedSummary, latestCheckpoint, lastVerification, tasks, toolExecutions, planMode, setCancelRequested, setStreamingContent, addTask, updateTask, addStepToTask, callWithFallback, addTokens, addMessage, updateMessage, processToolCalls, updateQueuedQuery, publishActivity, activePersona, appSettings, executeTool])
+  useEffect(() => { runQueuedQueryRef.current = runQueuedQuery })
 
   const pumpQueryQueue = useCallback(() => {
     if (pumpingQueueRef.current) return
@@ -1602,7 +1618,6 @@ export default function AgentChat() {
         const next = queryQueueRef.current.find((job) => job.status === 'queued')
         const runner = runQueuedQueryRef.current
         if (!next || !runner) break
-        activeQueriesRef.current = queryQueueRef.current.filter((job) => job.status === 'running').length + 1
         setChatLoading(true)
         updateQueuedQuery(next.id, { status: 'running' })
         void runner({ ...next, status: 'running' })
@@ -1616,8 +1631,7 @@ export default function AgentChat() {
             })
           })
           .finally(() => {
-            activeQueriesRef.current = queryQueueRef.current.filter((job) => job.status === 'running').length
-            setChatLoading(activeQueriesRef.current > 0)
+            setChatLoading(queryQueueRef.current.filter((job) => job.status === 'running').length > 0)
             setTimeout(() => pumpQueryQueue(), 0)
           })
       }
@@ -2253,7 +2267,7 @@ export default function AgentChat() {
               Query queue
             </span>
             <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-              {activeQueriesRef.current}/{MAX_ACTIVE_QUERIES} running · {queryQueue.filter((job) => job.status === 'queued').length} waiting
+              {queryQueue.filter((job) => job.status === 'running').length}/{MAX_ACTIVE_QUERIES} running · {queryQueue.filter((job) => job.status === 'queued').length} waiting
             </span>
           </div>
           {queryQueue.filter((job) => job.status !== 'done').slice(0, 6).map((job) => (

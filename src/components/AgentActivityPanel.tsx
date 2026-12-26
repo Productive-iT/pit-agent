@@ -22,15 +22,17 @@ function stepMark(step: AgentActivityStep): string {
 
 export default function AgentActivityPanel({ run, answerStreaming = false, onOpenFile }: Props) {
   const [expanded, setExpanded] = useState(run.status === 'running')
-  const [now, setNow] = useState(Date.now())
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (run.status !== 'running') return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [run.status])
-  useEffect(() => {
+  const [prevAnswerStreaming, setPrevAnswerStreaming] = useState(answerStreaming)
+  if (answerStreaming !== prevAnswerStreaming) {
+    setPrevAnswerStreaming(answerStreaming)
     if (answerStreaming) setExpanded(false)
-  }, [answerStreaming])
+  }
 
   const elapsed = formatElapsed(run.durationMs ?? (run.status === 'running' ? now - run.startedAt : run.updatedAt - run.startedAt))
   const stepCount = run.steps.filter((step) => step.kind !== 'status').length

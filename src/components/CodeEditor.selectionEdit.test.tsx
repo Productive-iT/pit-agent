@@ -87,8 +87,8 @@ const monacoState = vi.hoisted(() => {
   return { editors, models, inlineProviders, editorProps, api }
 })
 
-vi.mock('../lib/monacoEditor', () => {
-  const React = require('react')
+vi.mock('../lib/monacoEditor', async () => {
+  const React = await import('react')
   const FakeEditor = React.forwardRef(function FakeEditor(props: any, _ref: unknown) {
     monacoState.editorProps.push(props)
     React.useEffect(() => {
@@ -120,6 +120,7 @@ vi.mock('../lib/monacoEditor', () => {
       base.__editor = editor
       monacoState.editors.push(base)
       props.onMount?.(editor, monacoState.api)
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- test mock mounts the editor once (mirrors Monaco).
     }, [])
     return React.createElement('textarea', { 'aria-label': 'Fake Monaco', defaultValue: props.defaultValue || '' })
   })

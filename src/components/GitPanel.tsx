@@ -34,7 +34,7 @@ export default function GitPanel() {
   const [worktrees, setWorktrees] = useState<Array<{ path: string; branch?: string; head?: string }>>([])
   const [worktreeBranch, setWorktreeBranch] = useState('feature/work')
   const [prTitle, setPrTitle] = useState('')
-  const [prBase, setPrBase] = useState('main')
+  const [prBase] = useState('main')
   const [prMessage, setPrMessage] = useState('')
 
   const refresh = useCallback(async () => {
@@ -51,7 +51,7 @@ export default function GitPanel() {
       if (!('error' in status)) setGitStatus(status as any)
       if (Array.isArray(log)) setGitLog(log)
     } catch (err) { console.error('Git refresh failed:', err) }
-  }, [workspacePath])
+  }, [workspacePath, setGitLog, setGitStatus, setIsRepo])
 
   useEffect(() => { refresh() }, [refresh])
 
@@ -61,7 +61,12 @@ export default function GitPanel() {
     if (Array.isArray(result)) setWorktrees(result)
   }, [workspacePath])
 
-  useEffect(() => { void refreshWorktrees() }, [refreshWorktrees])
+  useEffect(() => {
+    if (!workspacePath) return
+    let cancelled = false
+    void window.api.gitWorktrees(workspacePath).then((result) => { if (!cancelled && Array.isArray(result)) setWorktrees(result) })
+    return () => { cancelled = true }
+  }, [workspacePath])
 
   const handleCommit = useCallback(async () => {
     if (!commitMsg.trim() || !workspacePath) return
@@ -81,11 +86,12 @@ export default function GitPanel() {
     setCommitMsg('')
     await refresh()
     setLoading(false)
-  }, [commitMsg, workspacePath, refresh])
+  }, [commitMsg, workspacePath, refresh, addTerminalEntry])
 
+  const gitBranch = gitStatus?.branch
   const handlePush = useCallback(async () => {
     if (!workspacePath) return
-    if (/^(?:main|master|trunk)$/i.test(gitStatus?.branch || '')) {
+    if (/^(?:main|master|trunk)$/i.test(gitBranch || '')) {
       addTerminalEntry({ id: Date.now().toString(), type: 'error', content: 'Push blocked on the default branch. Create or switch to a feature branch first.', timestamp: Date.now() })
       return
     }
@@ -104,7 +110,7 @@ export default function GitPanel() {
     }
     await refresh()
     setLoading(false)
-  }, [workspacePath, refresh])
+  }, [workspacePath, gitBranch, refresh, addTerminalEntry])
 
   const createWorktree = useCallback(async () => {
     if (!workspacePath || !worktreeBranch.trim()) return
@@ -116,12 +122,12 @@ export default function GitPanel() {
   }, [workspacePath, worktreeBranch, refreshWorktrees])
 
   const createDraftPr = useCallback(async () => {
-    if (!workspacePath || !gitStatus?.branch || !prTitle.trim()) return
+    if (!workspacePath || !gitBranch || !prTitle.trim()) return
     setLoading(true)
-    const result = await window.api.gitCreateDraftPr({ repoPath: workspacePath, branch: gitStatus.branch, base: prBase, title: prTitle.trim(), body: prMessage })
+    const result = await window.api.gitCreateDraftPr({ repoPath: workspacePath, branch: gitBranch, base: prBase, title: prTitle.trim(), body: prMessage })
     setPrMessage('error' in result ? result.error : `Draft PR created: ${result.url || 'URL unavailable'}`)
     setLoading(false)
-  }, [workspacePath, gitStatus?.branch, prTitle, prBase, prMessage])
+  }, [workspacePath, gitBranch, prTitle, prBase, prMessage])
 
   const handlePull = useCallback(async () => {
     if (!workspacePath) return
@@ -140,7 +146,7 @@ export default function GitPanel() {
     }
     await refresh()
     setLoading(false)
-  }, [workspacePath, refresh])
+  }, [workspacePath, refresh, addTerminalEntry])
 
   const handleInit = useCallback(async () => {
     if (!workspacePath) return
@@ -157,7 +163,7 @@ export default function GitPanel() {
     }
     await refresh()
     setLoading(false)
-  }, [workspacePath, refresh])
+  }, [workspacePath, refresh, addTerminalEntry])
 
   const showDiff = useCallback(async (file?: string) => {
     if (!workspacePath) return
@@ -166,7 +172,7 @@ export default function GitPanel() {
       setDiffFile(file || null)
       setGitDiff(typeof d === 'string' ? d : d.error || '')
     } catch (err) { console.error('Failed to get diff:', err) }
-  }, [workspacePath])
+  }, [workspacePath, setGitDiff])
 
   const showReviewBundle = useCallback(async () => {
     if (!workspacePath) return
@@ -207,7 +213,7 @@ export default function GitPanel() {
     } finally {
       setLoading(false)
     }
-  }, [workspacePath])
+  }, [workspacePath, setGitDiff])
 
   const applyHunkPatch = useCallback(async (patch: string, action: 'stage' | 'discard') => {
     if (!workspacePath) return

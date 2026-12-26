@@ -14,7 +14,6 @@ import { useStore } from '../store'
 import Sidebar from '../components/Sidebar'
 import ErrorBoundary from '../components/ErrorBoundary'
 import SearchResults from '../components/SearchResults'
-import FileBrowser from '../components/FileBrowser'
 
 beforeEach(() => {
   const state = useStore.getState()
@@ -105,7 +104,6 @@ describe('Integration — Chat Message Flow', () => {
   })
 
   it('multiple messages maintain correct order', () => {
-    const count = useStore.getState().messages.length
     for (let i = 0; i < 5; i++) {
       useStore.getState().addMessage({
         id: `msg-int-${i}`,
