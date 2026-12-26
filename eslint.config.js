@@ -34,11 +34,49 @@ export default tseslint.config(
         atob: 'readonly', btoa: 'readonly', Blob: 'readonly', FormData: 'readonly', Headers: 'readonly',
         Request: 'readonly', Response: 'readonly', Event: 'readonly', CustomEvent: 'readonly',
         HTMLElement: 'readonly', MouseEvent: 'readonly', KeyboardEvent: 'readonly', FileReader: 'readonly',
+        WebSocket: 'readonly', getComputedStyle: 'readonly',
       },
     },
     rules: {
       // Scripts print their PASS/FAIL report to the console.
       'no-console': 'off',
+    },
+  },
+  {
+    // Human QA scripts run in Node and evaluate browser code inside Electron pages.
+    files: ['tests/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly', console: 'readonly', Buffer: 'readonly',
+        setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly',
+        queueMicrotask: 'readonly',
+        URL: 'readonly', URLSearchParams: 'readonly',
+        TextEncoder: 'readonly', TextDecoder: 'readonly', AbortController: 'readonly', AbortSignal: 'readonly',
+        performance: 'readonly', fetch: 'readonly', WebSocket: 'readonly',
+        window: 'readonly', document: 'readonly', getComputedStyle: 'readonly', HTMLElement: 'readonly',
+      },
+    },
+    rules: {
+      // QA scripts print their PASS/FAIL report to the console.
+      'no-console': 'off',
+    },
+  },
+  {
+    // CommonJS files: the VS Code extension host modules and CommonJS QA scripts.
+    files: ['scripts/**/*.cjs', 'vscode-extension/**/*.js'],
+    languageOptions: {
+      sourceType: 'commonjs',
+      globals: {
+        require: 'readonly', module: 'readonly', exports: 'readonly', __dirname: 'readonly', __filename: 'readonly',
+        process: 'readonly', console: 'readonly', Buffer: 'readonly',
+        setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly',
+        fetch: 'readonly', AbortController: 'readonly', AbortSignal: 'readonly',
+      },
+    },
+    rules: {
+      // These files are loaded by CommonJS hosts, so require() is their module syntax.
+      '@typescript-eslint/no-require-imports': 'off',
+      'no-console': ['warn', { allow: ['warn', 'error'] }],
     },
   },
   {
