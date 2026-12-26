@@ -19,8 +19,7 @@ describe('local model preload timeout policy', () => {
     const { __testInvokeWithTimeout } = await import('../preload')
     const pending = __testInvokeWithTimeout('terminalSandbox:prepareImage')
     const assertion = expect(pending).rejects.toThrow('IPC timeout: terminalSandbox:prepareImage did not respond in 360s')
-    await vi.advanceTimersByTimeAsync(359_000)
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(360_000)
     await assertion
   })
   it('keeps the 30 second timeout for ordinary IPC', async () => {

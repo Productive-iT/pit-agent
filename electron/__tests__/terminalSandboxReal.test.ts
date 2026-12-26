@@ -15,7 +15,7 @@
  * connection, and filtered secret env. The suite skips itself when no isolated
  * backend is available (for example a plain Windows runner without Docker or WSL).
  */
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -38,6 +38,9 @@ function tempDir(prefix: string): string {
   cleanups.push(dir)
   return dir
 }
+afterAll(() => {
+  for (const dir of cleanups.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
 
 function isolatedBackends(): SandboxDetection[] {
   resetTerminalSandboxDetectionCache()
@@ -72,7 +75,7 @@ function wslPathForTest(winPath: string): string {
   return match ? `/mnt/${match[1].toLowerCase()}/${match[2]}` : normalized
 }
 
-type PlanResult = { output: string; exitCode: number | null; timedOut: boolean }
+type PlanResult = { output: string; timedOut: boolean }
 
 function runPlan(plan: TerminalShellPlan, script: string, timeoutMs = 35_000): Promise<PlanResult> {
   return new Promise((resolve) => {
@@ -80,11 +83,11 @@ function runPlan(plan: TerminalShellPlan, script: string, timeoutMs = 35_000): P
     let settled = false
     let timedOut = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const finish = (exitCode: number | null) => {
+    const finish = () => {
       if (settled) return
       settled = true
       if (timer) clearTimeout(timer)
-      resolve({ output, exitCode, timedOut })
+      resolve({ output, timedOut })
     }
     const term = ptySpawn(plan.command, plan.args, {
       name: 'xterm-256color',
@@ -97,10 +100,10 @@ function runPlan(plan: TerminalShellPlan, script: string, timeoutMs = 35_000): P
     timer = setTimeout(() => {
       timedOut = true
       try { term.kill() } catch { /* already gone */ }
-      finish(null)
+      finish()
     }, timeoutMs)
     term.onData((data: string) => { output += data })
-    term.onExit(({ exitCode }: { exitCode: number }) => finish(exitCode))
+    term.onExit(() => finish())
     term.write(`${script}\r`)
     term.write('exit\r')
   })
@@ -123,11 +126,13 @@ async function withLocalTcpServer<T>(fn: (port: number) => Promise<T>): Promise<
   }
 }
 
-describe.skipIf(backends.length > 0)('real terminal sandbox backends (#96)', () => {
-  it('skips when this machine has no isolated backend', () => {
-    expect(backends).toEqual([])
+if (backends.length === 0) {
+  describe('real terminal sandbox backends (#96)', () => {
+    it('skips when this machine has no isolated backend', () => {
+      expect(backends).toEqual([])
+    })
   })
-})
+}
 
 for (const backend of backends) {
   describe(`real terminal sandbox: ${backend.backend} (#96)`, () => {
@@ -162,11 +167,12 @@ for (const backend of backends) {
       const mac = backend.backend === 'sandbox-exec'
       const wsl = backend.backend === 'wsl-bwrap'
       const inside = (name: string, hostPath: string) => (mac ? hostPath : `/workspace/${name}`)
-      const linuxPath = (value: string) => (wsl ? wslPathForTest(value) : value)
-      const outsideReadPath = mac ? outsideSecret : linuxPath(outsideSecret)
+      const toSandboxPath = (value: string) => (wsl ? wslPathForTest(value) : value)
+      const outsideReadPath = mac ? outsideSecret : toSandboxPath(outsideSecret)
       // Docker on Windows cannot use a Windows host path inside the Linux container; /etc is outside every mount.
-      const outsideWritePath = mac ? outsideWrite : linuxPath(outsideWrite)
-      const outsideWriteTarget = backend.backend === 'docker' && process.platform === 'win32' ? '/etc/pit-sbx-outside-write.txt' : outsideWritePath
+      const outsideWriteTarget = backend.backend === 'docker' && process.platform === 'win32'
+        ? '/etc/pit-sbx-outside-write.txt'
+        : mac ? outsideWrite : toSandboxPath(outsideWrite)
       const alphaFile = `${inside('alpha', alpha)}/alpha.txt`
       const betaFile = `${inside('beta', beta)}/beta.txt`
       const betaWrite = `${inside('beta', beta)}/from-sandbox.txt`

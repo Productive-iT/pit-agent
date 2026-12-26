@@ -49,10 +49,9 @@ function wslBwrapDistro(): string | undefined {
   try {
     // A cold WSL distro can take about 2 s to answer, so allow more than the Docker probes.
     // wsl.exe -l -q writes UTF-16LE to a pipe; decode it before reading distro names.
-    const rawList = spawnSync('wsl.exe', ['-l', '-q'], { timeout: 5000 }).stdout
-    const rawBuffer = Buffer.isBuffer(rawList) ? rawList : Buffer.from(String(rawList || ''), 'utf8')
-    const utf8List = rawBuffer.toString('utf8')
-    const listed = (utf8List.includes('\u0000') ? rawBuffer.toString('utf16le') : utf8List).replace(/\u0000/g, '')
+    const buffer = spawnSync('wsl.exe', ['-l', '-q'], { timeout: 5000 }).stdout || Buffer.alloc(0)
+    const utf8 = buffer.toString('utf8')
+    const listed = (utf8.includes('\u0000') ? buffer.toString('utf16le') : utf8).replace(/\u0000/g, '')
     for (const distro of listed.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)) {
       const probe = spawnSync('wsl.exe', ['-d', distro, '--', 'sh', '-lc', 'command -v bwrap'], { encoding: 'utf8', timeout: 5000 })
       if (probe.status === 0 && probe.stdout?.trim()) return distro
