@@ -10,7 +10,7 @@
  * legacy migration, search/tree across roots, agent writes, and diff mentions.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -781,6 +781,123 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readdirSync(beta)).toEqual(['destination.txt'])
   })
 
+  it('removes leftover .pit-copy-* entries across workspace folders on startup and keeps a live instance temp', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const nested = path.join(alpha, 'src', 'deep')
+    const staleFile = path.join(nested, `.pit-copy-${randomUUID()}`)
+    const staleFolder = path.join(beta, `.pit-copy-${randomUUID()}`)
+    const unrelated = path.join(nested, '.pit-copy-notes')
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    let otherExited = false
+    const stopOther = async () => {
+      if (otherExited) return
+      const exited = new Promise<void>((resolve) => other.once('exit', () => { otherExited = true; resolve() }))
+      other.kill()
+      await exited
+    }
+    try {
+      if (!other.pid) throw new Error('child process did not start')
+      const liveTemp = path.join(alpha, `.pit-copy-${other.pid}-${randomUUID()}`)
+      fs.mkdirSync(nested, { recursive: true })
+      fs.writeFileSync(staleFile, 'stale')
+      fs.mkdirSync(staleFolder)
+      fs.writeFileSync(path.join(staleFolder, 'partial.txt'), 'partial')
+      fs.writeFileSync(unrelated, 'keep')
+      fs.writeFileSync(liveTemp, 'live temp')
+      registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline && (fs.existsSync(staleFile) || fs.existsSync(staleFolder))) {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      expect(fs.existsSync(staleFile)).toBe(false)
+      expect(fs.existsSync(staleFolder)).toBe(false)
+      expect(fs.existsSync(liveTemp)).toBe(true)
+      expect(fs.readFileSync(liveTemp, 'utf-8')).toBe('live temp')
+      expect(fs.readFileSync(unrelated, 'utf-8')).toBe('keep')
+    } finally {
+      await stopOther().catch(() => {})
+    }
+  })
+
+  it('keeps .pit-copy-* entries owned by another host in a shared folder', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'source.txt')
+    const destination = path.join(beta, 'destination.txt')
+    const otherHost = Buffer.from('another-machine', 'utf8').toString('hex')
+    const remoteTemp = path.join(beta, `.pit-copy-h${otherHost}-p999999-${randomUUID()}`)
+    fs.writeFileSync(remoteTemp, 'remote temp')
+    fs.writeFileSync(source, 'payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      await expect(rename(null, source, destination)).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(fs.existsSync(remoteTemp)).toBe(true)
+    expect(fs.readFileSync(remoteTemp, 'utf-8')).toBe('remote temp')
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('payload')
+  })
+
+  it('skips the temp path of another cross-drive move still running in this process', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const sourceA = path.join(alpha, 'source-a.txt')
+    const destA = path.join(beta, 'dest-a.txt')
+    const sourceB = path.join(alpha, 'source-b.txt')
+    const destB = path.join(beta, 'dest-b.txt')
+    fs.writeFileSync(sourceA, 'payload-a')
+    fs.writeFileSync(sourceB, 'payload-b')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    const originalRename = fs.promises.rename.bind(fs.promises)
+    const originalCp = fs.promises.cp.bind(fs.promises)
+    const renameSpy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from: any, to: any) => {
+      const sourcePath = path.resolve(String(from))
+      if (sourcePath === path.resolve(sourceA) || sourcePath === path.resolve(sourceB)) {
+        throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' })
+      }
+      return originalRename(from, to)
+    })
+    let releaseA!: () => void
+    const gateA = new Promise<void>((resolve) => { releaseA = resolve })
+    let markAInCopy!: () => void
+    const aInCopy = new Promise<void>((resolve) => { markAInCopy = resolve })
+    let tempA = ''
+    const cpSpy = vi.spyOn(fs.promises, 'cp').mockImplementation(async (src: any, dest: any, options: any) => {
+      if (path.resolve(String(src)) !== path.resolve(sourceA)) return originalCp(src, dest, options)
+      tempA = String(dest)
+      fs.writeFileSync(tempA, 'partial-a')
+      markAInCopy()
+      await gateA
+      return originalCp(src, dest, options)
+    })
+    try {
+      const moveA = rename(null, sourceA, destA)
+      await aInCopy
+      expect(tempA).not.toBe('')
+      expect(fs.existsSync(tempA)).toBe(true)
+
+      await expect(rename(null, sourceB, destB)).resolves.toEqual({ success: true })
+      expect(fs.existsSync(tempA)).toBe(true)
+      expect(fs.readFileSync(tempA, 'utf-8')).toBe('partial-a')
+
+      releaseA()
+      await expect(moveA).resolves.toEqual({ success: true })
+      expect(fs.existsSync(tempA)).toBe(false)
+      expect(fs.readFileSync(destA, 'utf-8')).toBe('payload-a')
+      expect(fs.readFileSync(destB, 'utf-8')).toBe('payload-b')
+      expect(fs.readdirSync(beta).sort()).toEqual(['dest-a.txt', 'dest-b.txt'])
+    } finally {
+      releaseA()
+      cpSpy.mockRestore()
+      renameSpy.mockRestore()
+    }
+  })
+
   it('removes leftover .pit-copy-* entries from the destination folder before a cross-drive move', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'source.txt')
@@ -807,6 +924,51 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readFileSync(unrelated, 'utf-8')).toBe('keep')
     expect(fs.readFileSync(destination, 'utf-8')).toBe('payload')
     expect(fs.readdirSync(beta).sort()).toEqual(['.pit-copy-notes', 'destination.txt'])
+  })
+
+  it('keeps .pit-copy-* entries owned by another live process and removes them after it exits', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'source.txt')
+    const destination = path.join(beta, 'destination.txt')
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    let otherExited = false
+    const stopOther = async () => {
+      if (otherExited) return
+      const exited = new Promise<void>((resolve) => other.once('exit', () => { otherExited = true; resolve() }))
+      other.kill()
+      await exited
+    }
+    try {
+      if (!other.pid) throw new Error('child process did not start')
+      const otherTemp = path.join(beta, `.pit-copy-${other.pid}-${randomUUID()}`)
+      fs.writeFileSync(otherTemp, 'live temp')
+      fs.writeFileSync(source, 'payload')
+      registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+      const rename = mocks.handlers.get('fs:rename')!
+
+      const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+      try {
+        await expect(rename(null, source, destination)).resolves.toEqual({ success: true })
+      } finally {
+        spy.mockRestore()
+      }
+      expect(fs.existsSync(otherTemp)).toBe(true)
+      expect(fs.readFileSync(otherTemp, 'utf-8')).toBe('live temp')
+      expect(fs.existsSync(destination)).toBe(true)
+
+      await stopOther()
+      const destinationAfterExit = path.join(beta, 'destination-2.txt')
+      fs.writeFileSync(source, 'payload 2')
+      const spy2 = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+      try {
+        await expect(rename(null, source, destinationAfterExit)).resolves.toEqual({ success: true })
+      } finally {
+        spy2.mockRestore()
+      }
+      expect(fs.existsSync(otherTemp)).toBe(false)
+    } finally {
+      await stopOther().catch(() => {})
+    }
   })
 
   it('moves a folder between roots when rename fails with EXDEV', async () => {

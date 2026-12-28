@@ -12,6 +12,8 @@
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import path from 'path'
 import fs from 'fs'
+import type { Dirent } from 'fs'
+import os from 'os'
 import { randomUUID } from 'crypto'
 import { assertInWorkspace, workspaceGuardErrorPayload } from '../lib/workspaceGuard'
 import { resolveInWorkspace, type WorkspaceRootLike } from '../lib/multiRoot'
@@ -61,9 +63,31 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 const activeCopyTemps = new Set<string>()
-const copyTempPattern = /^\.pit-copy-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const copyTempPattern = /^\.pit-copy-(?:h([0-9a-f]+)-p(\d+)-)?(?:(\d+)-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const hostToken = (host: string): string => Buffer.from(host, 'utf8').toString('hex').toLowerCase()
+const localHostToken = hostToken(os.hostname() || 'unknown')
 
-/** Remove stale cross-drive copy temp entries left in a destination folder by a crashed process. */
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err: any) {
+    return err?.code === 'EPERM'
+  }
+}
+
+async function removeStaleCopyTemp(dir: string, name: string): Promise<void> {
+  const match = copyTempPattern.exec(name)
+  if (!match) return
+  const target = path.join(dir, name)
+  if (activeCopyTemps.has(target)) return
+  if (match[1] && match[1].toLowerCase() !== localHostToken) return
+  const ownerPid = match[2] ? Number(match[2]) : match[3] ? Number(match[3]) : null
+  if (ownerPid && ownerPid !== process.pid && isProcessAlive(ownerPid)) return
+  await fs.promises.rm(target, { recursive: true, force: true }).catch(() => {})
+}
+
+/** Remove stale cross-drive copy temp entries left in a destination folder by a crashed process. Entries owned by another live process are kept. */
 async function cleanupStaleCopyTemps(dir: string): Promise<void> {
   let entries: string[]
   try {
@@ -71,12 +95,32 @@ async function cleanupStaleCopyTemps(dir: string): Promise<void> {
   } catch {
     return
   }
-  await Promise.all(entries.map(async (name) => {
-    if (!copyTempPattern.test(name)) return
-    const target = path.join(dir, name)
-    if (activeCopyTemps.has(target)) return
-    await fs.promises.rm(target, { recursive: true, force: true }).catch(() => {})
-  }))
+  await Promise.all(entries.map((name) => removeStaleCopyTemp(dir, name)))
+}
+
+/** Scan every workspace folder on startup for leftover cross-drive copy temp entries. Symlinks are not followed. */
+async function cleanupWorkspaceCopyTemps(roots: readonly string[]): Promise<void> {
+  const stack = roots.map((root) => path.resolve(root))
+  const visited = new Set<string>()
+  while (stack.length) {
+    const dir = stack.pop()!
+    const key = normalizedPath(dir)
+    if (visited.has(key)) continue
+    visited.add(key)
+    let entries: Dirent[]
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (copyTempPattern.test(entry.name)) {
+        await removeStaleCopyTemp(dir, entry.name)
+      } else if (entry.isDirectory() && !entry.isSymbolicLink() && entry.name !== '.git' && entry.name !== 'node_modules') {
+        stack.push(path.join(dir, entry.name))
+      }
+    }
+  }
 }
 
 /** Copy a file or folder to another drive through a temporary sibling, then rename it into place and delete the source. A failed copy removes only the temporary path. */
@@ -86,7 +130,7 @@ async function copyAcrossDrives(from: string, to: string, isDirectory: boolean):
   if (isDirectory && await pathExists(to)) {
     throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
   }
-  const temp = path.join(dir, `.pit-copy-${randomUUID()}`)
+  const temp = path.join(dir, `.pit-copy-h${localHostToken}-p${process.pid}-${randomUUID()}`)
   activeCopyTemps.add(temp)
   try {
     if (isDirectory) await fs.promises.cp(from, temp, { recursive: true, preserveTimestamps: true })
@@ -293,4 +337,6 @@ export function registerFsHandlers(
       return mutationFailure(err)
     }
   })
+
+  void cleanupWorkspaceCopyTemps(mutationRoots(getWorkspacePath, getWorkspaceRoots)).catch(() => {})
 }
