@@ -246,6 +246,16 @@ export default function MultiTerminal() {
     }
   }, [activeTerminalTab, createTerm, fitTerminal])
 
+  // Workspace notices from main: write them into the matching shell output.
+  useEffect(() => {
+    const unsubscribe = window.api.onTerminalNotice?.((termId, message) => {
+      for (const instance of instancesRef.current.values()) {
+        if (instance.termId === termId && !instance.disposed) instance.terminal.writeln(`\x1b[33m${message}\x1b[0m`)
+      }
+    })
+    return () => { if (typeof unsubscribe === 'function') unsubscribe() }
+  }, [])
+
   // Cleanup all on unmount
   useEffect(() => {
     return () => {

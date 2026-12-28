@@ -92,6 +92,7 @@ setActiveWorkspaceRegistry(workspaceRegistry)
 const workspaceStore = new WorkspaceStore(path.join(app.getPath('userData'), 'workspace.json'))
 const getActiveWorkspacePath = () => workspaceStore.primaryPath()
 const getActiveWorkspaceRoots = () => workspaceStore.rootModels()
+let notifyTerminalWorkspaceChanged: (() => void) | null = null
 const broadcastWorkspaceChanged = () => {
   const payload = {
     workspace: workspaceStore.get(),
@@ -103,6 +104,7 @@ const broadcastWorkspaceChanged = () => {
       if (!window.isDestroyed()) window.webContents.send('workspace:changed', payload)
     } catch { /* a closing window must not break the update */ }
   }
+  try { notifyTerminalWorkspaceChanged?.() } catch { /* terminal notices must not break the update */ }
 }
 let ideCloseAllowed = false
 let mainCloseAllowed = false
@@ -538,7 +540,7 @@ app.whenReady().then(async () => {
     getActiveWorkspaceRoots,
   )
   registerGitHandlers(getActiveWorkspaceRoots)
-  registerTerminalHandlers(getRendererWindows, getActiveWorkspaceRoots, getActiveWorkspacePath)
+  notifyTerminalWorkspaceChanged = registerTerminalHandlers(getRendererWindows, getActiveWorkspaceRoots, getActiveWorkspacePath).notifyWorkspaceChanged
   registerToolHandlers(getActiveWorkspacePath, getActiveWorkspaceRoots)
   registerRepoMcpHandlers(getActiveWorkspacePath)
   registerAgentActivityBridge(getRendererWindows, cancelActiveAgentCommands, async () => {

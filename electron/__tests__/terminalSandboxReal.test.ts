@@ -13,7 +13,9 @@
  * sandbox-exec. Each run checks two workspace roots, primary-root cwd, host-visible
  * writes, an outside host file that cannot be read or written, a refused loopback
  * connection, and filtered secret env. The suite skips itself when no isolated
- * backend is available (for example a plain Windows runner without Docker or WSL).
+ * backend is available (for example a Windows machine without Docker or WSL with
+ * bubblewrap). The CI job sandbox-real-windows installs WSL Ubuntu with bubblewrap
+ * so the Windows run exercises the wsl-bwrap backend.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import fs from 'node:fs'

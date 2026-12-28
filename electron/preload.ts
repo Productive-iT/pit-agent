@@ -136,6 +136,11 @@ contextBridge.exposeInMainWorld('api', {
   onTerminalExit: (cb: (termId: string, exitCode: number) => void) => {
     ipcRenderer.on('terminal:exit', (_e, termId, exitCode) => cb(termId, exitCode))
   },
+  onTerminalNotice: (cb: (termId: string, message: string) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, termId: string, message: string) => cb(termId, message)
+    ipcRenderer.on('terminal:notice', listener)
+    return () => { ipcRenderer.removeListener('terminal:notice', listener) }
+  },
 
   // ═══ Agent Tools ══════════════════════════════════════════════════════════════
   // Tools the agent calls autonomously (definitions in src/types AGENT_TOOLS)
@@ -487,6 +492,7 @@ export type ElectronAPI = {
   terminalKill: (termId: string) => Promise<void>
   onTerminalData: (cb: (termId: string, data: string) => void) => void
   onTerminalExit: (cb: (termId: string, exitCode: number) => void) => void
+  onTerminalNotice?: (cb: (termId: string, message: string) => void) => (() => void) | void
   toolExecute: (tool: { name: string; args: Record<string, any>; workspace?: string; sessionId?: string; taskId?: string; activityRunId?: string; workingMode?: 'plan' | 'build' | 'multitask' | 'ask' | 'review' | 'debug' }) => Promise<{ result?: string; error?: string }>
   publishAgentActivity: (event: AgentActivityEvent) => void
   onAgentActivity: (cb: (event: AgentActivityEvent) => void) => () => void

@@ -63,6 +63,7 @@ vi.mock('../handlers/settings', () => ({
 
 import {
   buildTerminalShellPlan,
+  cleanupStaleTerminalSandboxContainers,
   cleanupTerminalSandboxContainers,
   detectTerminalSandboxCached,
   normalizeTerminalSandboxSetting,
@@ -70,6 +71,7 @@ import {
   resetTerminalSandboxDetectionCache,
   sandboxRootMountName,
   terminalContainerName,
+  terminalRunPrefix,
   type SandboxDetection,
 } from '../terminalSandbox'
 import { prepareSandboxImage, registerTerminalHandlers, SANDBOX_IMAGE_PREPARE_TIMEOUT_MS } from '../handlers/terminal'
@@ -157,10 +159,13 @@ describe('buildTerminalShellPlan (#96)', () => {
       env: SECRET_ENV, detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux',
     })
     const wsMount = `/workspace/${sandboxRootMountName(path.basename(workspace), workspace)}`
+    const containerName = terminalContainerName('term-1')
     expect(plan.command).toBe('docker')
-    expect(plan.containerName).toBe('pit-term-term-1')
+    expect(plan.containerName).toBe(containerName)
+    expect(containerName).toBe(`${terminalRunPrefix()}term-1`)
+    expect(containerName).toMatch(new RegExp(`^pit-term-${process.pid}-[0-9a-f]{8}-term-1$`))
     expect(plan.args).toEqual([
-      'run', '-it', '--rm', '--pull', 'never', '--name', 'pit-term-term-1', '--init',
+      'run', '-it', '--rm', '--pull', 'never', '--name', containerName, '--init',
       '--network', 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
       '-v', `${workspace}:${wsMount}`, '-v', `${temp}:/tmp`, '-w', wsMount, 'alpine:3.20', 'sh',
     ])
@@ -255,9 +260,10 @@ describe('buildTerminalShellPlan (#96)', () => {
     expect(noWorkspace.banner).toBe('Not sandboxed: no workspace folder is open')
   })
 
-  it('sanitizes terminal container names', () => {
-    expect(terminalContainerName('term-1')).toBe('pit-term-term-1')
-    expect(terminalContainerName('a b/c')).toBe('pit-term-a-b-c')
+  it('sanitizes terminal container names and scopes them to this app run', () => {
+    expect(terminalContainerName('term-1')).toBe(`${terminalRunPrefix()}term-1`)
+    expect(terminalContainerName('a b/c')).toBe(`${terminalRunPrefix()}a-b-c`)
+    expect(terminalContainerName('')).toBe(`${terminalRunPrefix()}terminal`)
   })
 
   it('mounts only the active workspace roots: two roots, deduped names, primary cwd, no home or renderer cwd', () => {
@@ -275,7 +281,7 @@ describe('buildTerminalShellPlan (#96)', () => {
     })
     expect(plan.command).toBe('docker')
     expect(plan.args).toEqual([
-      'run', '-it', '--rm', '--pull', 'never', '--name', 'pit-term-term-two', '--init',
+      'run', '-it', '--rm', '--pull', 'never', '--name', terminalContainerName('term-two'), '--init',
       '--network', 'none', '--user', '1000:1000', '--memory', '1g', '--cpus', '1',
       '-v', `${alpha}:${alphaMount}`, '-v', `${beta}:${betaMount}`, '-v', `${temp}:/tmp`,
       '-w', alphaMount, 'alpine:3.20', 'sh',
@@ -473,25 +479,25 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
     expect(command).toBe('docker')
     expect(args).toContain('-it')
     expect(args).toContain('--rm')
-    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:/workspace/${sandboxRootMountName(path.basename(workspace), workspace)}`, '--name', 'pit-term-term-1']))
+    expect(args).toEqual(expect.arrayContaining(['-v', `${workspace}:/workspace/${sandboxRootMountName(path.basename(workspace), workspace)}`, '--name', terminalContainerName('term-1')]))
     expect(options.cwd).toBe(workspace)
     expect(options.env).not.toBe(process.env)
     // Stale container with the same name is removed before start, then docker run.
     const countRm = (name: string) => mocks.spawnSync.mock.calls.filter(([cmd, argv]) => cmd === 'docker' && argv?.[0] === 'rm' && argv.includes(name)).length
-    const beforeKill = countRm('pit-term-term-1')
+    const beforeKill = countRm(terminalContainerName('term-1'))
     expect(beforeKill).toBeGreaterThanOrEqual(1)
 
     // Kill via IPC removes the container.
     const kill = mocks.handlers.get('terminal:kill')!
     await kill(null, 'term-1')
-    expect(countRm('pit-term-term-1')).toBe(beforeKill + 1)
+    expect(countRm(terminalContainerName('term-1'))).toBe(beforeKill + 1)
 
     // Exit path removes the container too.
     const created2 = await create(null, 'term-2', workspace)
     expect(created2.sandbox.isolated).toBe(true)
     const instance = mocks.ptyInstances[mocks.ptyInstances.length - 1]
     instance.onExitCb?.({ exitCode: 0 })
-    const rmTerm2 = mocks.spawnSync.mock.calls.filter(([cmd, argv]) => cmd === 'docker' && argv?.[0] === 'rm' && argv.includes('pit-term-term-2'))
+    const rmTerm2 = mocks.spawnSync.mock.calls.filter(([cmd, argv]) => cmd === 'docker' && argv?.[0] === 'rm' && argv.includes(terminalContainerName('term-2')))
     expect(rmTerm2.length).toBeGreaterThan(0)
   })
 
@@ -685,8 +691,107 @@ describe('terminalSandbox:prepareImage handler (#96)', () => {
   })
 })
 
+describe('terminal workspace notices (#96)', () => {
+  beforeEach(() => {
+    mocks.handlers.clear()
+    mocks.spawn.mockClear()
+    mocks.spawnSync.mockReset()
+    mocks.spawnSync.mockImplementation(() => ({ status: 1, stdout: '' }))
+    mocks.ptyInstances.length = 0
+    mocks.settings = { terminalSandbox: 'off', terminalFilterEnv: false }
+  })
+
+  it('notifies a running terminal when its root is removed and the primary root changes', async () => {
+    const parent = tempDir('pit-term-notice-')
+    const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
+    const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
+    let roots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
+    let primary = alpha
+    const sent: Array<unknown[]> = []
+    const win = { isDestroyed: () => false, webContents: { send: (...args: unknown[]) => sent.push(args) } }
+    const terminalApi = registerTerminalHandlers(() => [win as any], () => roots, () => primary)
+    const create = mocks.handlers.get('terminal:create')!
+    await create(null, 'term-chg', alpha)
+    sent.length = 0
+
+    // The primary root is removed and beta becomes the primary root.
+    roots = [{ path: beta, name: 'beta' }]
+    primary = beta
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-chg', `Workspace folder removed: ${alpha}. Primary workspace folder changed to ${beta}. This terminal is still in ${alpha}. Open a new terminal to use the current workspace.`]])
+    sent.length = 0
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([])
+  })
+
+  it('notifies a running terminal when the primary root changes and when its root is later removed', async () => {
+    const parent = tempDir('pit-term-notice-primary-')
+    const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
+    const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
+    let roots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
+    let primary = alpha
+    const sent: Array<unknown[]> = []
+    const win = { isDestroyed: () => false, webContents: { send: (...args: unknown[]) => sent.push(args) } }
+    const terminalApi = registerTerminalHandlers(() => [win as any], () => roots, () => primary)
+    const create = mocks.handlers.get('terminal:create')!
+    await create(null, 'term-pri', alpha)
+    sent.length = 0
+
+    primary = beta
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-pri', `Primary workspace folder changed to ${beta}. This terminal is still in ${alpha}. Open a new terminal to use the current workspace.`]])
+    sent.length = 0
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([])
+
+    // alpha is still the shell's root even after the primary root changed; removing it is reported as alpha.
+    roots = [{ path: beta, name: 'beta' }]
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-pri', `Workspace folder removed: ${alpha}. This terminal is still in ${alpha}. Open a new terminal to use the current workspace.`]])
+    sent.length = 0
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([])
+  })
+
+  it('shows sandbox mount paths in notices for a Docker terminal', async () => {
+    const parent = tempDir('pit-term-notice-docker-')
+    const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
+    const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
+    mocks.spawnSync.mockReset()
+    mocks.spawnSync.mockImplementation((cmd: string, args: string[] = []) => {
+      if ((cmd === 'where.exe' || cmd === 'which') && args[0] === 'docker') return { status: 0, stdout: 'docker\n' }
+      if (cmd === 'docker' && args[0] === 'info') return { status: 0, stdout: '27.0\n' }
+      if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') return { status: 0, stdout: '' }
+      if (cmd === 'docker' && args[0] === 'ps') return { status: 0, stdout: '' }
+      if (cmd === 'docker' && args[0] === 'rm') return { status: 0, stdout: '' }
+      return { status: 1, stdout: '' }
+    })
+    mocks.settings = { terminalSandbox: 'auto', terminalFilterEnv: false }
+    let roots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
+    let primary = alpha
+    const sent: Array<unknown[]> = []
+    const win = { isDestroyed: () => false, webContents: { send: (...args: unknown[]) => sent.push(args) } }
+    const terminalApi = registerTerminalHandlers(() => [win as any], () => roots, () => primary)
+    const create = mocks.handlers.get('terminal:create')!
+    const created = await create(null, 'term-docker', alpha)
+    expect(created.sandbox).toEqual({ requested: true, isolated: true, backend: 'docker' })
+    const alphaMount = `/workspace/${sandboxRootMountName('alpha', alpha)}`
+    const betaMount = `/workspace/${sandboxRootMountName('beta', beta)}`
+    sent.length = 0
+
+    primary = beta
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-docker', `Primary workspace folder changed to ${betaMount}. This terminal is still in ${alphaMount}. Open a new terminal to use the current workspace.`]])
+    sent.length = 0
+
+    roots = [{ path: beta, name: 'beta' }]
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-docker', `Workspace folder removed: ${alphaMount}. This terminal is still in ${alphaMount}. Open a new terminal to use the current workspace.`]])
+  })
+})
+
 describe('terminal sandbox container cleanup helpers (#96)', () => {
-  it('ignores names outside pit-term- and removes pit-term-* containers', () => {
+  it('removes only containers of this app run and ignores other names', () => {
     mocks.spawnSync.mockReset()
     mocks.spawnSync.mockImplementation((cmd: string, args: string[] = []) => {
       if ((cmd === 'where.exe' || cmd === 'which') && args[0] === 'docker') return { status: 0, stdout: 'docker\n' }
@@ -694,11 +799,40 @@ describe('terminal sandbox container cleanup helpers (#96)', () => {
       return { status: 0, stdout: '' }
     })
     removeTerminalContainer('pit-sbx-other')
-    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && argv?.[0] === 'rm')).toBe(false)
     removeTerminalContainer('pit-term-term-9')
-    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && JSON.stringify(argv) === JSON.stringify(['rm', '-f', 'pit-term-term-9']))).toBe(true)
+    removeTerminalContainer('pit-term-424242-bbbb2222-term-9')
+    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && argv?.[0] === 'rm')).toBe(false)
+    const own = terminalContainerName('term-9')
+    removeTerminalContainer(own)
+    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && JSON.stringify(argv) === JSON.stringify(['rm', '-f', own]))).toBe(true)
     cleanupTerminalSandboxContainers()
-    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && argv?.[0] === 'ps' && argv.includes('name=^pit-term-'))).toBe(true)
+    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && argv?.[0] === 'ps' && argv.includes(`name=^${terminalRunPrefix()}`))).toBe(true)
     expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && JSON.stringify(argv) === JSON.stringify(['rm', '-f', 'abc123', 'def456']))).toBe(true)
+  })
+
+  it('removes stale containers only when the owning app process is gone', () => {
+    mocks.spawnSync.mockReset()
+    const livePid = process.pid
+    const deadPid = livePid + 100000
+    const liveName = `pit-term-${livePid}-aaaa1111-term-1`
+    const deadName = `pit-term-${deadPid}-bbbb2222-term-1`
+    mocks.spawnSync.mockImplementation((cmd: string, args: string[] = []) => {
+      if ((cmd === 'where.exe' || cmd === 'which') && args[0] === 'docker') return { status: 0, stdout: 'docker\n' }
+      if (cmd === 'docker' && args[0] === 'ps') return { status: 0, stdout: `id-live ${liveName}\nid-dead ${deadName}\nid-old pit-term-term-old\n` }
+      return { status: 0, stdout: '' }
+    })
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number) => {
+      if (pid === livePid) return true
+      throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' })
+    })
+    try {
+      cleanupStaleTerminalSandboxContainers()
+    } finally {
+      killSpy.mockRestore()
+    }
+    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && argv?.[0] === 'ps' && argv.includes('name=^pit-term-') && argv.includes('--format'))).toBe(true)
+    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && JSON.stringify(argv) === JSON.stringify(['rm', '-f', 'id-dead']))).toBe(true)
+    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && argv?.includes('id-live'))).toBe(false)
+    expect(mocks.spawnSync.mock.calls.some(([cmd, argv]) => cmd === 'docker' && argv?.includes('id-old'))).toBe(false)
   })
 })

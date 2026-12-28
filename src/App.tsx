@@ -202,7 +202,7 @@ export default function App() {
       if (cancelled || !workspace || !Array.isArray(workspace.roots) || workspace.roots.length === 0) return
       setWorkspaceRoots(workspace.roots)
       const primary = workspace.roots.find((root) => root.id === workspace.primaryRootId) || workspace.roots[0]
-      if (primary && !useStore.getState().workspacePath) setWorkspacePath(primary.path)
+      if (primary && useStore.getState().workspacePath !== primary.path) setWorkspacePath(primary.path)
     }
     try {
       void Promise.resolve(window.api.workspaceGet?.()).then(applyWorkspace).catch(() => {})
@@ -213,7 +213,7 @@ export default function App() {
       cancelled = true
       if (typeof unsubscribe === 'function') unsubscribe()
     }
-  }, [setWorkspacePath, setWorkspaceRoots, workspacePath])
+  }, [setWorkspacePath, setWorkspaceRoots])
 
   useEffect(() => {
     let current = true

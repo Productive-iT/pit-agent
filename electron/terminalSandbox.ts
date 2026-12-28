@@ -245,9 +245,17 @@ export function defaultShellFor(platform: NodeJS.Platform = process.platform): s
   return platform === 'win32' ? 'powershell.exe' : 'bash'
 }
 
+/** Random id for this app run; container names and cleanup stay within one app instance. */
+const TERMINAL_RUN_ID = crypto.randomBytes(4).toString('hex')
+
+/** Container name prefix for every terminal sandbox of this app run: pit-term-<pid>-<runId>- */
+export function terminalRunPrefix(): string {
+  return `pit-term-${process.pid}-${TERMINAL_RUN_ID}-`
+}
+
 export function terminalContainerName(termId: string): string {
-  const safe = String(termId || '').replace(/[^A-Za-z0-9_.-]/g, '-').replace(/^-+/, '').slice(0, 48)
-  return `pit-term-${safe || 'terminal'}`
+  const safe = String(termId || '').replace(/[^A-Za-z0-9_.-]/g, '-').replace(/^-+/, '').slice(0, 40)
+  return `${terminalRunPrefix()}${safe || 'terminal'}`
 }
 
 export type TerminalShellPlan = {
@@ -260,6 +268,10 @@ export type TerminalShellPlan = {
   sandboxRequested: boolean
   banner?: string
   containerName?: string
+  /** Folder the shell shows as its working directory (a sandbox mount for Docker, bubblewrap and WSL). */
+  openedIn?: string
+  /** Host workspace root to sandbox mount path map (empty for sandbox-exec and unsandboxed shells). */
+  mounts?: Array<{ path: string; mount: string }>
 }
 
 export type TerminalShellPlanInput = {
@@ -509,8 +521,10 @@ export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalS
   const network = input.network === true
   const openedMount = backend.backend === 'sandbox-exec' ? roots[0].path : roots[0].mount
   const banner = withMissingNotice(openedMount)
+  const mounts = backend.backend === 'sandbox-exec' ? [] : roots.map((root) => ({ path: root.path, mount: root.mount }))
   const base = {
     cwd: roots[0].path, env: filterTerminalEnv(env), backend: backend.backend, isolated: true, sandboxRequested: true,
+    ...(mounts.length ? { openedIn: openedMount, mounts } : {}),
     ...(banner ? { banner } : {}),
   }
   if (backend.backend === 'docker') {
@@ -530,18 +544,42 @@ export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalS
   return legacy(true, backend.backend, `Not sandboxed: ${unsandboxedReason(backend)}`)
 }
 
-/** Remove one terminal sandbox container (no-op when it does not exist). */
+/** Remove one terminal sandbox container of this app run (no-op for missing or other-run names). */
 export function removeTerminalContainer(name: string): void {
-  if (!name || !name.startsWith('pit-term-')) return
+  if (!name || !name.startsWith(terminalRunPrefix())) return
   if (!commandExists('docker')) return
   try { spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore', timeout: 5000 }) } catch { /* Docker is optional. */ }
 }
 
-/** Remove every stale pit-term-* container (startup and app quit). */
+/** True when a process id still exists (EPERM means it exists but is owned by another user). */
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try { process.kill(pid, 0); return true } catch (err: any) { return err?.code === 'EPERM' }
+}
+
+/**
+ * Remove stale pit-term-* containers left by an app run whose process is gone.
+ * Live containers of another running instance, and containers without an owner pid, are kept.
+ */
+export function cleanupStaleTerminalSandboxContainers(): void {
+  if (!commandExists('docker')) return
+  try {
+    const listed = spawnSync('docker', ['ps', '-aq', '--filter', 'name=^pit-term-', '--format', '{{.ID}} {{.Names}}'], { encoding: 'utf8', timeout: 3000 }).stdout || ''
+    const stale = listed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).flatMap((line) => {
+      const [id, name] = line.split(/\s+/)
+      const match = /^pit-term-(\d+)-[0-9a-f]+-/.exec(name || '')
+      if (!id || !match || processAlive(Number(match[1]))) return []
+      return [id]
+    })
+    if (stale.length) spawnSync('docker', ['rm', '-f', ...stale], { stdio: 'ignore', timeout: 5000 })
+  } catch { /* Docker is optional. */ }
+}
+
+/** Remove every pit-term-* container of this app run (app quit). */
 export function cleanupTerminalSandboxContainers(): void {
   if (!commandExists('docker')) return
   try {
-    const listed = spawnSync('docker', ['ps', '-aq', '--filter', 'name=^pit-term-'], { encoding: 'utf8', timeout: 3000 }).stdout || ''
+    const listed = spawnSync('docker', ['ps', '-aq', '--filter', `name=^${terminalRunPrefix()}`], { encoding: 'utf8', timeout: 3000 }).stdout || ''
     const ids = listed.split(/\r?\n/).map((id) => id.trim()).filter(Boolean)
     if (ids.length) spawnSync('docker', ['rm', '-f', ...ids], { stdio: 'ignore', timeout: 5000 })
   } catch { /* Docker is optional. */ }

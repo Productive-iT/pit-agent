@@ -258,7 +258,7 @@ async function main() {
     } else {
       const twoRootOut = twoRootProbe.output
       const mountsBlock = twoRootOut.split('PIT_MOUNTS_START').pop().split('PIT_MOUNTS_END')[0]
-      const mountNames = mountsBlock.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      const mountNames = mountsBlock.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       assert('two roots: both roots are mounted under /workspace', mountNames.some((name) => name.startsWith(`${primaryName}-`)) && mountNames.some((name) => name.startsWith(`${secondName}-`)), mountsBlock.trim())
       assert('two roots: second root content is visible in the sandbox', twoRootOut.includes(SECOND_MARKER))
       const pwdTail = twoRootOut.split('PIT_MOUNTS_END').pop()

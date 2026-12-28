@@ -50,6 +50,26 @@ jobs:
       - name: Real terminal sandbox backend tests
         run: npm run test:sandbox-real
 
+  sandbox-real-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Set up WSL2 Ubuntu with bubblewrap
+        shell: pwsh
+        run: |
+          $distro = "Ubuntu-22.04"
+          wsl --install -d $distro --no-launch
+          Start-Sleep -Seconds 20
+          wsl -d $distro -u root -- bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap"
+          wsl -d $distro -u root -- bwrap --version
+      - run: npm ci
+      - name: Real terminal sandbox backend tests (Windows WSL + bubblewrap)
+        run: npm run test:sandbox-real
+
   windows-smoke:
     runs-on: windows-latest
     steps:

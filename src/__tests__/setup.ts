@@ -68,6 +68,7 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     terminalKill: vi.fn(),
     onTerminalData: vi.fn(),
     onTerminalExit: vi.fn(),
+    onTerminalNotice: vi.fn(() => () => {}),
      toolExecute: vi.fn(),
     publishAgentActivity: vi.fn(),
     onAgentActivity: vi.fn(() => () => {}),

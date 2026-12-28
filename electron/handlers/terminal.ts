@@ -12,10 +12,12 @@
  */
 import { app, ipcMain, BrowserWindow } from 'electron'
 import { spawn } from 'node:child_process'
+import path from 'node:path'
 import { spawn as ptySpawn } from 'node-pty'
 import {
   availableTerminalSandboxBackends,
   buildTerminalShellPlan,
+  cleanupStaleTerminalSandboxContainers,
   cleanupTerminalSandboxContainers,
   defaultSandboxTemp,
   detectTerminalSandboxCached,
@@ -64,6 +66,36 @@ interface IPtyInstance {
   pty: any
   buffer: string
   containerName?: string
+  /** Host folder where the shell opened, resolved. */
+  startedIn: string
+  /** Folder the shell shows as its working directory (mount path for Docker, bubblewrap and WSL). */
+  shownIn: string
+  /** Host workspace root to sandbox mount path map for this terminal. */
+  mounts: Array<{ path: string; mount: string }>
+  /** Workspace root that contains startedIn at open time, or null when no folder was open. */
+  rootPath: string | null
+  /** Last primary workspace root this terminal was told about (or opened with). */
+  knownPrimary: string | null
+  /** True once the terminal was told its workspace root was removed. */
+  notifiedRootRemoved: boolean
+}
+
+function normalizedPathKey(value: string): string {
+  const resolved = path.resolve(value).replace(/[\\/]+$/, '')
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved
+}
+
+function pathInsideRoot(target: string, root: string): boolean {
+  const child = normalizedPathKey(target)
+  const parent = normalizedPathKey(root)
+  return child === parent || child.startsWith(`${parent}${path.sep}`)
+}
+
+function workspaceRootPaths(roots: ReadonlyArray<TerminalSandboxRootInput> | null | undefined): string[] {
+  return (roots || [])
+    .map((root) => (typeof root === 'string' ? root : root?.path))
+    .filter((root): root is string => typeof root === 'string' && Boolean(root.trim()))
+    .map((root) => path.resolve(root))
 }
 
 /** Resolve PTY env from the current setting; disabled keeps the same object reference. */
@@ -78,7 +110,7 @@ export function registerTerminalHandlers(
   getWindows: () => BrowserWindow[],
   getWorkspaceRoots: () => ReadonlyArray<TerminalSandboxRootInput> | null | undefined = () => [],
   getPrimaryRootPath: () => string | null | undefined = () => null,
-) {
+): { notifyWorkspaceChanged: () => void } {
   const send = (channel: string, ...args: unknown[]) => {
     for (const window of getWindows()) if (!window.isDestroyed()) window.webContents.send(channel, ...args)
   }
@@ -90,8 +122,35 @@ export function registerTerminalHandlers(
     }
   }
 
-  // Remove stale pit-term-* containers left by a previous crash before any new shell starts.
-  cleanupTerminalSandboxContainers()
+  /** Tell running terminals when their root is removed or the primary root changes. */
+  const notifyWorkspaceChanged = () => {
+    if (!terminals.size) return
+    const roots = workspaceRootPaths(getWorkspaceRoots())
+    const rawPrimary = getPrimaryRootPath()
+    const primary = typeof rawPrimary === 'string' && rawPrimary.trim() ? path.resolve(rawPrimary) : null
+    const primaryKey = primary ? normalizedPathKey(primary) : null
+    const displayPath = (term: IPtyInstance, hostPath: string): string => {
+      const match = term.mounts.find((mount) => normalizedPathKey(mount.path) === normalizedPathKey(hostPath))
+      return match ? match.mount : hostPath
+    }
+    for (const [termId, term] of terminals) {
+      const notices: string[] = []
+      if (term.rootPath && !roots.some((root) => pathInsideRoot(term.startedIn, root)) && !term.notifiedRootRemoved) {
+        notices.push(`Workspace folder removed: ${displayPath(term, term.rootPath)}.`)
+        term.notifiedRootRemoved = true
+      }
+      const previousPrimaryKey = term.knownPrimary ? normalizedPathKey(term.knownPrimary) : null
+      if (primary && primaryKey !== previousPrimaryKey) {
+        if (primaryKey !== normalizedPathKey(term.startedIn)) notices.push(`Primary workspace folder changed to ${displayPath(term, primary)}.`)
+        term.knownPrimary = primary
+      }
+      if (!notices.length) continue
+      send('terminal:notice', termId, `${notices.join(' ')} This terminal is still in ${term.shownIn}. Open a new terminal to use the current workspace.`)
+    }
+  }
+
+  // Remove stale pit-term-* containers whose app process is gone; keep live containers of another instance.
+  cleanupStaleTerminalSandboxContainers()
 
   ipcMain.handle('terminal:create', async (_event, termId: string, cwd: string) => {
     try {
@@ -118,7 +177,21 @@ export function registerTerminalHandlers(
         env: plan.env as Record<string, string>,
       })
 
-      const termInstance: IPtyInstance = { pty, buffer: '', containerName: plan.containerName }
+      const rawPrimary = getPrimaryRootPath()
+      const startedIn = path.resolve(plan.cwd)
+      const containingRoot = workspaceRootPaths(roots)
+        .filter((root) => pathInsideRoot(startedIn, root))
+        .sort((left, right) => right.length - left.length)[0] || null
+      const primary = typeof rawPrimary === 'string' && rawPrimary.trim() ? path.resolve(rawPrimary) : null
+      const termInstance: IPtyInstance = {
+        pty, buffer: '', containerName: plan.containerName,
+        startedIn,
+        shownIn: plan.openedIn || startedIn,
+        mounts: plan.mounts || [],
+        rootPath: containingRoot || primary,
+        knownPrimary: primary,
+        notifiedRootRemoved: false,
+      }
       terminals.set(termId, termInstance)
 
       pty.onData((data: string) => {
@@ -189,7 +262,7 @@ export function registerTerminalHandlers(
     }
   })
 
-  // Kill every PTY and remove every sandbox container on app quit (no orphan shells/containers).
+  // Kill every PTY and remove this app run's sandbox containers on quit (no orphan shells/containers).
   app.on?.('before-quit', () => {
     for (const term of terminals.values()) {
       try { term.pty.kill() } catch { /* already gone */ }
@@ -198,4 +271,6 @@ export function registerTerminalHandlers(
     terminals.clear()
     cleanupTerminalSandboxContainers()
   })
+
+  return { notifyWorkspaceChanged }
 }
