@@ -63,12 +63,22 @@ jobs:
         run: |
           $distro = "Ubuntu-22.04"
           wsl --install -d $distro --no-launch
-          Start-Sleep -Seconds 20
+          $ready = $false
+          for ($attempt = 1; $attempt -le 30; $attempt++) {
+            try {
+              wsl -d $distro -u root -- true 2>$null
+              if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ready) { throw "WSL distro $distro did not start within 60 seconds." }
           wsl -d $distro -u root -- bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap"
           wsl -d $distro -u root -- bwrap --version
       - run: npm ci
       - name: Real terminal sandbox backend tests (Windows WSL + bubblewrap)
         run: npm run test:sandbox-real
+        env:
+          PIT_SANDBOX_REAL_REQUIRE: "1"
 
   windows-smoke:
     runs-on: windows-latest

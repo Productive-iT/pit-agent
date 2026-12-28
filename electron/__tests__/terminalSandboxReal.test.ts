@@ -15,7 +15,8 @@
  * connection, and filtered secret env. The suite skips itself when no isolated
  * backend is available (for example a Windows machine without Docker or WSL with
  * bubblewrap). The CI job sandbox-real-windows installs WSL Ubuntu with bubblewrap
- * so the Windows run exercises the wsl-bwrap backend.
+ * so the Windows run exercises the wsl-bwrap backend, and sets
+ * PIT_SANDBOX_REAL_REQUIRE=1 so a missing backend fails the job instead of skipping.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
@@ -129,9 +130,11 @@ async function withLocalTcpServer<T>(fn: (port: number) => Promise<T>): Promise<
   }
 }
 
+const requireBackend = process.env.PIT_SANDBOX_REAL_REQUIRE === '1'
 if (backends.length === 0) {
   describe('real terminal sandbox backends (#96)', () => {
-    it('skips when this machine has no isolated backend', () => {
+    it(requireBackend ? 'fails when a backend is required but none is available' : 'skips when this machine has no isolated backend', () => {
+      if (requireBackend) throw new Error('No isolated terminal sandbox backend is available on this machine.')
       expect(backends).toEqual([])
     })
   })
