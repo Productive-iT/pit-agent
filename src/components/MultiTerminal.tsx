@@ -40,6 +40,7 @@ export default function MultiTerminal() {
   const instancesRef = useRef<Map<string, TermInstance>>(new Map())
   const termCounterRef = useRef(1)
   const [sandboxBanners, setSandboxBanners] = useState<Record<string, string>>({})
+  const [workspaceNotices, setWorkspaceNotices] = useState<Record<string, string>>({})
 
   const readTerminalTheme = useCallback((): ITheme => {
     const style = window.getComputedStyle(document.documentElement)
@@ -246,12 +247,22 @@ export default function MultiTerminal() {
     }
   }, [activeTerminalTab, createTerm, fitTerminal])
 
-  // Workspace notices from main: write them into the matching shell output.
+  // Workspace notices from main: write them into the matching shell output and keep a panel banner.
   useEffect(() => {
     const unsubscribe = window.api.onTerminalNotice?.((termId, message) => {
-      for (const instance of instancesRef.current.values()) {
-        if (instance.termId === termId && !instance.disposed) instance.terminal.writeln(`\x1b[33m${message}\x1b[0m`)
+      const matchedTabs: string[] = []
+      for (const [tabId, instance] of instancesRef.current) {
+        if (instance.termId === termId && !instance.disposed) {
+          instance.terminal.writeln(`\x1b[33m${message}\x1b[0m`)
+          matchedTabs.push(tabId)
+        }
       }
+      if (!matchedTabs.length) return
+      setWorkspaceNotices((prev) => {
+        const next = { ...prev }
+        for (const tabId of matchedTabs) next[tabId] = message
+        return next
+      })
     })
     return () => { if (typeof unsubscribe === 'function') unsubscribe() }
   }, [])
@@ -282,6 +293,12 @@ export default function MultiTerminal() {
       inst.cleanup()
       instancesRef.current.delete(tabId)
     }
+    setWorkspaceNotices((prev) => {
+      if (!(tabId in prev)) return prev
+      const next = { ...prev }
+      delete next[tabId]
+      return next
+    })
     removeTerminalTab(tabId)
   }, [])
 
@@ -354,6 +371,12 @@ export default function MultiTerminal() {
           +
         </button>
       </div>
+
+      {/* Workspace notice banner: stays visible after a root is removed or the primary root changes. */}
+      {activeTerminalTab && workspaceNotices[activeTerminalTab] ? <div
+        role="status"
+        className="vd-terminal-workspace-banner"
+      >{workspaceNotices[activeTerminalTab]}</div> : null}
 
       {/* Sandbox status banner: shown whenever the shell is not isolated (never claims isolation). */}
       {activeTerminalTab && sandboxBanners[activeTerminalTab] ? <div

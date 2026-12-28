@@ -49,6 +49,8 @@ jobs:
       - run: npm ci
       - name: Real terminal sandbox backend tests
         run: npm run test:sandbox-real
+        env:
+          PIT_SANDBOX_REAL_REQUIRE: "1"
 
   sandbox-real-windows:
     runs-on: windows-latest

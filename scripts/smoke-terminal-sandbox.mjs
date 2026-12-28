@@ -20,9 +20,12 @@
  *     is the legacy shell, and nothing is pulled.
  * (f) missing primary workspace folder: a visible "Workspace folder not found"
  *     banner names the missing folder and the existing fallback root, and the
- *     unsandboxed shell still opens in that fallback root.
+ *     unsandboxed shell still opens in that fallback root. When Docker and the
+ *     sandbox image are available, a sandboxed branch checks that the banner
+ *     names the second root's mount path.
  */
 import { execSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -268,37 +271,55 @@ async function main() {
   }
 
   // ── (f) missing primary workspace folder: banner and fallback cwd ──
-  await page.evaluate(async () => {
+  const dockerUsable = autoInfo.detected.backend === 'docker' || autoInfo.available.includes('docker')
+  const dockerImageReady = dockerUsable && autoInfo.image?.present === true
+  const setTerminalSandbox = (terminalSandbox) => page.evaluate(async (value) => {
     const current = await window.api.loadSettings()
-    const saved = await window.api.saveSettings({ ...current, terminalSandbox: 'off' })
+    const saved = await window.api.saveSettings({ ...current, terminalSandbox: value })
     if (saved && saved.error) throw new Error(saved.error)
-  })
+  }, terminalSandbox)
   const movedPrimary = path.join(tempRoot, 'workspace-moved')
-  fs.renameSync(workspace, movedPrimary)
-  let missingProbe
-  try {
-    missingProbe = await page.evaluate(async ({ missing }) => {
-      const termId = 'smoke-missing-primary'
-      const chunks = []
-      window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
-      const created = await window.api.terminalCreate(termId, missing)
-      await window.api.terminalWrite(termId, 'echo PIT_MISSING_PRIMARY_MARKER\r')
-      const start = Date.now()
-      while (Date.now() - start < 20_000 && !chunks.join('').includes('PIT_MISSING_PRIMARY_MARKER')) await new Promise((r) => setTimeout(r, 100))
-      await new Promise((r) => setTimeout(r, 300))
-      try { await window.api.terminalKill(termId) } catch {}
-      return { created, output: chunks.join('') }
-    }, { missing: workspace })
-  } finally {
-    fs.renameSync(movedPrimary, workspace)
+  const runMissingPrimaryProbe = async (termId) => {
+    fs.renameSync(workspace, movedPrimary)
+    try {
+      return await page.evaluate(async ({ missing, termId }) => {
+        const chunks = []
+        window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
+        const created = await window.api.terminalCreate(termId, missing)
+        await window.api.terminalWrite(termId, 'echo PIT_MISSING_PRIMARY_MARKER\r')
+        const start = Date.now()
+        while (Date.now() - start < 20_000 && !chunks.join('').includes('PIT_MISSING_PRIMARY_MARKER')) await new Promise((r) => setTimeout(r, 100))
+        await new Promise((r) => setTimeout(r, 300))
+        try { await window.api.terminalKill(termId) } catch {}
+        return { created, output: chunks.join('') }
+      }, { missing: workspace, termId })
+    } finally {
+      fs.renameSync(movedPrimary, workspace)
+    }
   }
+
+  await setTerminalSandbox('off')
+  const missingProbe = await runMissingPrimaryProbe('smoke-missing-primary')
   const missingSandbox = missingProbe.created.sandbox
   assert('missing primary: banner names the missing folder and the fallback root', missingSandbox?.banner === `Workspace folder not found: ${workspace}. The terminal opened in ${workspaceB}.`, JSON.stringify(missingSandbox))
   assert('missing primary: falls back to legacy shell (off, not isolated)', missingSandbox?.requested === false && missingSandbox?.isolated === false && missingSandbox?.backend === 'none', JSON.stringify(missingSandbox))
   assert('missing primary: fallback shell works', missingProbe.output.includes('PIT_MISSING_PRIMARY_MARKER'))
 
+  if (!dockerImageReady) {
+    console.log(`SKIPPED  missing-primary Docker probe: Docker sandbox is not ready on this machine (docker=${dockerUsable}; imagePresent=${autoInfo.image?.present}).`)
+  } else {
+    await setTerminalSandbox('docker')
+    const missingDockerProbe = await runMissingPrimaryProbe('smoke-missing-primary-docker')
+    const missingDockerSandbox = missingDockerProbe.created.sandbox
+    const rootKey = path.resolve(workspaceB).replace(/\\/g, '/').replace(/\/+$/, '')
+    const normalizedKey = process.platform === 'win32' || process.platform === 'darwin' ? rootKey.toLowerCase() : rootKey
+    const secondMount = `/workspace/${secondName}-${crypto.createHash('sha256').update(normalizedKey).digest('hex').slice(0, 8)}`
+    assert('missing primary (Docker): banner names the missing folder and the second root mount', missingDockerSandbox?.banner === `Workspace folder not found: ${workspace}. The terminal opened in ${secondMount}.`, JSON.stringify(missingDockerSandbox))
+    assert('missing primary (Docker): runs in the isolated Docker sandbox', missingDockerSandbox?.requested === true && missingDockerSandbox?.isolated === true && missingDockerSandbox?.backend === 'docker', JSON.stringify(missingDockerSandbox))
+    assert('missing primary (Docker): sandboxed shell works', missingDockerProbe.output.includes('PIT_MISSING_PRIMARY_MARKER'))
+  }
+
   // ── (e) missing Docker image path via test seam (no auto-pull) ──
-  const dockerUsable = autoInfo.detected.backend === 'docker' || autoInfo.available.includes('docker')
   if (!dockerUsable) {
     console.log(`SKIPPED  missing-image seam: Docker is not available on this machine (detected=${autoInfo.detected.backend}; available=[${autoInfo.available.join(', ')}]).`)
     return

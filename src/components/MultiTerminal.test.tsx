@@ -151,7 +151,7 @@ describe('MultiTerminal renderer safety', () => {
     else delete (HTMLElement.prototype as unknown as { clientHeight?: number }).clientHeight
   })
 
-  it('writes workspace notices into the matching terminal output', async () => {
+  it('writes workspace notices into the matching terminal output and keeps a panel banner', async () => {
     const originalWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
     const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 400 })
@@ -164,12 +164,21 @@ describe('MultiTerminal renderer safety', () => {
     try {
       const view = render(<MultiTerminal />)
       await waitFor(() => expect(window.api.terminalCreate).toHaveBeenCalledWith('term-term-1', '.'))
+      expect(view.container.querySelector('.vd-terminal-workspace-banner')).toBeNull()
+      const message = 'Primary workspace folder changed to /b. This terminal is still in /a. Open a new terminal to use the current workspace.'
       await act(async () => {
-        notice?.('term-term-1', 'Primary workspace folder changed to /b. This terminal is still in /a. Open a new terminal to use the current workspace.')
+        notice?.('term-term-1', message)
         notice?.('term-other', 'ignored')
       })
-      expect(writelnMock).toHaveBeenCalledWith('\x1b[33mPrimary workspace folder changed to /b. This terminal is still in /a. Open a new terminal to use the current workspace.\x1b[0m')
+      expect(writelnMock).toHaveBeenCalledWith(`\x1b[33m${message}\x1b[0m`)
       expect(writelnMock).not.toHaveBeenCalledWith(expect.stringContaining('ignored'))
+      const banner = view.container.querySelector('.vd-terminal-workspace-banner')
+      expect(banner?.textContent).toBe(message)
+      expect(banner?.getAttribute('role')).toBe('status')
+      await act(async () => {
+        useStore.setState({ activeTerminalTab: 'term-1' })
+      })
+      expect(view.container.querySelector('.vd-terminal-workspace-banner')?.textContent).toBe(message)
       view.unmount()
     } finally {
       if (originalNotice) api.onTerminalNotice = originalNotice
