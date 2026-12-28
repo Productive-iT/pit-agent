@@ -12,6 +12,7 @@
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import path from 'path'
 import fs from 'fs'
+import { randomUUID } from 'crypto'
 import { assertInWorkspace, workspaceGuardErrorPayload } from '../lib/workspaceGuard'
 import { resolveInWorkspace, type WorkspaceRootLike } from '../lib/multiRoot'
 import { notifySemanticIndexFilesChanged } from '../semanticIndex'
@@ -59,17 +60,21 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
-/** Copy a file or folder to another drive, then delete the source. A failed copy removes only a new destination. */
+/** Copy a file or folder to another drive through a temporary sibling, then rename it into place and delete the source. A failed copy removes only the temporary path. */
 async function copyAcrossDrives(from: string, to: string, isDirectory: boolean): Promise<void> {
-  const existed = await pathExists(to)
-  if (isDirectory && existed) {
+  if (isDirectory && await pathExists(to)) {
     throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
   }
+  const temp = path.join(path.dirname(to), `.pit-copy-${randomUUID()}`)
   try {
-    if (isDirectory) await fs.promises.cp(from, to, { recursive: true })
-    else await fs.promises.copyFile(from, to)
+    if (isDirectory) await fs.promises.cp(from, temp, { recursive: true, preserveTimestamps: true })
+    else await fs.promises.cp(from, temp, { preserveTimestamps: true })
+    if (isDirectory && await pathExists(to)) {
+      throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
+    }
+    await fs.promises.rename(temp, to)
   } catch (err) {
-    if (!existed) await fs.promises.rm(to, { recursive: true, force: true }).catch(() => {})
+    await fs.promises.rm(temp, { recursive: true, force: true }).catch(() => {})
     throw err
   }
   await fs.promises.rm(from, { recursive: true, force: true })
