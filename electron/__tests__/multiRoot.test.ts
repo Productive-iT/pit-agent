@@ -887,7 +887,7 @@ describe('cross-root move and git guards (#92)', () => {
     const rename = mocks.handlers.get('fs:rename')!
 
     const originalRename = fs.promises.rename.bind(fs.promises)
-    const originalCp = fs.promises.cp.bind(fs.promises)
+    const originalOpen = fs.promises.open.bind(fs.promises)
     const renameSpy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from: any, to: any) => {
       const sourcePath = path.resolve(String(from))
       if (sourcePath === path.resolve(sourceA) || sourcePath === path.resolve(sourceB)) {
@@ -900,13 +900,17 @@ describe('cross-root move and git guards (#92)', () => {
     let markAInCopy!: () => void
     const aInCopy = new Promise<void>((resolve) => { markAInCopy = resolve })
     let tempA = ''
-    const cpSpy = vi.spyOn(fs.promises, 'cp').mockImplementation(async (src: any, dest: any, options: any) => {
-      if (path.resolve(String(src)) !== path.resolve(sourceA)) return originalCp(src, dest, options)
-      tempA = String(dest)
-      fs.writeFileSync(tempA, 'partial-a')
-      markAInCopy()
-      await gateA
-      return originalCp(src, dest, options)
+    let blockedA = false
+    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementation(async (file: any, flags: any, mode?: any) => {
+      const targetPath = path.resolve(String(file))
+      if (!blockedA && flags === 'w' && path.dirname(targetPath) === path.resolve(beta) && path.basename(targetPath).startsWith('.pit-copy-')) {
+        blockedA = true
+        tempA = targetPath
+        fs.writeFileSync(tempA, 'partial-a')
+        markAInCopy()
+        await gateA
+      }
+      return originalOpen(file, flags, mode)
     })
     try {
       const moveA = rename(null, sourceA, destA)
@@ -926,7 +930,7 @@ describe('cross-root move and git guards (#92)', () => {
       expect(fs.readdirSync(beta).sort()).toEqual(['dest-a.txt', 'dest-b.txt'])
     } finally {
       releaseA()
-      cpSpy.mockRestore()
+      openSpy.mockRestore()
       renameSpy.mockRestore()
     }
   })
@@ -1081,23 +1085,27 @@ describe('cross-root move and git guards (#92)', () => {
     registerFsHandlers(() => null, () => alpha, undefined, () => roots)
     const rename = mocks.handlers.get('fs:rename')!
 
-    const originalCp = fs.promises.cp.bind(fs.promises)
+    const originalOpen = fs.promises.open.bind(fs.promises)
     const renameSpy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
     let tempDest = ''
-    const cpSpy = vi.spyOn(fs.promises, 'cp').mockImplementationOnce(async (src: any, dest: any, options: any) => {
-      tempDest = String(dest)
-      expect(path.dirname(tempDest)).toBe(beta)
-      expect(tempDest).not.toBe(destination)
-      await originalCp(src, dest, options)
-      expect(fs.existsSync(destination)).toBe(false)
-      throw new Error('copy failed')
+    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementation(async (file: any, flags: any, mode?: any) => {
+      const targetPath = path.resolve(String(file))
+      if (flags === 'w' && targetPath.startsWith(path.join(path.resolve(beta), '.pit-copy-'))) {
+        const relative = path.relative(path.resolve(beta), targetPath)
+        tempDest = path.join(beta, relative.split(path.sep)[0])
+        expect(path.dirname(tempDest)).toBe(beta)
+        expect(tempDest).not.toBe(destination)
+        expect(fs.existsSync(destination)).toBe(false)
+        throw new Error('copy failed')
+      }
+      return originalOpen(file, flags, mode)
     })
     try {
       const result = await rename(null, source, destination)
       expect(result.error).toContain('copy failed')
     } finally {
       renameSpy.mockRestore()
-      cpSpy.mockRestore()
+      openSpy.mockRestore()
     }
     expect(fs.readFileSync(path.join(source, 'top.txt'), 'utf-8')).toBe('top')
     expect(fs.existsSync(destination)).toBe(false)
@@ -1114,18 +1122,18 @@ describe('cross-root move and git guards (#92)', () => {
     registerFsHandlers(() => null, () => alpha, undefined, () => roots)
     const rename = mocks.handlers.get('fs:rename')!
 
-    const originalCp = fs.promises.cp.bind(fs.promises)
+    const originalOpen = fs.promises.open.bind(fs.promises)
     const renameSpy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
-    const cpSpy = vi.spyOn(fs.promises, 'cp').mockImplementationOnce(async (src: any, dest: any, options: any) => {
-      await originalCp(src, dest, options)
-      throw new Error('copy failed')
+    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementation(async (file: any, flags: any, mode?: any) => {
+      if (flags === 'w' && path.basename(String(file)).startsWith('.pit-copy-')) throw new Error('copy failed')
+      return originalOpen(file, flags, mode)
     })
     try {
       const result = await rename(null, source, destination)
       expect(result.error).toContain('copy failed')
     } finally {
       renameSpy.mockRestore()
-      cpSpy.mockRestore()
+      openSpy.mockRestore()
     }
     expect(fs.readFileSync(source, 'utf-8')).toBe('new payload')
     expect(fs.readFileSync(destination, 'utf-8')).toBe('old payload')
@@ -1164,18 +1172,23 @@ describe('cross-root move and git guards (#92)', () => {
     registerFsHandlers(() => null, () => alpha, undefined, () => roots)
     const rename = mocks.handlers.get('fs:rename')!
 
-    const originalCp = fs.promises.cp.bind(fs.promises)
+    const originalUtimes = fs.promises.utimes.bind(fs.promises)
     const renameSpy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
-    const cpSpy = vi.spyOn(fs.promises, 'cp').mockImplementationOnce(async (src: any, dest: any, options: any) => {
-      await originalCp(src, dest, options)
-      fs.mkdirSync(destination)
+    let madeDestination = false
+    const utimesSpy = vi.spyOn(fs.promises, 'utimes').mockImplementation(async (file: any, atime: any, mtime: any) => {
+      const targetPath = String(file)
+      if (!madeDestination && path.dirname(targetPath) === beta && path.basename(targetPath).startsWith('.pit-copy-')) {
+        madeDestination = true
+        fs.mkdirSync(destination)
+      }
+      return originalUtimes(file, atime, mtime)
     })
     try {
       const result = await rename(null, source, destination)
       expect(result.error).toContain('destination already exists')
     } finally {
       renameSpy.mockRestore()
-      cpSpy.mockRestore()
+      utimesSpy.mockRestore()
     }
     expect(fs.readFileSync(path.join(source, 'top.txt'), 'utf-8')).toBe('top')
     expect(fs.readdirSync(beta)).toEqual(['folder-b'])
@@ -1206,6 +1219,135 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.lstatSync(destination).isSymbolicLink()).toBe(true)
     expect(fs.readlinkSync(destination)).toBe('target.txt')
     expect(fs.existsSync(source)).toBe(false)
+  })
+
+  it('reports progress events for a cross-drive folder move', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'folder-progress')
+    const destination = path.join(beta, 'folder-progress-moved')
+    const bigPayload = Buffer.alloc(700 * 1024, 7)
+    fs.mkdirSync(path.join(source, 'nested'), { recursive: true })
+    fs.writeFileSync(path.join(source, 'big.bin'), bigPayload)
+    fs.writeFileSync(path.join(source, 'nested', 'small.txt'), 'small')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    const events: any[] = []
+    const event = { sender: { send: (channel: string, payload: any) => { if (channel === 'fs:renameProgress') events.push(payload) } } }
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      await expect(rename(event, source, destination, 'move-progress')).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(events.length).toBeGreaterThan(1)
+    expect(events.every((item) => item.operationId === 'move-progress')).toBe(true)
+    expect(events[0].phase).toBe('scanning')
+    const copying = events.filter((item) => item.phase === 'copying')
+    expect(copying.length).toBeGreaterThan(0)
+    expect(copying[0].from).toBe(path.resolve(source))
+    expect(copying[0].to).toBe(path.resolve(destination))
+    expect(copying[0].totalBytes).toBe(bigPayload.length + 5)
+    expect(copying[0].totalFiles).toBe(2)
+    expect(events.some((item) => item.phase === 'copying' && item.bytesCopied > 0)).toBe(true)
+    expect(copying[copying.length - 1].bytesCopied).toBe(bigPayload.length + 5)
+    expect(copying[copying.length - 1].filesCopied).toBe(2)
+    expect(events.some((item) => item.phase === 'finalizing')).toBe(true)
+    expect(events.some((item) => item.phase === 'deleting-source')).toBe(true)
+    expect(events[events.length - 1].phase).toBe('done')
+    expect(fs.existsSync(source)).toBe(false)
+    expect(fs.existsSync(destination)).toBe(true)
+  })
+
+  it('sends no progress events for a same-drive rename', async () => {
+    const { alpha, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'same-drive.txt')
+    const destination = path.join(alpha, 'same-drive-renamed.txt')
+    fs.writeFileSync(source, 'x')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    const events: any[] = []
+    const event = { sender: { send: (channel: string, payload: any) => { if (channel === 'fs:renameProgress') events.push(payload) } } }
+    await expect(rename(event, source, destination, 'move-same-drive')).resolves.toEqual({ success: true })
+    expect(events).toEqual([])
+    expect(fs.existsSync(destination)).toBe(true)
+  })
+
+  it('cancels a cross-drive folder move, removes the temp path and keeps the source', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'folder-cancel')
+    const destination = path.join(beta, 'folder-cancel-moved')
+    const payload = Buffer.alloc(2 * 1024 * 1024, 9)
+    fs.mkdirSync(path.join(source, 'nested'), { recursive: true })
+    fs.writeFileSync(path.join(source, 'large.bin'), payload)
+    fs.writeFileSync(path.join(source, 'nested', 'small.txt'), 'small')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    const cancel = mocks.handlers.get('fs:cancelRename')!
+    await expect(cancel(null, 'missing-operation')).resolves.toEqual({ success: false })
+    const events: any[] = []
+    let cancelRequest: Promise<any> | null = null
+    let triggered = false
+    const event = {
+      sender: {
+        send: (channel: string, progress: any) => {
+          if (channel !== 'fs:renameProgress') return
+          events.push(progress)
+          if (!triggered && progress.operationId === 'move-cancel' && progress.phase === 'copying' && progress.bytesCopied > 0) {
+            triggered = true
+            cancelRequest = cancel(null, 'move-cancel')
+          }
+        },
+      },
+    }
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      const result = await rename(event, source, destination, 'move-cancel')
+      expect(triggered).toBe(true)
+      expect(result).toMatchObject({ error: 'Move cancelled.', cancelled: true })
+      await expect(cancelRequest).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(events[events.length - 1].phase).toBe('cancelled')
+    expect(fs.existsSync(source)).toBe(true)
+    expect(fs.readFileSync(path.join(source, 'large.bin')).equals(payload)).toBe(true)
+    expect(fs.existsSync(destination)).toBe(false)
+    expect(fs.readdirSync(beta)).toEqual([])
+  })
+
+  it('rejects cancel once the move is finalizing or deleting the source', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'folder-commit')
+    const destination = path.join(beta, 'folder-commit-moved')
+    fs.mkdirSync(source)
+    fs.writeFileSync(path.join(source, 'payload.txt'), 'payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    const cancel = mocks.handlers.get('fs:cancelRename')!
+    const events: any[] = []
+    const cancelRequests: Array<Promise<any>> = []
+    const event = {
+      sender: {
+        send: (channel: string, progress: any) => {
+          if (channel !== 'fs:renameProgress') return
+          events.push(progress)
+          if (progress.operationId === 'move-commit' && (progress.phase === 'finalizing' || progress.phase === 'deleting-source')) {
+            cancelRequests.push(cancel(null, 'move-commit'))
+          }
+        },
+      },
+    }
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      await expect(rename(event, source, destination, 'move-commit')).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(cancelRequests).toHaveLength(2)
+    await expect(Promise.all(cancelRequests)).resolves.toEqual([{ success: false }, { success: false }])
+    expect(events[events.length - 1].phase).toBe('done')
+    expect(fs.existsSync(source)).toBe(false)
+    expect(fs.readFileSync(path.join(destination, 'payload.txt'), 'utf-8')).toBe('payload')
   })
 
   it('runs git handlers for a root-2 repository and rejects paths outside all roots', async () => {

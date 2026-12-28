@@ -25,6 +25,7 @@ import BackgroundAgentsPanel from './components/BackgroundAgentsPanel'
 import SurfaceSwitch from './components/SurfaceSwitch'
 import AppMenuBar from './components/AppMenuBar'
 import CodeWorkspace from './components/CodeWorkspace'
+import MoveProgressBanner from './components/MoveProgressBanner'
 import { isTerminalPanelShortcut, mergeLayoutPreferences, normalizeLayoutPreferences, type LayoutPreferences } from './lib/layoutPersistence'
 import { initialSharedStateReady } from './lib/sharedStateSync'
 import type { Panel, SharedAppState } from './types'
@@ -478,6 +479,7 @@ export default function App() {
   return (
     <div className="app-layout vd-app-shell">
       <ScheduledTaskApprovalOverlay request={scheduledApprovals[0] || null} onDecision={(approved) => { void decideScheduledApproval(approved) }} />
+      <MoveProgressBanner />
       <CommandPalette />
       <PrerequisiteSetup />
       {!codeMode && activePanel !== 'settings' && <div className="vd-sidebar-slot" style={{ width: sidebarCollapsed ? 36 : layout.sidebarWidth }}>

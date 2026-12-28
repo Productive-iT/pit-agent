@@ -35,6 +35,8 @@ if (typeof window !== 'undefined') Object.defineProperty(window, 'api', {
     createDirectory: vi.fn(),
     deleteFile: vi.fn(),
     rename: vi.fn(),
+    cancelRename: vi.fn().mockResolvedValue({ success: true }),
+    onRenameProgress: vi.fn(() => () => {}),
     walkDirectory: vi.fn().mockResolvedValue([]),
     workspaceSearch: vi.fn().mockResolvedValue({ matches: [], truncated: false, skipped: [], fingerprints: {}, filesSearched: 0 }),
     workspaceSearchCancel: vi.fn().mockResolvedValue({ success: true }),

@@ -18,6 +18,7 @@ import { createHash, randomUUID } from 'crypto'
 import { assertInWorkspace, workspaceGuardErrorPayload } from '../lib/workspaceGuard'
 import { resolveInWorkspace, type WorkspaceRootLike } from '../lib/multiRoot'
 import { notifySemanticIndexFilesChanged } from '../semanticIndex'
+import type { MoveProgress } from '../../src/lib/moveProgress'
 
 function normalizedPath(value: string): string {
   return path.resolve(value).replace(/\\/g, '/').replace(/\/$/, '').toLocaleLowerCase()
@@ -63,9 +64,152 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 const activeCopyTemps = new Set<string>()
+type RenameOperation = { controller: AbortController; cancellable: boolean }
+const renameOperations = new Map<string, RenameOperation>()
 const copyTempPattern = /^\.pit-copy-(?:h([0-9a-f]+)-p(\d+)-)?(?:(\d+)-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const localHostToken = createHash('sha256').update(os.hostname() || 'unknown').digest('hex').slice(0, 12)
 const FOREIGN_TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000
+const COPY_CHUNK_SIZE = 256 * 1024
+
+type CopyProgressReporter = (update: Partial<MoveProgress>, force?: boolean) => void
+
+type CopyContext = {
+  signal?: AbortSignal
+  report: CopyProgressReporter
+}
+
+type CopyTreeEntry = {
+  source: string
+  relative: string
+  kind: 'directory' | 'file' | 'symlink'
+  stat: fs.Stats
+}
+
+function cancelledMoveError(): Error {
+  return Object.assign(new Error('Move cancelled.'), { code: 'ABORT_ERR' })
+}
+
+function throwIfMoveCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw cancelledMoveError()
+}
+
+async function scanCopyTree(
+  root: string,
+  ctx: CopyContext,
+  onScanned: (filesFound: number) => void,
+): Promise<{ entries: CopyTreeEntry[]; totalBytes: number; totalFiles: number }> {
+  const entries: CopyTreeEntry[] = []
+  const stack: Array<{ source: string; relative: string }> = [{ source: root, relative: '' }]
+  let totalBytes = 0
+  let totalFiles = 0
+  while (stack.length) {
+    throwIfMoveCancelled(ctx.signal)
+    const current = stack.pop()!
+    const stat = await fs.promises.lstat(current.source)
+    if (current.relative === '') {
+      if (!stat.isDirectory()) throw new Error(`Not a directory: ${current.source}`)
+      entries.push({ source: current.source, relative: '', kind: 'directory', stat })
+    }
+    const children = await fs.promises.readdir(current.source, { withFileTypes: true })
+    children.sort((left, right) => left.name.localeCompare(right.name))
+    for (const child of children) {
+      throwIfMoveCancelled(ctx.signal)
+      const childSource = path.join(current.source, child.name)
+      const relative = current.relative ? path.join(current.relative, child.name) : child.name
+      const childStat = await fs.promises.lstat(childSource)
+      if (childStat.isSymbolicLink()) {
+        entries.push({ source: childSource, relative, kind: 'symlink', stat: childStat })
+        totalFiles += 1
+      } else if (childStat.isDirectory()) {
+        entries.push({ source: childSource, relative, kind: 'directory', stat: childStat })
+        stack.push({ source: childSource, relative })
+      } else if (childStat.isFile()) {
+        entries.push({ source: childSource, relative, kind: 'file', stat: childStat })
+        totalFiles += 1
+        totalBytes += childStat.size
+      } else {
+        throw new Error(`Unsupported file type: ${childSource}`)
+      }
+      onScanned(totalFiles)
+    }
+  }
+  return { entries, totalBytes, totalFiles }
+}
+
+async function copyFileWithProgress(
+  source: string,
+  dest: string,
+  stat: fs.Stats,
+  ctx: CopyContext,
+  counters: { bytesCopied: number; filesCopied: number },
+): Promise<void> {
+  const sourceHandle = await fs.promises.open(source, 'r')
+  let destHandle: Awaited<ReturnType<typeof fs.promises.open>> | null = null
+  try {
+    throwIfMoveCancelled(ctx.signal)
+    destHandle = await fs.promises.open(dest, 'w')
+    const buffer = Buffer.allocUnsafe(Math.min(COPY_CHUNK_SIZE, Math.max(1, stat.size)))
+    let position = 0
+    while (position < stat.size) {
+      throwIfMoveCancelled(ctx.signal)
+      const { bytesRead } = await sourceHandle.read(buffer, 0, Math.min(buffer.length, stat.size - position), position)
+      if (bytesRead <= 0) break
+      let written = 0
+      while (written < bytesRead) {
+        throwIfMoveCancelled(ctx.signal)
+        const { bytesWritten } = await destHandle.write(buffer, written, bytesRead - written, position + written)
+        if (bytesWritten <= 0) throw new Error(`Failed to write copy of ${source}`)
+        written += bytesWritten
+      }
+      position += bytesRead
+      counters.bytesCopied += bytesRead
+      ctx.report({ bytesCopied: counters.bytesCopied, currentPath: source }, false)
+    }
+  } finally {
+    await sourceHandle.close().catch(() => {})
+    if (destHandle) await destHandle.close().catch(() => {})
+  }
+  await fs.promises.chmod(dest, stat.mode).catch(() => {})
+  await fs.promises.utimes(dest, stat.atime, stat.mtime)
+  counters.filesCopied += 1
+  ctx.report({ filesCopied: counters.filesCopied, currentPath: source }, false)
+}
+
+async function copyDirectoryWithProgress(from: string, temp: string, ctx: CopyContext): Promise<void> {
+  const { entries, totalBytes, totalFiles } = await scanCopyTree(from, ctx, (filesFound) => {
+    ctx.report({ phase: 'scanning', filesCopied: filesFound })
+  })
+  throwIfMoveCancelled(ctx.signal)
+  const counters = { bytesCopied: 0, filesCopied: 0 }
+  ctx.report({ phase: 'copying', bytesCopied: 0, totalBytes, totalFiles, filesCopied: 0, currentPath: from }, true)
+  for (const entry of entries) {
+    throwIfMoveCancelled(ctx.signal)
+    const dest = entry.relative ? path.join(temp, entry.relative) : temp
+    if (entry.kind === 'directory') {
+      await fs.promises.mkdir(dest, { mode: entry.stat.mode })
+    } else if (entry.kind === 'file') {
+      await copyFileWithProgress(entry.source, dest, entry.stat, ctx, counters)
+    } else {
+      const target = await fs.promises.readlink(entry.source)
+      let type: string | undefined
+      if (process.platform === 'win32') {
+        try { type = (await fs.promises.stat(entry.source)).isDirectory() ? 'dir' : 'file' } catch { type = 'file' }
+      }
+      if (type) await fs.promises.symlink(target, dest, type)
+      else await fs.promises.symlink(target, dest)
+      counters.filesCopied += 1
+      ctx.report({ filesCopied: counters.filesCopied, currentPath: entry.source }, false)
+    }
+  }
+  for (const entry of [...entries].reverse()) {
+    throwIfMoveCancelled(ctx.signal)
+    if (entry.kind !== 'directory') continue
+    const dest = entry.relative ? path.join(temp, entry.relative) : temp
+    await fs.promises.chmod(dest, entry.stat.mode).catch(() => {})
+    await fs.promises.utimes(dest, entry.stat.atime, entry.stat.mtime)
+  }
+  ctx.report({ phase: 'copying', bytesCopied: counters.bytesCopied, totalBytes, filesCopied: counters.filesCopied, totalFiles, currentPath: undefined }, true)
+}
 
 function isProcessAlive(pid: number): boolean {
   try {
@@ -133,10 +277,12 @@ async function cleanupWorkspaceCopyTemps(roots: readonly string[]): Promise<void
   }
 }
 
-/** Copy a file or folder to another drive through a temporary sibling, then rename it into place and delete the source. A failed copy removes only the temporary path. */
-async function copyAcrossDrives(from: string, to: string, isDirectory: boolean): Promise<void> {
+/** Copy a file or folder to another drive in chunks through a temporary sibling, then rename it into place and delete the source. Cancellation or failure removes only the temporary path. */
+async function copyAcrossDrives(from: string, to: string, isDirectory: boolean, ctx: CopyContext): Promise<void> {
   const dir = path.dirname(to)
+  throwIfMoveCancelled(ctx.signal)
   await cleanupStaleCopyTemps(dir)
+  throwIfMoveCancelled(ctx.signal)
   if (isDirectory && await pathExists(to)) {
     throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
   }
@@ -144,34 +290,55 @@ async function copyAcrossDrives(from: string, to: string, isDirectory: boolean):
   const tempKey = normalizedPath(temp)
   activeCopyTemps.add(tempKey)
   try {
-    if (isDirectory) await fs.promises.cp(from, temp, { recursive: true, preserveTimestamps: true })
-    else await fs.promises.cp(from, temp, { preserveTimestamps: true })
+    if (isDirectory) {
+      await copyDirectoryWithProgress(from, temp, ctx)
+    } else {
+      const stat = await fs.promises.lstat(from)
+      const counters = { bytesCopied: 0, filesCopied: 0 }
+      ctx.report({ phase: 'copying', bytesCopied: 0, totalBytes: stat.size, totalFiles: 1, filesCopied: 0, currentPath: from }, true)
+      await copyFileWithProgress(from, temp, stat, ctx, counters)
+      ctx.report({ phase: 'copying', bytesCopied: counters.bytesCopied, totalBytes: stat.size, totalFiles: 1, filesCopied: counters.filesCopied, currentPath: undefined }, true)
+    }
+    throwIfMoveCancelled(ctx.signal)
+    ctx.report({ phase: 'finalizing', currentPath: undefined }, true)
     if (isDirectory && await pathExists(to)) {
       throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
     }
     await fs.promises.rename(temp, to)
+    ctx.report({ phase: 'deleting-source' }, true)
+    await fs.promises.rm(from, { recursive: true, force: true })
   } catch (err) {
     await fs.promises.rm(temp, { recursive: true, force: true }).catch(() => {})
     throw err
   } finally {
     activeCopyTemps.delete(tempKey)
   }
-  await fs.promises.rm(from, { recursive: true, force: true })
 }
 
 /** Rename within a drive, or copy and delete files, folders and symlinks across drives (#92). */
-async function renamePath(from: string, to: string): Promise<void> {
+async function renamePath(from: string, to: string, ctx: CopyContext): Promise<void> {
+  throwIfMoveCancelled(ctx.signal)
   try {
     await fs.promises.rename(from, to)
   } catch (err: any) {
     if (err?.code !== 'EXDEV') throw err
+    ctx.report({ phase: 'scanning', bytesCopied: 0, totalBytes: 0, filesCopied: 0, totalFiles: 0, currentPath: undefined }, true)
     const stat = await fs.promises.lstat(from)
     if (stat.isSymbolicLink()) {
+      throwIfMoveCancelled(ctx.signal)
+      ctx.report({ phase: 'copying', bytesCopied: 0, totalBytes: 0, totalFiles: 1, filesCopied: 0, currentPath: from }, true)
       await fs.promises.cp(from, to, { recursive: true, verbatimSymlinks: true })
+      try {
+        throwIfMoveCancelled(ctx.signal)
+      } catch (cancelErr) {
+        await fs.promises.rm(to, { recursive: true, force: true }).catch(() => {})
+        throw cancelErr
+      }
+      ctx.report({ phase: 'deleting-source' }, true)
       await fs.promises.unlink(from)
       return
     }
-    await copyAcrossDrives(from, to, stat.isDirectory())
+    await copyAcrossDrives(from, to, stat.isDirectory(), ctx)
   }
 }
 
@@ -179,6 +346,15 @@ function mutationFailure(error: unknown): { error: string; code?: string } {
   const guarded = workspaceGuardErrorPayload(error)
   if (guarded) return guarded
   return { error: error instanceof Error ? error.message : String(error) }
+}
+
+function moveOperationId(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) return value.trim()
+  if (value && typeof value === 'object' && typeof (value as { operationId?: unknown }).operationId === 'string') {
+    const id = (value as { operationId: string }).operationId.trim()
+    if (id) return id
+  }
+  return null
 }
 
 export function registerFsHandlers(
@@ -315,15 +491,75 @@ export function registerFsHandlers(
     }
   })
 
-  ipcMain.handle('fs:rename', async (_event, oldPath: string, newPath: string) => {
+  ipcMain.handle('fs:rename', async (event: any, oldPath: string, newPath: string, operationArg?: unknown) => {
+    const operationId = moveOperationId(operationArg) || `move-${Date.now()}-${randomUUID()}`
+    const controller = new AbortController()
+    const operation: RenameOperation = { controller, cancellable: true }
+    renameOperations.get(operationId)?.controller.abort()
+    renameOperations.set(operationId, operation)
+    const progress: MoveProgress = {
+      operationId, from: oldPath, to: newPath, phase: 'scanning',
+      bytesCopied: 0, totalBytes: 0, filesCopied: 0, totalFiles: 0,
+    }
+    const sendProgress = (payload: MoveProgress) => {
+      const sender = event?.sender
+      if (sender && typeof sender.send === 'function' && (typeof sender.isDestroyed !== 'function' || !sender.isDestroyed())) {
+        try {
+          sender.send('fs:renameProgress', payload)
+          return
+        } catch { /* fall back to the main window */ }
+      }
+      try {
+        const win = getMainWindow()
+        if (win && !win.isDestroyed()) win.webContents.send('fs:renameProgress', payload)
+      } catch { /* progress must never stop a move */ }
+    }
+    let lastProgressAt = 0
+    let sentFirstBytes = false
+    let reported = false
+    const report: CopyProgressReporter = (update, force = false) => {
+      // Once the destination is about to be committed, cancel is no longer accepted.
+      if (update.phase === 'finalizing' || update.phase === 'deleting-source' || update.phase === 'done' || update.phase === 'cancelled' || update.phase === 'error') {
+        operation.cancellable = false
+      }
+      const firstBytes = progress.phase === 'copying' && !sentFirstBytes && typeof update.bytesCopied === 'number' && update.bytesCopied > 0
+      Object.assign(progress, update)
+      const now = Date.now()
+      if (!force && !firstBytes && now - lastProgressAt < 100) return
+      if (progress.phase === 'copying' && progress.bytesCopied > 0) sentFirstBytes = true
+      lastProgressAt = now
+      reported = true
+      sendProgress({ ...progress })
+    }
     try {
       const [from, to] = await guardMutation(getWorkspacePath, getWorkspaceRoots, oldPath, newPath)
-      await renamePath(from, to)
+      progress.from = from
+      progress.to = to
+      await renamePath(from, to, { signal: controller.signal, report })
       notifySemanticIndexFilesChanged([from, to])
+      if (reported) report({ phase: 'done', currentPath: undefined }, true)
       return { success: true }
     } catch (err: any) {
-      return mutationFailure(err)
+      if (controller.signal.aborted || err?.code === 'ABORT_ERR') {
+        report({ phase: 'cancelled', currentPath: undefined, error: undefined }, true)
+        return { error: 'Move cancelled.', cancelled: true }
+      }
+      const failure = mutationFailure(err)
+      report({ phase: 'error', currentPath: undefined, error: failure.error }, true)
+      return failure
+    } finally {
+      if (renameOperations.get(operationId) === operation) renameOperations.delete(operationId)
     }
+  })
+
+  ipcMain.handle('fs:cancelRename', async (_event, operationId: unknown) => {
+    if (typeof operationId !== 'string' || !operationId) return { success: false }
+    const operation = renameOperations.get(operationId)
+    if (!operation || !operation.cancellable) return { success: false }
+    operation.cancellable = false
+    operation.controller.abort()
+    renameOperations.delete(operationId)
+    return { success: true }
   })
 
   ipcMain.handle('fs:walkDirectory', async (_event, dirPath: string) => {

@@ -22,6 +22,7 @@ import type { SemanticIndexStatus } from '../src/lib/semanticIndexSettings'
 import type { SemanticIndexHit } from './semanticIndex'
 import type { ContextMentionRequest, ResolveContextMentionsResponse, SymbolMentionCandidate } from '../src/lib/contextMentions'
 import type { CompareStartRequest, CompareStartResult, CompareStreamEvent } from '../src/lib/modelCompare'
+import type { MoveProgress } from '../src/lib/moveProgress'
 
 /** Invoke with a timeout — prevents renderer from hanging if main process stalls */
 function invokeWithTimeout(channel: string, ...args: any[]): Promise<any> {
@@ -93,7 +94,13 @@ contextBridge.exposeInMainWorld('api', {
   createFile: (filePath: string) => invokeWithTimeout('fs:createFile', filePath),
   createDirectory: (dirPath: string) => invokeWithTimeout('fs:createDirectory', dirPath),
   deleteFile: (filePath: string) => invokeWithTimeout('fs:deleteFile', filePath),
-  rename: (oldPath: string, newPath: string) => invokeWithTimeout('fs:rename', oldPath, newPath),
+  rename: (oldPath: string, newPath: string, operationId?: string) => invokeWithoutTimeout('fs:rename', oldPath, newPath, operationId),
+  cancelRename: (operationId: string) => invokeWithTimeout('fs:cancelRename', operationId),
+  onRenameProgress: (cb: (progress: MoveProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: MoveProgress) => cb(progress)
+    ipcRenderer.on('fs:renameProgress', listener)
+    return () => { ipcRenderer.removeListener('fs:renameProgress', listener) }
+  },
   walkDirectory: (dirPath: string) => invokeWithTimeout('fs:walkDirectory', dirPath),
   workspaceSearch: (options: Record<string, unknown>) => invokeWithTimeout('search:workspace', options),
   workspaceSearchCancel: (searchId: string) => invokeWithTimeout('search:cancel', searchId),
@@ -454,7 +461,9 @@ export type ElectronAPI = {
   createFile: (filePath: string) => Promise<{ success: boolean } | { error: string }>
   createDirectory: (dirPath: string) => Promise<{ success: boolean } | { error: string }>
   deleteFile: (filePath: string) => Promise<{ success: boolean } | { error: string }>
-  rename: (oldPath: string, newPath: string) => Promise<{ success: boolean } | { error: string }>
+  rename: (oldPath: string, newPath: string, operationId?: string) => Promise<{ success: boolean } | { error: string; cancelled?: boolean }>
+  cancelRename: (operationId: string) => Promise<{ success: boolean }>
+  onRenameProgress: (cb: (progress: MoveProgress) => void) => () => void
   walkDirectory: (dirPath: string) => Promise<{ name: string; path: string; isDirectory: boolean }[]>
   workspaceSearch: (options: Record<string, unknown>) => Promise<Record<string, unknown>>
   workspaceSearchCancel: (searchId: string) => Promise<{ success: boolean; alreadyDone?: boolean }>

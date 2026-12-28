@@ -11,6 +11,7 @@ import { useStore } from '../store'
 import type { FileEntry } from '../types'
 import type { LayoutPreferences } from '../lib/layoutPersistence'
 import { isFileInRoot } from '../lib/workspaceRoots'
+import { createMoveOperationId } from '../lib/moveProgress'
 
 type CodeWorkspaceProps = {
   layout: LayoutPreferences
@@ -167,7 +168,7 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
     const oldParent = parentDir(selectedFile)
     const nextPath = joinWorkspace(oldParent, name)
     const newParent = parentDir(nextPath)
-    const result = await window.api.rename(selectedFile, nextPath)
+    const result = await window.api.rename(selectedFile, nextPath, createMoveOperationId())
     setStatus('error' in result ? result.error : `Renamed to ${name}`)
     if (!('error' in result)) {
       const wasOpen = !!openTabs[selectedFile] || openFiles.includes(selectedFile)
