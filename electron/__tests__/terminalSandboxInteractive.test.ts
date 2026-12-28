@@ -787,6 +787,33 @@ describe('terminal workspace notices (#96)', () => {
     expect(sent).toEqual([])
   })
 
+  it('clears the primary warning for a terminal opened in a subfolder when the primary changes back', async () => {
+    const parent = tempDir('pit-term-notice-subfolder-')
+    const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
+    const nested = path.join(alpha, 'nested'); fs.mkdirSync(nested)
+    const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
+    const roots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
+    let primary = alpha
+    const sent: Array<unknown[]> = []
+    const win = { isDestroyed: () => false, webContents: { send: (...args: unknown[]) => sent.push(args) } }
+    const terminalApi = registerTerminalHandlers(() => [win as any], () => roots, () => primary)
+    const create = mocks.handlers.get('terminal:create')!
+    await create(null, 'term-sub', nested)
+    sent.length = 0
+
+    primary = beta
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-sub', 'Primary workspace folder changed to beta. This terminal is still in alpha. Open a new terminal to use the current workspace.']])
+    sent.length = 0
+
+    primary = alpha
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-sub', '']])
+    sent.length = 0
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([])
+  })
+
   it('does not send a removed notice when the shell opened outside all workspace roots', async () => {
     const parent = tempDir('pit-term-notice-outside-')
     const missing = path.join(parent, 'gone')
@@ -823,8 +850,6 @@ describe('terminal workspace notices (#96)', () => {
     const create = mocks.handlers.get('terminal:create')!
     const created = await create(null, 'term-docker', alpha)
     expect(created.sandbox).toEqual({ requested: true, isolated: true, backend: 'docker' })
-    const alphaMount = `/workspace/${sandboxRootMountName('alpha', alpha)}`
-    const betaMount = `/workspace/${sandboxRootMountName('beta', beta)}`
     sent.length = 0
 
     primary = beta

@@ -153,7 +153,8 @@ export function registerTerminalHandlers(
       const insideRoot = term.rootPath ? roots.some((root) => pathInsideRoot(term.startedIn, root)) : false
       const previousPrimaryKey = term.knownPrimary ? normalizedPathKey(term.knownPrimary) : null
       if (primary && primaryKey !== previousPrimaryKey) {
-        const changed = primaryKey !== normalizedPathKey(term.startedIn)
+        // Compare with the terminal's workspace root, so a terminal opened in a subfolder clears its warning too.
+        const changed = primaryKey !== normalizedPathKey(term.rootPath || term.startedIn)
         term.primaryWarning = changed ? primary : null
         const entry = changed ? rootEntries.find((root) => normalizedPathKey(root.path) === primaryKey) : undefined
         term.primaryWarningName = changed ? entry?.name || primary : null
