@@ -334,6 +334,7 @@ Undoing the last commit, discarding changes, and generating commit messages are 
 - Click folders to expand them and files to open them.
 - Right-click for file actions. Use the filter box to narrow by name.
 - **Open Folder** changes the workspace.
+- Rename or move a file or folder to another workspace root or drive. A move across drives copies the item, then removes the source. Symlinks stay symlinks. A folder move to a destination that already exists is rejected and both folders stay unchanged. If the copy fails, the source stays in place and only a new, partial destination is removed.
 
 ---
 
