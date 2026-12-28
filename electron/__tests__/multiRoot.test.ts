@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -93,6 +93,20 @@ async function workspaceWithTwoRoots() {
   const added = await addRoot(single, beta)
   if (!added.ok) throw new Error(added.error)
   return { parent, alpha, beta, workspace: added.workspace, roots: added.workspace.roots }
+}
+
+async function spawnSleeper(): Promise<{ pid: number; stop: () => Promise<void> }> {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  if (!child.pid) throw new Error('child process did not start')
+  let exited = false
+  const exit = new Promise<void>((resolve) => child.once('exit', () => { exited = true; resolve() }))
+  return {
+    pid: child.pid,
+    stop: async () => {
+      if (!exited) child.kill()
+      await exit
+    },
+  }
 }
 
 function trySymlink(target: string, link: string): boolean {
@@ -787,16 +801,8 @@ describe('cross-root move and git guards (#92)', () => {
     const staleFile = path.join(nested, `.pit-copy-${randomUUID()}`)
     const staleFolder = path.join(beta, `.pit-copy-${randomUUID()}`)
     const unrelated = path.join(nested, '.pit-copy-notes')
-    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-    let otherExited = false
-    const stopOther = async () => {
-      if (otherExited) return
-      const exited = new Promise<void>((resolve) => other.once('exit', () => { otherExited = true; resolve() }))
-      other.kill()
-      await exited
-    }
+    const other = await spawnSleeper()
     try {
-      if (!other.pid) throw new Error('child process did not start')
       const liveTemp = path.join(alpha, `.pit-copy-${other.pid}-${randomUUID()}`)
       fs.mkdirSync(nested, { recursive: true })
       fs.writeFileSync(staleFile, 'stale')
@@ -816,7 +822,7 @@ describe('cross-root move and git guards (#92)', () => {
       expect(fs.readFileSync(liveTemp, 'utf-8')).toBe('live temp')
       expect(fs.readFileSync(unrelated, 'utf-8')).toBe('keep')
     } finally {
-      await stopOther().catch(() => {})
+      await other.stop().catch(() => {})
     }
   })
 
@@ -824,7 +830,7 @@ describe('cross-root move and git guards (#92)', () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'source.txt')
     const destination = path.join(beta, 'destination.txt')
-    const otherHost = Buffer.from('another-machine', 'utf8').toString('hex')
+    const otherHost = createHash('sha256').update('another-machine').digest('hex').slice(0, 12)
     const remoteTemp = path.join(beta, `.pit-copy-h${otherHost}-p999999-${randomUUID()}`)
     fs.writeFileSync(remoteTemp, 'remote temp')
     fs.writeFileSync(source, 'payload')
@@ -839,6 +845,33 @@ describe('cross-root move and git guards (#92)', () => {
     }
     expect(fs.existsSync(remoteTemp)).toBe(true)
     expect(fs.readFileSync(remoteTemp, 'utf-8')).toBe('remote temp')
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('payload')
+  })
+
+  it('removes old .pit-copy-* entries owned by another host after the expiry age', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'source.txt')
+    const destination = path.join(beta, 'destination.txt')
+    const otherHost = createHash('sha256').update('another-machine').digest('hex').slice(0, 12)
+    const oldRemote = path.join(beta, `.pit-copy-h${otherHost}-p999999-${randomUUID()}`)
+    const freshRemote = path.join(beta, `.pit-copy-h${otherHost}-p999998-${randomUUID()}`)
+    fs.writeFileSync(oldRemote, 'old remote temp')
+    fs.writeFileSync(freshRemote, 'fresh remote temp')
+    const oldTime = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
+    fs.utimesSync(oldRemote, oldTime, oldTime)
+    fs.writeFileSync(source, 'payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      await expect(rename(null, source, destination)).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(fs.existsSync(oldRemote)).toBe(false)
+    expect(fs.existsSync(freshRemote)).toBe(true)
+    expect(fs.readFileSync(freshRemote, 'utf-8')).toBe('fresh remote temp')
     expect(fs.readFileSync(destination, 'utf-8')).toBe('payload')
   })
 
@@ -930,16 +963,8 @@ describe('cross-root move and git guards (#92)', () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'source.txt')
     const destination = path.join(beta, 'destination.txt')
-    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-    let otherExited = false
-    const stopOther = async () => {
-      if (otherExited) return
-      const exited = new Promise<void>((resolve) => other.once('exit', () => { otherExited = true; resolve() }))
-      other.kill()
-      await exited
-    }
+    const other = await spawnSleeper()
     try {
-      if (!other.pid) throw new Error('child process did not start')
       const otherTemp = path.join(beta, `.pit-copy-${other.pid}-${randomUUID()}`)
       fs.writeFileSync(otherTemp, 'live temp')
       fs.writeFileSync(source, 'payload')
@@ -956,7 +981,7 @@ describe('cross-root move and git guards (#92)', () => {
       expect(fs.readFileSync(otherTemp, 'utf-8')).toBe('live temp')
       expect(fs.existsSync(destination)).toBe(true)
 
-      await stopOther()
+      await other.stop()
       const destinationAfterExit = path.join(beta, 'destination-2.txt')
       fs.writeFileSync(source, 'payload 2')
       const spy2 = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
@@ -967,7 +992,7 @@ describe('cross-root move and git guards (#92)', () => {
       }
       expect(fs.existsSync(otherTemp)).toBe(false)
     } finally {
-      await stopOther().catch(() => {})
+      await other.stop().catch(() => {})
     }
   })
 

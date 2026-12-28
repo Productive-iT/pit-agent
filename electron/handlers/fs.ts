@@ -14,7 +14,7 @@ import path from 'path'
 import fs from 'fs'
 import type { Dirent } from 'fs'
 import os from 'os'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { assertInWorkspace, workspaceGuardErrorPayload } from '../lib/workspaceGuard'
 import { resolveInWorkspace, type WorkspaceRootLike } from '../lib/multiRoot'
 import { notifySemanticIndexFilesChanged } from '../semanticIndex'
@@ -64,15 +64,15 @@ async function pathExists(target: string): Promise<boolean> {
 
 const activeCopyTemps = new Set<string>()
 const copyTempPattern = /^\.pit-copy-(?:h([0-9a-f]+)-p(\d+)-)?(?:(\d+)-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const hostToken = (host: string): string => Buffer.from(host, 'utf8').toString('hex').toLowerCase()
-const localHostToken = hostToken(os.hostname() || 'unknown')
+const localHostToken = createHash('sha256').update(os.hostname() || 'unknown').digest('hex').slice(0, 12)
+const FOREIGN_TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
   } catch (err: any) {
-    return err?.code === 'EPERM'
+    return err?.code !== 'ESRCH'
   }
 }
 
@@ -80,14 +80,24 @@ async function removeStaleCopyTemp(dir: string, name: string): Promise<void> {
   const match = copyTempPattern.exec(name)
   if (!match) return
   const target = path.join(dir, name)
-  if (activeCopyTemps.has(target)) return
-  if (match[1] && match[1].toLowerCase() !== localHostToken) return
+  if (activeCopyTemps.has(normalizedPath(target))) return
+  if (match[1] && match[1].toLowerCase() !== localHostToken) {
+    let mtimeMs: number
+    try {
+      mtimeMs = (await fs.promises.lstat(target)).mtimeMs
+    } catch {
+      return
+    }
+    if (Date.now() - mtimeMs < FOREIGN_TEMP_MAX_AGE_MS) return
+    await fs.promises.rm(target, { recursive: true, force: true }).catch(() => {})
+    return
+  }
   const ownerPid = match[2] ? Number(match[2]) : match[3] ? Number(match[3]) : null
   if (ownerPid && ownerPid !== process.pid && isProcessAlive(ownerPid)) return
   await fs.promises.rm(target, { recursive: true, force: true }).catch(() => {})
 }
 
-/** Remove stale cross-drive copy temp entries left in a destination folder by a crashed process. Entries owned by another live process are kept. */
+/** Remove stale cross-drive copy temp entries left in a destination folder by a crashed process. Entries owned by another live process or host are kept. */
 async function cleanupStaleCopyTemps(dir: string): Promise<void> {
   let entries: string[]
   try {
@@ -131,7 +141,8 @@ async function copyAcrossDrives(from: string, to: string, isDirectory: boolean):
     throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
   }
   const temp = path.join(dir, `.pit-copy-h${localHostToken}-p${process.pid}-${randomUUID()}`)
-  activeCopyTemps.add(temp)
+  const tempKey = normalizedPath(temp)
+  activeCopyTemps.add(tempKey)
   try {
     if (isDirectory) await fs.promises.cp(from, temp, { recursive: true, preserveTimestamps: true })
     else await fs.promises.cp(from, temp, { preserveTimestamps: true })
@@ -143,7 +154,7 @@ async function copyAcrossDrives(from: string, to: string, isDirectory: boolean):
     await fs.promises.rm(temp, { recursive: true, force: true }).catch(() => {})
     throw err
   } finally {
-    activeCopyTemps.delete(temp)
+    activeCopyTemps.delete(tempKey)
   }
   await fs.promises.rm(from, { recursive: true, force: true })
 }
