@@ -9,6 +9,7 @@
  * and turning a shell command's outcome into a result the model cannot misread.
  */
 import path from 'path'
+import type { WorkspaceRootInfo } from '../src/lib/workspaceRoots'
 
 export const COMMAND_TIMEOUT_MS = 30_000
 const MAX_STREAM_CHARS = 20_000
@@ -22,27 +23,53 @@ const DIRECTORY_TOOLS = new Set([
   'git_generate_commit', 'git_undo_last', 'git_discard_changes',
 ])
 
-function resolveIn(workspace: string, value: unknown): unknown {
-  return typeof value === 'string' && value && !path.isAbsolute(value) ? path.resolve(workspace, value) : value
+function sameName(left: string, right: string): boolean {
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right
+}
+
+/**
+ * Resolve a relative path for the agent: "<rootName>/rel" picks the named root when the
+ * first segment matches exactly one root; otherwise the primary root is used (#92).
+ */
+function resolveIn(workspace: string, value: unknown, roots?: WorkspaceRootInfo[], primaryRootId?: string): unknown {
+  if (typeof value !== 'string' || !value || path.isAbsolute(value) || /^[A-Za-z]:[\\/]/.test(value)) return value
+  if (!roots || roots.length === 0) return path.resolve(workspace, value)
+  const primary = roots.find((root) => root.id === primaryRootId) || roots.find((root) => sameName(root.path, workspace)) || roots[0]
+  const segments = value.replace(/\\/g, '/').split('/').filter((segment) => segment.length > 0)
+  if (segments.length > 0 && segments[0] !== '.' && segments[0] !== '..') {
+    const matches = roots.filter((root) => sameName(root.name, segments[0]))
+    if (matches.length > 1) return value
+    if (matches.length === 1) return path.resolve(matches[0].path, segments.slice(1).join('/') || '.')
+  }
+  return path.resolve(primary.path, value)
 }
 
 /**
  * Args with relative paths resolved against the workspace. Without a workspace the args are
  * returned unchanged, so absolute paths keep working.
  */
-export function resolveToolArgs(name: string, args: Record<string, any> | undefined, workspace?: string): Record<string, any> {
+export function resolveToolArgs(
+  name: string,
+  args: Record<string, any> | undefined,
+  workspace?: string,
+  roots?: WorkspaceRootInfo[],
+  primaryRootId?: string,
+): Record<string, any> {
   const out: Record<string, any> = { ...(args || {}) }
-  if (!workspace) return out
+  if (!workspace && !(roots && roots.length)) return out
+  const base = workspace || roots![0].path
 
-  for (const key of PATH_KEYS) out[key] = resolveIn(workspace, out[key])
+  for (const key of PATH_KEYS) out[key] = resolveIn(base, out[key], roots, primaryRootId)
   if (name === 'image_analysis' && typeof out.image_url === 'string' && !/^https?:/i.test(out.image_url)) {
-    out.image_url = resolveIn(workspace, out.image_url)
+    out.image_url = resolveIn(base, out.image_url, roots, primaryRootId)
   }
   if (Array.isArray(out.edits)) {
-    out.edits = out.edits.map((e: any) => (e && typeof e === 'object' ? { ...e, path: resolveIn(workspace, e.path) } : e))
+    out.edits = out.edits.map((e: any) => (e && typeof e === 'object' ? { ...e, path: resolveIn(base, e.path, roots, primaryRootId) } : e))
   }
-  if (DIRECTORY_TOOLS.has(name) && !out.path) out.path = workspace
-  if (name === 'run_command' && !out.cwd) out.cwd = workspace
+  if (name === 'run_command' && !out.cwd) out.cwd = base
+  if (DIRECTORY_TOOLS.has(name) && !out.path) out.path = base
   for (const key of PATH_KEYS) if (out[key] === undefined) delete out[key]
   return out
 }

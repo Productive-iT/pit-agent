@@ -13,7 +13,7 @@
  * - xterm.js with fit addon and web links
  * - Per-instance cleanup on close
  */
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef, useCallback, useState } from 'react'
 import { Terminal } from 'xterm'
 import { FitAddon } from 'xterm-addon-fit'
 import { WebLinksAddon } from 'xterm-addon-web-links'
@@ -39,6 +39,8 @@ export default function MultiTerminal() {
   const containerRef = useRef<HTMLDivElement>(null)
   const instancesRef = useRef<Map<string, TermInstance>>(new Map())
   const termCounterRef = useRef(1)
+  const [sandboxBanners, setSandboxBanners] = useState<Record<string, string>>({})
+  const [workspaceNotices, setWorkspaceNotices] = useState<Record<string, string>>({})
 
   const readTerminalTheme = useCallback((): ITheme => {
     const style = window.getComputedStyle(document.documentElement)
@@ -103,10 +105,16 @@ export default function MultiTerminal() {
     // relative fallback using its own platform-specific working directory.
     const cwd = workspacePath || '.'
 
-    window.api.terminalCreate(termId, cwd)
-
     // The IPC listeners outlive the terminal, so ignore output after dispose.
     let disposed = false
+    Promise.resolve(window.api.terminalCreate(termId, cwd)).then((result: any) => {
+      if (disposed || !result || !result.sandbox) return
+      const banner = typeof result.sandbox.banner === 'string' ? result.sandbox.banner : ''
+      if (banner) {
+        term.writeln(`\x1b[33m${banner}\x1b[0m`)
+        setSandboxBanners((prev) => ({ ...prev, [tabId]: banner }))
+      }
+    }).catch(() => {})
     const dataHandler = (id: string, data: string) => {
       if (!disposed && id === termId) term.write(data)
     }
@@ -239,6 +247,32 @@ export default function MultiTerminal() {
     }
   }, [activeTerminalTab, createTerm, fitTerminal])
 
+  const clearWorkspaceNotice = useCallback((tabId: string) => {
+    setWorkspaceNotices((prev) => {
+      if (!(tabId in prev)) return prev
+      const next = { ...prev }
+      delete next[tabId]
+      return next
+    })
+  }, [])
+
+  // Workspace notices from main: write them into the matching shell output and keep a panel banner. An empty message clears the banner.
+  useEffect(() => {
+    const unsubscribe = window.api.onTerminalNotice?.((termId, message) => {
+      for (const [tabId, instance] of instancesRef.current) {
+        if (instance.termId !== termId || instance.disposed) continue
+        if (message) {
+          instance.terminal.writeln(`\x1b[33m${message}\x1b[0m`)
+          setWorkspaceNotices((prev) => ({ ...prev, [tabId]: message }))
+        } else {
+          clearWorkspaceNotice(tabId)
+        }
+        break
+      }
+    })
+    return () => { if (typeof unsubscribe === 'function') unsubscribe() }
+  }, [clearWorkspaceNotice])
+
   // Cleanup all on unmount
   useEffect(() => {
     return () => {
@@ -265,8 +299,9 @@ export default function MultiTerminal() {
       inst.cleanup()
       instancesRef.current.delete(tabId)
     }
+    clearWorkspaceNotice(tabId)
     removeTerminalTab(tabId)
-  }, [])
+  }, [clearWorkspaceNotice])
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -337,6 +372,18 @@ export default function MultiTerminal() {
           +
         </button>
       </div>
+
+      {/* Workspace notice banner: stays visible after a root is removed or the primary root changes. */}
+      {activeTerminalTab && workspaceNotices[activeTerminalTab] ? <div
+        role="status"
+        className="vd-terminal-workspace-banner"
+      >{workspaceNotices[activeTerminalTab]}</div> : null}
+
+      {/* Sandbox status banner: shown whenever the shell is not isolated (never claims isolation). */}
+      {activeTerminalTab && sandboxBanners[activeTerminalTab] ? <div
+        role="status"
+        className="vd-terminal-sandbox-banner"
+      >{sandboxBanners[activeTerminalTab]}</div> : null}
 
       {/* Terminal container */}
       <div

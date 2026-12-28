@@ -175,6 +175,16 @@ body {
 
 .btn-success { background: var(--success); border-color: var(--success); color: var(--text-on-success); }
 .btn-warning { background: var(--warning); border-color: var(--warning); color: var(--text-on-warning); }
+.vd-terminal-sandbox-banner, .vd-terminal-workspace-banner {
+  background: var(--warning);
+  color: var(--text-on-warning);
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
 .btn-error { background: var(--error); border-color: var(--error); color: var(--text-on-error); }
 .btn-sm { padding: 4px 10px; font-size: 12px; }
 .btn:disabled { color: var(--text-disabled); opacity: 1; cursor: not-allowed; }

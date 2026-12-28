@@ -313,6 +313,7 @@ Server fields: `id` (required, 1–64 letters, digits, `.`, `_`, or `-`), `name`
 - Toggle with ``Ctrl+` `` or open the Terminal panel from the sidebar.
 - Use **+** to add tabs and **×** to close them.
 - It's a real PTY shell: PowerShell on Windows, bash on macOS and Linux.
+- **Sandbox (off by default).** Settings → Tools & Approvals → **Integrated terminal sandbox** (`terminalSandbox`) chooses `Off` (the normal shell, same as before), `Auto`, or an explicit backend (`Docker`, `Bubblewrap`, `WSL + bubblewrap`, `sandbox-exec`). `Auto` uses the best backend detected on this machine. The live shell then runs inside Docker (`docker run -it --rm`, container named `pit-term-<pid>-<runId>-<id>`), Linux `bwrap`, WSL + `bwrap`, or macOS `sandbox-exec`, with only the workspace roots bind-mounted at `/workspace/<rootName>-<pathHash>` (a short hash of the full root path), the sandbox temp folder at `/tmp`, network off, no host home mount, no `--privileged`, and no Docker socket. Secret-like env vars are always filtered. If no backend can isolate, the terminal opens the normal shell and shows a yellow **Not sandboxed: <reason>** banner above the terminal; the Windows Job Object and `none` never claim isolation. Containers are removed when the terminal closes or the app quits, and cleanup stays within the current app run so another running instance keeps its live containers. Stale `pit-term-*` containers whose owning app process is gone are removed on start. The settings page shows the detected backends. If a workspace root is removed or the primary root changes while a terminal is open, the terminal shows a yellow notice line in the scrollback and a warning banner above the terminal that stays visible until you close that tab. The notice says the terminal is still in the old folder; open a new terminal to use the new primary root.
 
 ---
 
@@ -462,7 +463,10 @@ npm run test:watch     # watch mode
 npm run lint           # TypeScript typecheck
 npm run build          # production build
 npm run smoke          # build, then launch the app and check it end to end
+npm run test:sandbox-real # real terminal sandbox backends (skips when none is available)
 ```
+
+In CI, the `sandbox-real` job on Linux and macOS and the `sandbox-real-windows` job on Windows with WSL Ubuntu and bubblewrap run the real terminal sandbox tests. Both jobs set `PIT_SANDBOX_REAL_REQUIRE=1`, so the job fails when no isolated backend is detected instead of passing with a skipped suite.
 
 ---
 

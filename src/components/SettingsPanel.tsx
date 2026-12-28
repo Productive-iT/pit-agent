@@ -56,6 +56,7 @@ export default function SettingsPanel() {
   const [connectorMessage, setConnectorMessage] = useState('')
   const [connectorUrls, setConnectorUrls] = useState<Record<string, string>>({})
   const [connectingConnector, setConnectingConnector] = useState<string | null>(null)
+  const [terminalSandboxInfo, setTerminalSandboxInfo] = useState<Awaited<ReturnType<typeof window.api.terminalSandboxInfo>> | null>(null)
   const [scheduledState, setScheduledState] = useState<any>({ config: { enabled: false, maxRunsPerHour: 10 }, tasks: [] })
   const [scheduledDraft, setScheduledDraft] = useState<any>({ name: '', frequency: 'daily', hours: 4, prompt: '', enabled: true })
   const [scheduledEditing, setScheduledEditing] = useState<string | null>(null)
@@ -89,6 +90,13 @@ export default function SettingsPanel() {
     return window.api.onUpdateStatus(setUpdateStatus)
   }, [])
   useEffect(() => { if (page === 'Scheduled Tasks') void window.api.scheduledTasksList().then(setScheduledState).catch(() => {}) }, [page])
+  useEffect(() => {
+    let cancelled = false
+    try {
+      void Promise.resolve(window.api.terminalSandboxInfo?.()).then((info) => { if (!cancelled && info) setTerminalSandboxInfo(info) }).catch(() => {})
+    } catch { /* mocks without sandbox info */ }
+    return () => { cancelled = true }
+  }, [])
   useEffect(() => {
     const cleanup = window.api.onSemanticIndexStatus?.((status) => setSemanticIndex(status))
     return () => { cleanup?.() }
@@ -222,6 +230,7 @@ export default function SettingsPanel() {
   </> : null
   const addRow = (rows: Row[], pageName: SettingsPage, group: string, title: string, description: string, control: ReactNode) => rows.push({ page: pageName, group, title, description, control })
   const rows: Row[] = []
+  const sandboxImage = terminalSandboxInfo?.image
 
   addRow(rows, 'General', 'Workspace', 'Open workspace', 'Choose the local project for files, tools, and agent context.', <button onClick={async () => {
     const dir = await window.api.openDirectory()
@@ -263,9 +272,10 @@ export default function SettingsPanel() {
 
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Run mode', 'Choose when agent tools require approval.', select('permissionMode', 'Run mode', settings.permissionMode || 'ask-risky', [['always', 'Always ask'], ['ask-risky', 'Ask for risky actions'], ['auto', 'Auto-approve safe actions']]))
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Restricted command mode', 'Opt in to workspace-only commands without network, installs, or shell chaining.', toggle('restrictedCommandMode', 'Restricted command mode'))
-  addRow(rows, 'Tools & Approvals', 'Approvals', 'Terminal sandbox', 'Choose whether approved terminal commands use an OS sandbox. Off keeps existing behavior; Require refuses if unavailable.', select('terminalSandboxMode', 'Terminal sandbox', settings.terminalSandboxMode || 'off', [['off', 'Off'], ['prefer', 'Prefer'], ['require', 'Require']]))
-  addRow(rows, 'Tools & Approvals', 'Approvals', 'Hide secrets from integrated terminal', 'The integrated terminal is not sandboxed. Agent commands use the sandbox setting above; this terminal does not. Filtering removes env vars matching token/secret/password/key/credential; CLIs that need them may fail.', toggle('terminalFilterEnv', 'Hide secrets from integrated terminal'))
-  addRow(rows, 'Tools & Approvals', 'Approvals', 'Sandbox image', 'Prepare the local alpine:3.20 image required by Docker isolation. Approval is required.', <button onClick={async () => { const result = await window.api.terminalSandboxPrepareImage(); setMessage(result.success ? 'Sandbox image is ready.' : result.error || 'Sandbox image preparation failed.') }}>Prepare sandbox image</button>)
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Terminal sandbox', 'Choose whether approved agent terminal commands use an OS sandbox. Off keeps existing behavior; Require refuses if unavailable.', select('terminalSandboxMode', 'Terminal sandbox', settings.terminalSandboxMode || 'off', [['off', 'Off'], ['prefer', 'Prefer'], ['require', 'Require']]))
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Integrated terminal sandbox', `Wrap the live integrated terminal shell in an OS sandbox. Off (default) keeps the normal shell. Auto uses the best detected backend; if none can isolate, the terminal opens unsandboxed with a visible "Not sandboxed" banner. Detected backends: ${terminalSandboxInfo ? `${terminalSandboxInfo.detected.backend} (${terminalSandboxInfo.detected.isolated ? 'isolated' : 'not isolated'})${terminalSandboxInfo.available.length > 1 ? `; available: ${terminalSandboxInfo.available.join(', ')}` : ''}` : 'checking…'}.`, select('terminalSandbox', 'Integrated terminal sandbox', settings.terminalSandbox || 'off', [['off', 'Off'], ['auto', 'Auto'], ['docker', 'Docker'], ['bwrap', 'Bubblewrap (Linux)'], ['wsl-bwrap', 'WSL + bubblewrap'], ['sandbox-exec', 'sandbox-exec (macOS)']]))
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Hide secrets from integrated terminal', 'Removes env vars matching token/secret/password/key/credential from the integrated terminal; CLIs that need them may fail. A sandboxed terminal always filters these variables.', toggle('terminalFilterEnv', 'Hide secrets from integrated terminal'))
+  addRow(rows, 'Tools & Approvals', 'Approvals', 'Sandbox image', `${sandboxImage ? `Local Docker image ${sandboxImage.name} is ${sandboxImage.present ? 'present' : 'not present'}.` : 'Checking local Docker image…'} Prepare the local alpine:3.20 image required by Docker isolation. Approval is required.`, <button onClick={async () => { const result = await window.api.terminalSandboxPrepareImage(); setMessage(result.success ? 'Sandbox image is ready.' : result.error || 'Sandbox image preparation failed.'); if (result.success) { try { const info = await window.api.terminalSandboxInfo(); if (info) setTerminalSandboxInfo(info) } catch { /* keep the previous image status */ } } }}>Prepare sandbox image</button>)
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Command allowlist', 'One command prefix per line; when non-empty, only listed prefixes may run.', listEditor('commandAllowlist', 'Command allowlist', 'npm test\ngit status'))
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Never-run commands', 'One command prefix per line; these commands are blocked before approval.', listEditor('neverRunCommands', 'Never-run commands', 'git push --force\nrm -rf'))
   addRow(rows, 'Tools & Approvals', 'Approvals', 'Connector tool allows', 'One serverId:toolName per line. Allowed connector writes skip future prompts; remove a line to restore approval.', <textarea aria-label="Connector tool allows" placeholder="server-id:send_note" rows={4} value={(settings.mcpToolAllowlist || []).join('\n')} onChange={(event) => { void save({ mcpToolAllowlist: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) }) }} />)

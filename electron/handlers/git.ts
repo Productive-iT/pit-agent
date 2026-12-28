@@ -16,6 +16,7 @@ import fs from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { defaultWorktreePath, parseWorktreePorcelain, validateBranchName, validateDraftPr, validateWorktreePath } from '../workflow'
+import { resolveInWorkspace, type WorkspaceRootLike } from '../lib/multiRoot'
 
 const execFileAsync = promisify(execFile)
 
@@ -48,22 +49,42 @@ function applyPatch(repoPath: string, patch: string, opts: { reverse?: boolean; 
   })
 }
 
-/** Shared diff reader for @-mention context (#89); reuses the same git instances as the git handlers. */
+/** Guard a renderer-supplied repo path against the active workspace roots (#92). */
+async function guardedRepo(repoPath: string, getWorkspaceRoots: () => WorkspaceRootLike[]): Promise<{ ok: true; root: string } | { ok: false; error: string }> {
+  const roots = getWorkspaceRoots() || []
+  if (roots.length === 0) {
+    if (typeof repoPath !== 'string' || !repoPath.trim()) return { ok: false, error: 'A repository path is required.' }
+    return { ok: true, root: path.resolve(repoPath) }
+  }
+  const hit = await resolveInWorkspace(repoPath, roots)
+  if ('error' in hit) return { ok: false, error: hit.error }
+  return { ok: true, root: hit.root.path }
+}
+
+/** Shared diff reader for @-mention context (#89, #92); runs per root from the root with --relative. */
 export async function gitDiffForMention(repoPath: string, scope: 'working' | 'staged' | 'file', filePath?: string): Promise<string | { error: string }> {
   try {
-    const git = getGit(repoPath)
-    if (scope === 'staged') return await git.diff(['--cached'])
-    if (scope === 'file') return filePath ? await git.diff(['--', filePath]) : await git.diff()
-    return await git.diff()
+    const root = path.resolve(repoPath)
+    const git = getGit(root)
+    if (scope === 'staged') return await git.diff(['--cached', '--relative'])
+    if (scope === 'file') {
+      const rel = filePath ? path.relative(root, path.resolve(root, filePath)).replace(/\\/g, '/') : ''
+      if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) {
+        return { error: 'Blocked: the file is outside the workspace root.' }
+      }
+      return await git.diff(['--relative', '--', rel])
+    }
+    return await git.diff(['--relative'])
   } catch (err: any) {
     return { error: err?.message || 'Could not read the git diff.' }
   }
 }
 
-export function registerGitHandlers() {
+export function registerGitHandlers(getWorkspaceRoots: () => WorkspaceRootLike[] = () => []) {
   ipcMain.handle('git:status', async (_event, repoPath: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       const status = await git.status()
       return {
         branch: status.current,
@@ -84,9 +105,14 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:diff', async (_event, repoPath: string, filePath?: string) => {
     try {
-      const git = getGit(repoPath)
-      if (filePath) return await git.diff([filePath])
-      return await git.diff()
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
+      if (filePath) {
+        const rel = path.relative(repo.root, path.resolve(repo.root, filePath)).replace(/\\/g, '/')
+        if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) return { error: 'Blocked: the file is outside the workspace root.' }
+        return await git.diff(['--relative', '--', rel])
+      }
+      return await git.diff(['--relative'])
     } catch (err: any) {
       return { error: err.message }
     }
@@ -94,8 +120,9 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:diffStaged', async (_event, repoPath: string) => {
     try {
-      const git = getGit(repoPath)
-      return await git.diff(['--cached'])
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
+      return await git.diff(['--cached', '--relative'])
     } catch (err: any) {
       return { error: err.message }
     }
@@ -104,7 +131,8 @@ export function registerGitHandlers() {
   ipcMain.handle('git:applyPatch', async (_event, repoPath: string, patch: string, opts?: { reverse?: boolean; cached?: boolean }) => {
     try {
       if (!patch.trim()) return { error: 'Patch is empty' }
-      return await applyPatch(repoPath, patch, opts || {})
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      return await applyPatch(repo.root, patch, opts || {})
     } catch (err: any) {
       return { error: err.message }
     }
@@ -112,7 +140,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:commit', async (_event, repoPath: string, message: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       await git.add('.')
       const result = await git.commit(message)
       return { success: true, summary: result.summary }
@@ -123,7 +152,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:commitStaged', async (_event, repoPath: string, message: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       const result = await git.commit(message)
       return { success: true, summary: result.summary }
     } catch (err: any) {
@@ -133,7 +163,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:push', async (_event, repoPath: string, branch?: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       const status = await git.status()
       await git.push('origin', branch || status.current!)
       return { success: true }
@@ -144,7 +175,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:pull', async (_event, repoPath: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       const result = await git.pull()
       return { success: true, summary: result.summary }
     } catch (err: any) {
@@ -154,7 +186,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:init', async (_event, repoPath: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       await git.init()
       return { success: true }
     } catch (err: any) {
@@ -164,7 +197,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:log', async (_event, repoPath: string, count: number = 20) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       const log = await git.log({ maxCount: count })
       return log.all.map((entry) => ({
         hash: entry.hash,
@@ -179,7 +213,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:fileLog', async (_event, repoPath: string, filePath: string, count: number = 20) => {
     try {
-      const root = path.resolve(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const root = repo.root
       const target = path.resolve(filePath)
       const relative = path.relative(root, target)
       if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('File is outside the repository')
@@ -193,7 +228,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:isRepo', async (_event, dirPath: string) => {
     try {
-      const git = getGit(dirPath)
+      const repo = await guardedRepo(dirPath, getWorkspaceRoots); if (!repo.ok) return false
+      const git = getGit(repo.root)
       await git.status()
       return true
     } catch {
@@ -203,7 +239,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:branches', async (_event, repoPath: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       const branches = await git.branchLocal()
       return { current: branches.current, branches: branches.all }
     } catch (err: any) {
@@ -213,7 +250,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:createBranch', async (_event, repoPath: string, branchName: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       await git.checkoutLocalBranch(branchName)
       return { success: true }
     } catch (err: any) {
@@ -223,7 +261,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:switchBranch', async (_event, repoPath: string, branchName: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       await git.checkout(branchName)
       return { success: true }
     } catch (err: any) {
@@ -233,7 +272,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:deleteBranch', async (_event, repoPath: string, branchName: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       await git.deleteLocalBranch(branchName)
       return { success: true }
     } catch (err: any) {
@@ -243,7 +283,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:stash', async (_event, repoPath: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       const result = await git.stash()
       return { success: true, message: result }
     } catch (err: any) {
@@ -253,7 +294,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:stashPop', async (_event, repoPath: string) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       await git.stash(['pop'])
       return { success: true }
     } catch (err: any) {
@@ -263,7 +305,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:stage', async (_event, repoPath: string, files: string[]) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       await git.add(files)
       return { success: true }
     } catch (err: any) {
@@ -273,7 +316,8 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:unstage', async (_event, repoPath: string, files: string[]) => {
     try {
-      const git = getGit(repoPath)
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const git = getGit(repo.root)
       await git.reset(['HEAD', ...files])
       return { success: true }
     } catch (err: any) {
@@ -283,17 +327,19 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:worktrees', async (_event, repoPath: string) => {
     try {
-      const text = await getGit(repoPath).raw(['worktree', 'list', '--porcelain'])
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const text = await getGit(repo.root).raw(['worktree', 'list', '--porcelain'])
       return parseWorktreePorcelain(text)
     } catch (err: any) { return { error: err.message } }
   })
 
   ipcMain.handle('git:createWorktree', async (_event, repoPath: string, branch: string, startPoint?: string) => {
     try {
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
       const safeBranch = validateBranchName(branch)
-      const target = defaultWorktreePath(repoPath, safeBranch)
+      const target = defaultWorktreePath(repo.root, safeBranch)
       await fs.mkdir(path.dirname(target), { recursive: true })
-      const git = getGit(repoPath)
+      const git = getGit(repo.root)
       await git.raw(['worktree', 'add', '--no-checkout', target, '-b', safeBranch, startPoint || 'HEAD'])
       return { success: true, path: target, branch: safeBranch }
     } catch (err: any) { return { error: err.message } }
@@ -301,8 +347,9 @@ export function registerGitHandlers() {
 
   ipcMain.handle('git:removeWorktree', async (_event, repoPath: string, worktreePath: string) => {
     try {
-      const target = validateWorktreePath(repoPath, worktreePath)
-      if (path.resolve(target) === path.resolve(repoPath)) throw new Error('The main worktree cannot be removed')
+      const repo = await guardedRepo(repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
+      const target = validateWorktreePath(repo.root, worktreePath)
+      if (path.resolve(target) === path.resolve(repo.root)) throw new Error('The main worktree cannot be removed')
       // This path is created and owned by the workflow manager. Git can see
       // its control file as untracked on Windows, so force applies only to
       // this managed worktree—not to the repository or user data.
@@ -314,8 +361,9 @@ export function registerGitHandlers() {
   ipcMain.handle('git:createDraftPr', async (_event, request: { repoPath: string; branch: string; base: string; title: string; body: string }) => {
     try {
       validateDraftPr(request)
+      const repo = await guardedRepo(request.repoPath, getWorkspaceRoots); if (!repo.ok) return { error: repo.error }
       const result = await execFileAsync('gh', ['pr', 'create', '--draft', '--head', request.branch, '--base', request.base, '--title', request.title, '--body', request.body], {
-        cwd: request.repoPath,
+        cwd: repo.root,
         windowsHide: true,
         timeout: 60_000,
         maxBuffer: 256 * 1024,

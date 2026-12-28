@@ -10,6 +10,7 @@
  */
 import { SEMANTIC_INDEX_DEFAULT_MAX_MB, clampSemanticIndexMaxMb, type SemanticIndexStatus } from '../src/lib/semanticIndexSettings'
 import { searchRepo, startRepoIndexWatcher } from './repoIndex'
+import type { WorkspaceRootInfo } from '../src/lib/workspaceRoots'
 import {
   SEMANTIC_DEFAULT_K,
   clearSemanticIndex,
@@ -29,6 +30,8 @@ export const SEMANTIC_INDEX_NO_WORKSPACE_MESSAGE = 'Open a workspace first.'
 export type SemanticIndexApiDeps = {
   userDataDir: string
   getWorkspacePath: () => string | null | undefined
+  /** Optional multi-root getter (#92); every root keeps its own sha256(root) index. */
+  getWorkspaceRoots?: () => Array<WorkspaceRootInfo | string>
   loadSettings: () => Promise<Record<string, any>>
   broadcastStatus?: (status: SemanticIndexStatus) => void
   isPackaged?: boolean
@@ -44,12 +47,28 @@ export function createSemanticIndexApi(deps: SemanticIndexApiDeps) {
     const root = deps.getWorkspacePath()
     return typeof root === 'string' && root.trim() ? root : ''
   }
+  const roots = (): WorkspaceRootInfo[] => {
+    const provided = deps.getWorkspaceRoots?.() || []
+    const models: WorkspaceRootInfo[] = []
+    for (const item of provided) {
+      if (typeof item === 'string') {
+        if (item.trim()) models.push({ id: `root-${models.length + 1}`, path: item, name: item.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || item })
+      } else if (item && typeof item.path === 'string' && item.path.trim()) {
+        models.push(item)
+      }
+    }
+    if (models.length) return models
+    const single = workspace()
+    return single ? [{ id: 'root-1', path: single, name: single.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || single }] : []
+  }
   const optionsFor = async () => {
     const settings = await deps.loadSettings()
+    const models = roots()
     return {
       settings,
       maxMb: clampSemanticIndexMaxMb(settings.semanticIndexMaxMb ?? SEMANTIC_INDEX_DEFAULT_MAX_MB),
-      root: workspace(),
+      root: models[0]?.path || '',
+      roots: models,
       enabled: settings.semanticIndexEnabled === true,
     }
   }
@@ -60,58 +79,81 @@ export function createSemanticIndexApi(deps: SemanticIndexApiDeps) {
   }
 
   async function status(): Promise<SemanticIndexStatus> {
-    const { maxMb, root, enabled } = await optionsFor()
+    const { maxMb, root, roots: models, enabled } = await optionsFor()
     if (!enabled || !root) return { state: 'off', root, files: 0, maxMb }
-    return readSemanticIndexStatus(root, indexOptions(maxMb))
+    if (models.length <= 1) return readSemanticIndexStatus(root, indexOptions(maxMb))
+    const statuses = await Promise.all(models.map((model) => readSemanticIndexStatus(model.path, indexOptions(maxMb))))
+    const files = statuses.reduce((sum, item) => sum + (item.files || 0), 0)
+    const primary = statuses.find((item) => item.state !== 'off') || statuses[0]
+    return { ...primary, root, files, maxMb }
   }
 
   async function rebuild(): Promise<SemanticIndexStatusResponse> {
-    const { maxMb, root, enabled } = await optionsFor()
+    const { maxMb, root, roots: models, enabled } = await optionsFor()
     if (!enabled) return { ok: false, error: SEMANTIC_INDEX_DISABLED_MESSAGE }
     if (!root) return { ok: false, error: SEMANTIC_INDEX_NO_WORKSPACE_MESSAGE }
     const options = indexOptions(maxMb)
-    activateWatcher(root, options)
-    return { ok: true, status: await rebuildSemanticIndex(root, { ...options, force: true }) }
+    let last: SemanticIndexStatus | null = null
+    for (const model of models) {
+      activateWatcher(model.path, options)
+      last = await rebuildSemanticIndex(model.path, { ...options, force: true })
+      if (last.state === 'error') return { ok: true, status: last }
+    }
+    return { ok: true, status: last || (await status()) }
   }
 
   async function clear(): Promise<SemanticIndexStatusResponse & { success?: true }> {
     // Deleting local index data is always allowed, even when the toggle is off.
-    const { maxMb, root } = await optionsFor()
+    const { maxMb, root, roots: models } = await optionsFor()
     if (!root) return { ok: false, error: SEMANTIC_INDEX_NO_WORKSPACE_MESSAGE }
-    const cleared = await clearSemanticIndex(root, indexOptions(maxMb))
-    return { ok: true, success: true, status: cleared }
+    let cleared: SemanticIndexStatus | null = null
+    for (const model of models) cleared = await clearSemanticIndex(model.path, indexOptions(maxMb))
+    return { ok: true, success: true, status: cleared || (await status()) }
   }
 
   async function query(text: string, k?: number): Promise<SemanticIndexQueryResponse> {
-    const { maxMb, root, enabled } = await optionsFor()
+    const { maxMb, root, roots: models, enabled } = await optionsFor()
     if (!enabled) return { ok: false, error: SEMANTIC_INDEX_DISABLED_MESSAGE }
     if (!root) return { ok: false, error: SEMANTIC_INDEX_NO_WORKSPACE_MESSAGE }
     const options = indexOptions(maxMb)
-    activateWatcher(root, options)
-    const ensured = await ensureSemanticIndex(root, options)
-    if (ensured.state === 'error') return { ok: false, error: ensured.error || ensured.message || 'Semantic index is unavailable.' }
-    if (ensured.state === 'idle' || ensured.state === 'off') return { ok: false, error: 'Semantic index is not built yet.' }
-    const result = await querySemanticIndex(root, text, k, options)
-    if ('error' in result) return { ok: false, error: result.error }
-    return { ok: true, hits: result.hits, modelId: result.modelId, root }
+    const topK = Math.max(1, Math.trunc(Number(k || SEMANTIC_DEFAULT_K)))
+    const merged: SemanticIndexHit[] = []
+    let modelId: string | undefined
+    let firstError: string | null = null
+    for (const model of models) {
+      activateWatcher(model.path, options)
+      const ensured = await ensureSemanticIndex(model.path, options)
+      if (ensured.state === 'error') { firstError = firstError || ensured.error || ensured.message || 'Semantic index is unavailable.'; continue }
+      if (ensured.state === 'idle' || ensured.state === 'off') { firstError = firstError || 'Semantic index is not built yet.'; continue }
+      const result = await querySemanticIndex(model.path, text, topK, options)
+      if ('error' in result) { firstError = firstError || result.error; continue }
+      modelId = modelId || result.modelId
+      const label = models.length > 1 ? model.name : ''
+      for (const hit of result.hits) merged.push(label && !hit.path.startsWith(`${label}/`) ? { ...hit, path: `${label}/${hit.path}` } : hit)
+    }
+    if (merged.length === 0) return { ok: false, error: firstError || 'Semantic index is not built yet.' }
+    merged.sort((left, right) => right.score - left.score)
+    return { ok: true, hits: merged.slice(0, topK), modelId, root }
   }
 
   /** Apply settings/workspace changes after a settings save or workspace switch. */
   async function applySettings(): Promise<void> {
-    const { maxMb, root, enabled } = await optionsFor()
+    const { maxMb, root, roots: models, enabled } = await optionsFor()
     const active = enabled && !!root
-    const signature = `${active ? 'on' : 'off'}|${root}|${maxMb}`
+    const signature = `${active ? 'on' : 'off'}|${models.map((model) => model.path).join('|')}|${maxMb}`
     if (signature === lastAppliedSignature) return
     lastAppliedSignature = signature
     if (!root) return
     const options = indexOptions(maxMb)
-    if (!active) {
-      disableSemanticIndex(root, options)
-      return
+    for (const model of models) {
+      if (!active) {
+        disableSemanticIndex(model.path, options)
+        continue
+      }
+      activateWatcher(model.path, options)
+      // Incremental rescan reuses unchanged files and re-embeds only changed ones.
+      void rebuildSemanticIndex(model.path, { ...options, force: false }).catch(() => {})
     }
-    activateWatcher(root, options)
-    // Incremental rescan reuses unchanged files and re-embeds only changed ones.
-    void rebuildSemanticIndex(root, { ...options, force: false }).catch(() => {})
   }
 
   return { status, rebuild, clear, query, applySettings }

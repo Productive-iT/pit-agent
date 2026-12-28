@@ -7,11 +7,13 @@
 /**
  * File System IPC Handlers
  * Operations: open, read, write, create, delete, rename, walk directories
+ * Every path is resolved through the multi-root workspace guard (#92).
  */
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import { assertInWorkspace, workspaceGuardErrorPayload } from '../lib/workspaceGuard'
+import { resolveInWorkspace, type WorkspaceRootLike } from '../lib/multiRoot'
 import { notifySemanticIndexFilesChanged } from '../semanticIndex'
 
 function normalizedPath(value: string): string {
@@ -24,19 +26,24 @@ function isProtectedContextPath(filePath: string): boolean {
   return normalized === 'd:/pit' || normalized.startsWith('d:/pit/') || name.startsWith('.env') || name.includes('key') || name.endsWith('.pem')
 }
 
-function isWithinWorkspace(filePath: string, workspacePath: string): boolean {
-  const target = normalizedPath(filePath)
-  const workspace = normalizedPath(workspacePath)
-  return target === workspace || target.startsWith(`${workspace}/`)
-}
-
-function mutationRoots(getWorkspacePath: () => string | null | undefined): string[] {
+function mutationRoots(
+  getWorkspacePath: () => string | null | undefined,
+  getWorkspaceRoots?: () => WorkspaceRootLike[],
+): string[] {
+  const multi = (getWorkspaceRoots?.() || [])
+    .map((root) => (typeof root === 'string' ? root : root?.path))
+    .filter((root): root is string => typeof root === 'string' && Boolean(root.trim()))
+  if (multi.length) return multi
   const workspace = getWorkspacePath()
   return typeof workspace === 'string' && workspace.trim() ? [workspace] : []
 }
 
-async function guardMutation(getWorkspacePath: () => string | null | undefined, ...targets: string[]): Promise<string[]> {
-  const roots = mutationRoots(getWorkspacePath)
+async function guardMutation(
+  getWorkspacePath: () => string | null | undefined,
+  getWorkspaceRoots: (() => WorkspaceRootLike[]) | undefined,
+  ...targets: string[]
+): Promise<string[]> {
+  const roots = mutationRoots(getWorkspacePath, getWorkspaceRoots)
   const resolved: string[] = []
   for (const target of targets) resolved.push(await assertInWorkspace(target, roots))
   return resolved
@@ -52,6 +59,7 @@ export function registerFsHandlers(
   getMainWindow: () => BrowserWindow | null,
   getWorkspacePath: () => string | null | undefined = () => null,
   onWorkspaceChosen?: (workspacePath: string) => void | Promise<void>,
+  getWorkspaceRoots?: () => WorkspaceRootLike[],
 ) {
   ipcMain.handle('fs:openDirectory', async () => {
     const result = await dialog.showOpenDialog(getMainWindow()!, {
@@ -65,20 +73,29 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:pickContext', async (_event, workspacePath: string) => {
     if (!workspacePath || isProtectedContextPath(workspacePath)) return { error: 'Open a safe workspace before attaching context.' }
+    const roots = mutationRoots(getWorkspacePath, getWorkspaceRoots)
+    if (roots.length === 0) return { error: 'Open a folder before attaching context.' }
     const result = await dialog.showOpenDialog(getMainWindow()!, {
       defaultPath: workspacePath,
       properties: ['openFile', 'openDirectory', 'multiSelections'],
     })
     if (result.canceled) return []
-    return result.filePaths.filter((filePath) => isWithinWorkspace(filePath, workspacePath) && !isProtectedContextPath(filePath))
+    const allowed: string[] = []
+    for (const filePath of result.filePaths) {
+      if (isProtectedContextPath(filePath)) continue
+      const hit = await resolveInWorkspace(filePath, roots)
+      if ('root' in hit) allowed.push(filePath)
+    }
+    return allowed
   })
 
   ipcMain.handle('fs:readDirectory', async (_event, dirPath: string) => {
     try {
-      const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
+      const [target] = await guardMutation(getWorkspacePath, getWorkspaceRoots, dirPath)
+      const entries = await fs.promises.readdir(target, { withFileTypes: true })
       const filtered = entries.filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== 'dist' && e.name !== '__pycache__' && e.name !== '.git')
       const mapped = await Promise.all(filtered.map(async (e) => {
-        const fullPath = path.join(dirPath, e.name)
+        const fullPath = path.join(target, e.name)
         let isSymlink = typeof e.isSymbolicLink === 'function' ? e.isSymbolicLink() : false
         if (!isSymlink) {
           try {
@@ -102,26 +119,27 @@ export function registerFsHandlers(
         return a.name.localeCompare(b.name)
       })
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
   ipcMain.handle('fs:readFile', async (_event, filePath: string) => {
     try {
-      const stat = await fs.promises.stat(filePath)
+      const [target] = await guardMutation(getWorkspacePath, getWorkspaceRoots, filePath)
+      const stat = await fs.promises.stat(target)
       if (stat.size > 4 * 1024 * 1024) {
         return { error: 'File too large (>4MB)' }
       }
-      const content = await fs.promises.readFile(filePath, 'utf-8')
+      const content = await fs.promises.readFile(target, 'utf-8')
       return { content, path: filePath }
     } catch (err: any) {
-      return { error: err.message }
+      return mutationFailure(err)
     }
   })
 
   ipcMain.handle('fs:writeFile', async (_event, filePath: string, content: string) => {
     try {
-      const [target] = await guardMutation(getWorkspacePath, filePath)
+      const [target] = await guardMutation(getWorkspacePath, getWorkspaceRoots, filePath)
       await fs.promises.writeFile(target, content, 'utf-8')
       notifySemanticIndexFilesChanged([target])
       return { success: true }
@@ -131,12 +149,17 @@ export function registerFsHandlers(
   })
 
   ipcMain.handle('fs:getParentPath', async (_event, dirPath: string) => {
-    return path.dirname(dirPath)
+    try {
+      const [target] = await guardMutation(getWorkspacePath, getWorkspaceRoots, dirPath)
+      return path.dirname(target)
+    } catch (err: any) {
+      return mutationFailure(err)
+    }
   })
 
   ipcMain.handle('fs:createFile', async (_event, filePath: string) => {
     try {
-      const [target] = await guardMutation(getWorkspacePath, filePath)
+      const [target] = await guardMutation(getWorkspacePath, getWorkspaceRoots, filePath)
       await fs.promises.writeFile(target, '', 'utf-8')
       notifySemanticIndexFilesChanged([target])
       return { success: true }
@@ -147,7 +170,7 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:createDirectory', async (_event, dirPath: string) => {
     try {
-      const [target] = await guardMutation(getWorkspacePath, dirPath)
+      const [target] = await guardMutation(getWorkspacePath, getWorkspaceRoots, dirPath)
       await fs.promises.mkdir(target, { recursive: true })
       return { success: true }
     } catch (err: any) {
@@ -157,7 +180,7 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:deleteFile', async (_event, filePath: string) => {
     try {
-      const [target] = await guardMutation(getWorkspacePath, filePath)
+      const [target] = await guardMutation(getWorkspacePath, getWorkspaceRoots, filePath)
       await fs.promises.unlink(target)
       notifySemanticIndexFilesChanged([target])
       return { success: true }
@@ -168,7 +191,7 @@ export function registerFsHandlers(
 
   ipcMain.handle('fs:rename', async (_event, oldPath: string, newPath: string) => {
     try {
-      const [from, to] = await guardMutation(getWorkspacePath, oldPath, newPath)
+      const [from, to] = await guardMutation(getWorkspacePath, getWorkspaceRoots, oldPath, newPath)
       await fs.promises.rename(from, to)
       notifySemanticIndexFilesChanged([from, to])
       return { success: true }
@@ -178,20 +201,25 @@ export function registerFsHandlers(
   })
 
   ipcMain.handle('fs:walkDirectory', async (_event, dirPath: string) => {
-    const results: { name: string; path: string; isDirectory: boolean }[] = []
-    async function walk(dir: string, depth: number) {
-      if (depth > 8) return
-      try {
-        const entries = await fs.promises.readdir(dir, { withFileTypes: true })
-        for (const entry of entries) {
-          if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') continue
-          const fullPath = path.join(dir, entry.name)
-          results.push({ name: entry.name, path: fullPath, isDirectory: entry.isDirectory() })
-          if (entry.isDirectory()) await walk(fullPath, depth + 1)
-        }
-      } catch {}
+    try {
+      const [rootDir] = await guardMutation(getWorkspacePath, getWorkspaceRoots, dirPath)
+      const results: { name: string; path: string; isDirectory: boolean }[] = []
+      async function walk(dir: string, depth: number) {
+        if (depth > 8) return
+        try {
+          const entries = await fs.promises.readdir(dir, { withFileTypes: true })
+          for (const entry of entries) {
+            if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') continue
+            const fullPath = path.join(dir, entry.name)
+            results.push({ name: entry.name, path: fullPath, isDirectory: entry.isDirectory() })
+            if (entry.isDirectory()) await walk(fullPath, depth + 1)
+          }
+        } catch {}
+      }
+      await walk(rootDir, 0)
+      return results
+    } catch (err: any) {
+      return mutationFailure(err)
     }
-    await walk(dirPath, 0)
-    return results
   })
 }

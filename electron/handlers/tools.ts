@@ -9,7 +9,6 @@
  * Agent tools: file ops, git ops, code search, web search, Web3, image/video, speech
  */
 import { app, BrowserWindow, ipcMain, nativeImage } from 'electron'
-import { spawn } from 'node:child_process'
 import { cancelActiveAgentCommands, runAgentCommand } from '../agentCommandRunner'
 import { broadcastCommandActivity } from '../agentActivityBridge'
 import path from 'path'
@@ -19,7 +18,9 @@ import { loadRuntimeSettings } from './settings'
 import { confirmAgentAction } from '../approvalDialog'
 import { geminiGenerateContentRequest } from '../geminiRequest'
 import { COMMAND_TIMEOUT_MS, formatCommandResult, resolveToolArgs } from '../toolSupport'
-import { assessToolPolicy, checkpointTargets, resolvesInsideWorkspace, shouldAutoApproveReadOnlyTool, toolApprovalDetail, type PermissionMode } from '../toolPolicy'
+import { assessToolPolicy, checkpointTargets, shouldAutoApproveReadOnlyTool, toolApprovalDetail, type PermissionMode } from '../toolPolicy'
+import { resolveInWorkspace, toRootModels, type WorkspaceRootLike } from '../lib/multiRoot'
+import type { WorkspaceRootInfo } from '../../src/lib/workspaceRoots'
 import { appendAuditEvent } from '../auditLog'
 import { checkpointLabel, createCheckpoint, discardCheckpoint, finalizeCheckpoint, summarizeCheckpoint, type WorkspaceCheckpoint } from '../checkpointStore'
 import { archiveOutputPaths, extractZipArchive, inspectZipArchive, type ArchiveInspection } from '../archiveStore'
@@ -109,16 +110,17 @@ function boundedNumber(value: unknown, fallback: number, min: number, max: numbe
   return Number.isFinite(candidate) ? Math.max(min, Math.min(max, Math.floor(candidate))) : fallback
 }
 
-async function validateDataTarget(workspace: string | undefined, target: unknown, write = false): Promise<string | null> {
+async function validateDataTarget(workspace: string | undefined, target: unknown, write = false, roots: string[] = []): Promise<string | null> {
   const candidate = typeof target === 'string' ? target : ''
   const validation = validateWorkspaceDataPath(workspace, candidate)
   if (!validation.ok) return validation.error
-  if (!workspace || !await resolvesInsideWorkspace(workspace, candidate)) {
+  const guardRoots = roots.length ? roots : workspace ? [workspace] : []
+  if (!guardRoots.length || 'error' in (await resolveInWorkspace(candidate, guardRoots))) {
     return `Blocked data tool: the real path must stay inside the open workspace: ${candidate}`
   }
   if (write) {
     const parent = path.dirname(candidate)
-    if (!await resolvesInsideWorkspace(workspace, parent)) return `Blocked data tool: destination parent escapes the workspace: ${parent}`
+    if ('error' in (await resolveInWorkspace(parent, guardRoots))) return `Blocked data tool: destination parent escapes the workspace: ${parent}`
   }
   return null
 }
@@ -127,9 +129,10 @@ function dataToolError(name: string, settings: any): string | null {
   return dataToolDisabledReason(name, settings) || null
 }
 
-async function indexRoot(tool: { workspace?: string; args: Record<string, any> }): Promise<string | { error: string }> {
+async function indexRoot(tool: { workspace?: string; args: Record<string, any> }, roots: string[] = []): Promise<string | { error: string }> {
   const root = tool.args.path || tool.workspace || '.'
-  if (tool.workspace && !await resolvesInsideWorkspace(tool.workspace, root)) {
+  const guardRoots = roots.length ? roots : tool.workspace ? [tool.workspace] : []
+  if (guardRoots.length && 'error' in (await resolveInWorkspace(root, guardRoots))) {
     return { error: `Blocked index query: the index root must stay inside the open workspace: ${root}` }
   }
   return root
@@ -172,21 +175,12 @@ async function buildAgentPreview(tool: { name: string; args: Record<string, any>
   return undefined
 }
 
-export function registerToolHandlers(getWorkspacePath: () => string | null | undefined = () => null) {
+export function registerToolHandlers(
+  getWorkspacePath: () => string | null | undefined = () => null,
+  getWorkspaceRoots: () => WorkspaceRootLike[] = () => [],
+) {
   void cleanupComputerScreenshots()
   cleanupSandboxContainers()
-  ipcMain.handle('terminalSandbox:prepareImage', async (event) => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
-    const approval = await confirmAgentAction(owner, 'Prepare terminal sandbox image', 'Download alpine:3.20 from Docker Hub. This is an opt-in prerequisite for isolated terminal commands.')
-    if (approval.action !== 'approve') return { error: 'Preparation cancelled.' }
-    return await new Promise<{ success: boolean; error?: string }>((resolve) => {
-      const child = spawn('docker', ['pull', 'alpine:3.20'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
-      let stderr = ''
-      child.stderr?.on('data', (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-500) })
-      child.once('error', (error) => resolve({ success: false, error: error.message }))
-      child.once('close', (code) => resolve(code === 0 ? { success: true } : { success: false, error: stderr || 'Docker image preparation failed.' }))
-    })
-  })
   ipcMain.handle('computerUse:stop', async () => { emergencyStop(); cancelActiveAgentCommands(); await cancelLocalModelActivity(); return { success: true } })
   ipcMain.handle('computerUse:enable', async () => { clearEmergencyStop(); return { success: true } })
   ipcMain.handle('computerUse:state', async () => ({ stopped: isEmergencyStopped() }))
@@ -225,7 +219,18 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
     async (event, tool: { name: string; args: Record<string, any>; workspace?: string; sessionId?: string; taskId?: string; activityRunId?: string; workingMode?: 'plan' | 'build' | 'multitask' | 'ask' | 'review' | 'debug' }) => {
       let pendingCheckpoint: WorkspaceCheckpoint | undefined
       try {
-        tool.args = resolveToolArgs(tool.name, tool.args, tool.workspace)
+        // The active workspace comes from the main process; renderer tool.workspace is
+        // replaced when a workspace is open so every root from #92 is honored.
+        const activeModels = toRootModels(getWorkspaceRoots())
+        const activePrimaryPath = getWorkspacePath() || activeModels[0]?.path || ''
+        if (activePrimaryPath && activeModels.length === 0) {
+          activeModels.push({ id: 'root-1', path: activePrimaryPath, name: path.basename(activePrimaryPath) || activePrimaryPath })
+        }
+        if (activePrimaryPath) tool.workspace = activePrimaryPath
+        const rootModels: WorkspaceRootInfo[] = activeModels
+        const rootPaths = rootModels.map((root) => root.path)
+        const primaryRootId = (rootModels.find((root) => root.path === activePrimaryPath) || rootModels[0])?.id
+        tool.args = resolveToolArgs(tool.name, tool.args, tool.workspace, rootModels, primaryRootId)
         const policySettings = await loadToolSettings()
         const permissionMode = (policySettings.permissionMode || 'ask-risky') as PermissionMode
         const audit = (outcome: 'requested' | 'allowed' | 'blocked' | 'finished', reasonCode?: string, targetCount?: number) => appendAuditEvent(app.getPath('userData'), {
@@ -233,7 +238,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
         })
         audit('requested')
         const commandPolicy = { commandAllowlist: policySettings.commandAllowlist, neverRunCommands: policySettings.neverRunCommands }
-        const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
+        const decision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy, rootPaths)
         // Keep the model's read-only workflow moving in safe modes. Terminal commands,
         // writes, computer use, browser and MCP tools remain on their existing approval paths.
         if (decision.outsideWorkspace.length === 0 && shouldAutoApproveReadOnlyTool(tool.name, permissionMode)) decision.needsApproval = false
@@ -327,9 +332,9 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
         if (decision.risk !== 'read' && decision.outsideWorkspace.length > 0) {
           return { error: `Blocked ${tool.name}: writes must stay inside the open workspace. Outside path: ${decision.outsideWorkspace[0]}` }
         }
-        if (decision.risk !== 'read' && tool.workspace) {
+        if (decision.risk !== 'read' && rootPaths.length) {
           for (const target of decision.targets) {
-            if (!await resolvesInsideWorkspace(tool.workspace, target)) {
+            if ('error' in (await resolveInWorkspace(target, rootPaths))) {
               return { error: `Blocked ${tool.name}: the real destination escapes the open workspace through a symlink or junction. Path: ${target}` }
             }
           }
@@ -355,7 +360,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
             if (approval.payload === undefined) return { error: `User declined ${tool.name}` }
             if (tool.name === 'run_command') {
               tool.args.command = approval.payload
-              const commandCheck = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
+              const commandCheck = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy, rootPaths)
               if (commandCheck.destructiveCommandBlocked) return { error: `Blocked destructive command: ${commandCheck.destructiveCommandReason}. This command is never allowed.` }
               if (commandCheck.neverRunBlocked) return { error: `Blocked by never-run list: ${commandCheck.neverRunReason}.` }
               if (commandCheck.commandAllowlistBlocked) return { error: `Blocked by command allowlist: ${commandCheck.commandAllowlistReason}.` }
@@ -392,7 +397,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
 
         // Approval edits are untrusted input: re-run the complete policy and real-path
         // checks after every editable proposal, not only the original model payload.
-        const finalDecision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy)
+        const finalDecision = assessToolPolicy(tool.name, tool.args, tool.workspace, permissionMode, policySettings.restrictedCommandMode === true, policySettings.browserToolEnabled, tool.workingMode, commandPolicy, rootPaths)
         if (finalDecision.destructiveCommandBlocked) {
           audit('blocked', finalDecision.destructiveCommandReason, finalDecision.targets.length)
           return { error: `Blocked destructive command: ${finalDecision.destructiveCommandReason}. This command is never allowed.` }
@@ -417,9 +422,9 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
           audit('blocked', 'outside-workspace', finalDecision.targets.length)
           return { error: `Blocked ${tool.name}: writes must stay inside the open workspace. Outside path: ${finalDecision.outsideWorkspace[0]}` }
         }
-        if (finalDecision.risk !== 'read' && tool.workspace) {
+        if (finalDecision.risk !== 'read' && rootPaths.length) {
           for (const target of finalDecision.targets) {
-            if (!await resolvesInsideWorkspace(tool.workspace, target)) {
+            if ('error' in (await resolveInWorkspace(target, rootPaths))) {
               audit('blocked', 'symlink-or-junction-escape', finalDecision.targets.length)
               return { error: `Blocked ${tool.name}: the real destination escapes the open workspace through a symlink or junction. Path: ${target}` }
             }
@@ -440,10 +445,14 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
         let checkpoint: WorkspaceCheckpoint | undefined
         // Store a pre-edit checkpoint before every agent file-mutating call, not only the first one.
         if (tool.workspace && tool.sessionId && targets.length > 0) {
+          const checkpointRoot = targets.length ? await resolveInWorkspace(targets[0], rootPaths) : null
+          const checkpointRootPath = checkpointRoot && 'root' in checkpointRoot ? checkpointRoot.root.path : tool.workspace
           const created = await createCheckpoint(checkpointsRoot, {
             sessionId: tool.sessionId,
             workspace: tool.workspace,
-            label: checkpointLabel(tool.name, targets, tool.workspace),
+            roots: rootPaths,
+            rootId: checkpointRoot && 'root' in checkpointRoot ? checkpointRoot.root.id : undefined,
+            label: checkpointLabel(tool.name, targets, checkpointRootPath),
             paths: targets,
             taskId: tool.taskId,
           })
@@ -556,13 +565,13 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
           }
           case 'search_code': {
             const searchPattern = tool.args.pattern
-            const root = await indexRoot(tool)
+            const root = await indexRoot(tool, rootPaths)
             if (typeof root !== 'string') return root
             const hits = await searchCode(root, String(searchPattern || ''), Number(tool.args.limit || 100))
             return { result: hits.length ? hits.map((hit) => `${path.join(root, hit.path)}:${hit.line}:${hit.column}: ${hit.snippet}`).join('\n') : 'No matches found' }
           }
           case 'repo_map': {
-            const rootValue = await indexRoot(tool)
+            const rootValue = await indexRoot(tool, rootPaths)
             if (typeof rootValue !== 'string') return rootValue
             const root = rootValue
             const entries = await buildRepoMap(root, Number(tool.args.limit || 160))
@@ -575,7 +584,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
             return { result: lines.length ? `Repo map (${lines.length} files):\n${lines.join('\n')}` : 'No indexable text files found.' }
           }
           case 'repo_index': {
-            const rootValue = await indexRoot(tool)
+            const rootValue = await indexRoot(tool, rootPaths)
             if (typeof rootValue !== 'string') return rootValue
             const root = rootValue
             const stats = tool.args.once
@@ -593,7 +602,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
             }
           }
           case 'repo_plan': {
-            const rootValue = await indexRoot(tool)
+            const rootValue = await indexRoot(tool, rootPaths)
             if (typeof rootValue !== 'string') return rootValue
             const root = rootValue
             const query = String(tool.args.query || '').trim()
@@ -601,7 +610,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
             return { result: await planRepoChange(root, query, Number(tool.args.limit || 12)) }
           }
           case 'repo_search': {
-            const rootValue = await indexRoot(tool)
+            const rootValue = await indexRoot(tool, rootPaths)
             if (typeof rootValue !== 'string') return rootValue
             const root = rootValue
             const query = String(tool.args.query || '').trim()
@@ -617,13 +626,13 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
             return { result: search.result }
           }
           case 'go_to_definition': {
-            const rootValue = await indexRoot(tool)
+            const rootValue = await indexRoot(tool, rootPaths)
             if (typeof rootValue !== 'string') return rootValue
             const result = await goToRepoDefinition(rootValue, tool.args.path, Number(tool.args.line || 1), Number(tool.args.column || 1), tool.args.symbol)
             return { result: result ? `${result.symbol}: ${path.join(rootValue, result.path)}:${result.line}` : 'No definition found.' }
           }
           case 'find_usages': {
-            const rootValue = await indexRoot(tool)
+            const rootValue = await indexRoot(tool, rootPaths)
             if (typeof rootValue !== 'string') return rootValue
             const usages = await findRepoUsages(rootValue, tool.args.path, Number(tool.args.line || 1), Number(tool.args.column || 1), tool.args.symbol, Number(tool.args.limit || 250))
             return { result: usages.length ? usages.map((usage) => `${path.join(rootValue, usage.path)}:${usage.line}: ${usage.symbol} (definition: ${usage.definition})`).join('\n') : 'No usages found.' }
@@ -684,6 +693,8 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
               knownSecrets,
               sandbox: {
                 workspace: tool.workspace || tool.args.cwd || process.cwd(),
+                roots: rootModels.map((root) => ({ path: root.path, name: root.name })),
+                primaryRootPath: tool.workspace || undefined,
                 tempDir: defaultSandboxTemp(),
                 network: tool.args.network === true,
                 mode: policySettings.terminalSandboxMode || 'off',
@@ -745,7 +756,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
           case 'sqlite_query': {
             const disabled = dataToolError(tool.name, policySettings)
             if (disabled) return { error: disabled }
-            const targetError = await validateDataTarget(tool.workspace, tool.args.path)
+            const targetError = await validateDataTarget(tool.workspace, tool.args.path, false, rootPaths)
             if (targetError) return { error: targetError }
             const maxRows = boundedNumber(tool.args.maxRows, 100, 1, 500)
             try {
@@ -781,7 +792,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
           case 'spreadsheet_read': {
             const disabled = dataToolError(tool.name, policySettings)
             if (disabled) return { error: disabled }
-            const targetError = await validateDataTarget(tool.workspace, tool.args.path)
+            const targetError = await validateDataTarget(tool.workspace, tool.args.path, false, rootPaths)
             if (targetError) return { error: targetError }
             const extension = path.extname(tool.args.path).toLowerCase()
             const startRow = boundedNumber(tool.args.startRow, 1, 1, 10_000) - 1
@@ -801,7 +812,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
             const disabled = dataToolError(tool.name, policySettings)
             if (disabled) return { error: disabled }
             if (policySettings.dataWriteEnabled !== true) return { error: 'Spreadsheet writes are disabled. Enable Allow spreadsheet writes in Settings > Tool permissions.' }
-            const targetError = await validateDataTarget(tool.workspace, tool.args.path, true)
+            const targetError = await validateDataTarget(tool.workspace, tool.args.path, true, rootPaths)
             if (targetError) return { error: targetError }
             const extension = path.extname(tool.args.path).toLowerCase()
             if (!Array.isArray(tool.args.rows)) return { error: 'spreadsheet_write requires rows as an array of scalar-cell arrays.' }
@@ -820,7 +831,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
           case 'pdf_extract_text': {
             const disabled = dataToolError(tool.name, policySettings)
             if (disabled) return { error: disabled }
-            const targetError = await validateDataTarget(tool.workspace, tool.args.path)
+            const targetError = await validateDataTarget(tool.workspace, tool.args.path, false, rootPaths)
             if (targetError) return { error: targetError }
             if (path.extname(tool.args.path).toLowerCase() !== '.pdf') return { error: 'pdf_extract_text requires a .pdf file.' }
             try {
@@ -834,7 +845,7 @@ export function registerToolHandlers(getWorkspacePath: () => string | null | und
           case 'ocr_image': {
             const disabled = dataToolError(tool.name, policySettings)
             if (disabled) return { error: disabled }
-            const targetError = await validateDataTarget(tool.workspace, tool.args.path)
+            const targetError = await validateDataTarget(tool.workspace, tool.args.path, false, rootPaths)
             if (targetError) return { error: targetError }
             const languagePath = typeof tool.args.language_path === 'string' && tool.args.language_path.trim()
               ? tool.args.language_path

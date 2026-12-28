@@ -58,6 +58,7 @@ function CodeMenuBar({ menus }: { menus: Record<string, CodeMenuItem[]> }) {
 export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettings, onHelp, onCommandPalette }: CodeWorkspaceProps) {
   const {
     workspacePath, setAllFiles, selectedFile, setSelectedFile, addOpenFile, openFiles, openTabs,
+    workspaceRoots, setWorkspaceRoots,
     fileContent, fileDirty, gitStatus, gitLog, setGitLog, settings, retargetOpenTab,
     editorSplit, splitEditor, closeSplit,
   } = useStore()
@@ -70,6 +71,26 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
   const resizeCleanup = useRef<(() => void) | null>(null)
   const explorerRef = useRef<ExplorerTreeHandle>(null)
+
+  const addRootToWorkspace = async () => {
+    try {
+      const result = await window.api.workspaceAddRoot?.()
+      if (!result) return
+      if ('error' in result && result.error) { setStatus(String(result.error)); return }
+      if ('workspace' in result && result.workspace) setWorkspaceRoots(result.workspace.roots)
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const removeRootFromWorkspace = async (rootId: string) => {
+    try {
+      const result = await window.api.workspaceRemoveRoot?.(rootId)
+      if (result && 'error' in result && result.error) { setStatus(String(result.error)); return }
+      if (result && 'workspace' in result && result.workspace) setWorkspaceRoots(result.workspace.roots)
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error))
+    }
+  }
 
   useEffect(() => () => resizeCleanup.current?.(), [])
   useEffect(() => {
@@ -231,8 +252,8 @@ export default function CodeWorkspace({ layout, onLayout, onOpenFolder, onSettin
           {([['explorer', 'Explorer'], ['search', 'Search'], ['source-control', 'Source Control']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={leftTab === id} className={leftTab === id ? 'active' : ''} onClick={() => setLeftTab(id)}>{label}</button>)}
         </div>
         {leftTab === 'explorer' && <>
-          <div className="vd-code-actions"><button onClick={() => { void createEntry(false) }} title="New file" aria-label="New file">＋ File</button><button onClick={() => { void createEntry(true) }} title="New folder" aria-label="New folder">＋ Folder</button><button onClick={() => { void refreshFiles() }} title="Refresh files" aria-label="Refresh files">↻</button></div>
-          <ExplorerTree ref={explorerRef} workspacePath={workspacePath || null} selectedPath={selectedFile} onSelect={selectEntry} onOpenFile={openFile} onRename={() => { void renameSelected() }} onDelete={() => { void deleteSelected() }} onOpenFolder={() => { void onOpenFolder() }} />
+          <div className="vd-code-actions"><button onClick={() => { void createEntry(false) }} title="New file" aria-label="New file">＋ File</button><button onClick={() => { void createEntry(true) }} title="New folder" aria-label="New folder">＋ Folder</button><button onClick={() => { void addRootToWorkspace() }} title="Add folder to workspace" aria-label="Add folder to workspace">＋ Add folder</button><button onClick={() => { void refreshFiles() }} title="Refresh files" aria-label="Refresh files">↻</button></div>
+          <ExplorerTree ref={explorerRef} workspacePath={workspacePath || null} roots={workspaceRoots} selectedPath={selectedFile} onSelect={selectEntry} onOpenFile={openFile} onRename={() => { void renameSelected() }} onDelete={() => { void deleteSelected() }} onOpenFolder={() => { void onOpenFolder() }} onRemoveRoot={(rootId) => { void removeRootFromWorkspace(rootId) }} />
           {selectedFile && <div className="vd-code-outline"><button className="vd-code-section" onClick={() => setOutlineOpen((value) => !value)}>{outlineOpen ? '⌄' : '›'} Outline</button>{outlineOpen && (outlineItems.length ? outlineItems.map((item) => <button key={`${item.name}-${item.line}`} onClick={() => { setStatus(`Outline: ${item.name} at line ${item.line}`) }}>ƒ {item.name} <small>:{item.line}</small></button>) : <div className="vd-code-empty">No symbols detected.</div>)}</div>}
           <div className="vd-code-timeline"><button className="vd-code-section" onClick={() => setTimelineOpen((value) => !value)}>{timelineOpen ? '⌄' : '›'} Timeline</button>{timelineOpen && (selectedFile ? (fileGitLog.length ? fileGitLog.slice(0, 8).map((entry) => <div key={entry.hash} title={entry.message}><strong>{entry.hash.slice(0, 7)}</strong> {entry.message}</div>) : <div className="vd-code-empty">No git history for this file.</div>) : <div className="vd-code-empty">Open a file to view its timeline.</div>)}</div>
         </>}

@@ -67,10 +67,11 @@ export function assessDestructiveCommand(command: unknown): { blocked: boolean; 
   return match ? { blocked: true, reason: match[1] } : { blocked: false }
 }
 
-export function assessRestrictedCommand(command: unknown, workspace: string | undefined, cwd: unknown): { blocked: boolean; reason?: string } {
+export function assessRestrictedCommand(command: unknown, workspace: string | undefined, cwd: unknown, roots?: string[]): { blocked: boolean; reason?: string } {
   if (typeof command !== 'string' || !command.trim()) return { blocked: true, reason: 'a non-empty command is required' }
   if (!workspace) return { blocked: true, reason: 'an open workspace is required' }
-  if (typeof cwd !== 'string' || !isPathInsideWorkspace(workspace, cwd)) return { blocked: true, reason: 'the command cwd must stay inside the open workspace' }
+  const allowedRoots = roots && roots.length ? roots : [workspace]
+  if (typeof cwd !== 'string' || !allowedRoots.some((root) => isPathInsideWorkspace(root, cwd))) return { blocked: true, reason: 'the command cwd must stay inside the open workspace' }
   const match = RESTRICTED_COMMAND_PATTERNS.find(([pattern]) => pattern.test(command))
   return match ? { blocked: true, reason: match[1] } : { blocked: false }
 }
@@ -155,9 +156,11 @@ export function assessToolPolicy(
   browserToolEnabled: unknown = false,
   workingMode: WorkingMode = 'build',
   commandPolicy: CommandPolicyOptions = {},
+  roots?: string[],
 ): ToolPolicyDecision {
   const targets = toolTargets(name, args)
-  const outsideWorkspace = workspace ? targets.filter((target) => !isPathInsideWorkspace(workspace, target)) : []
+  const allowedRoots = roots && roots.length ? roots : workspace ? [workspace] : []
+  const outsideWorkspace = allowedRoots.length ? targets.filter((target) => !allowedRoots.some((root) => isPathInsideWorkspace(root, target))) : []
   let risk: ToolRisk = 'read'
   if (WRITE_TOOLS.has(name)) risk = 'write'
   if (DANGEROUS_TOOLS.has(name)) risk = 'dangerous'
@@ -172,7 +175,7 @@ export function assessToolPolicy(
     (mode === 'ask-risky' && (name === 'memory_save' || name === 'memory_delete'))
   )
   const restricted = name === 'run_command' && restrictedCommandMode
-    ? assessRestrictedCommand(args.command, workspace, args.cwd)
+    ? assessRestrictedCommand(args.command, workspace, args.cwd, roots)
     : { blocked: false }
   const destructive = name === 'run_command'
     ? assessDestructiveCommand(args.command)

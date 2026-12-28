@@ -3,7 +3,7 @@ import { act, render, waitFor } from '@testing-library/react'
 import { useStore } from '../store'
 import MultiTerminal from './MultiTerminal'
 
-const { fitMock, terminalInstances } = vi.hoisted(() => ({ fitMock: vi.fn(), terminalInstances: [] as Array<{ options: { theme: Record<string, string> } }> }))
+const { fitMock, writelnMock, terminalInstances } = vi.hoisted(() => ({ fitMock: vi.fn(), writelnMock: vi.fn(), terminalInstances: [] as Array<{ options: { theme: Record<string, string> } }> }))
 
 vi.mock('xterm', () => ({
   Terminal: class MockTerminal {
@@ -17,7 +17,7 @@ vi.mock('xterm', () => ({
     open(container: HTMLElement) { container.appendChild(this.element) }
     onData() { return { dispose() {} } }
     write() {}
-    writeln() {}
+    writeln(text: string) { writelnMock(text) }
     refresh() {}
     dispose() {}
   },
@@ -149,5 +149,44 @@ describe('MultiTerminal renderer safety', () => {
     else delete (HTMLElement.prototype as unknown as { clientWidth?: number }).clientWidth
     if (originalHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalHeight)
     else delete (HTMLElement.prototype as unknown as { clientHeight?: number }).clientHeight
+  })
+
+  it('writes workspace notices into the matching terminal output and keeps a panel banner', async () => {
+    const originalWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+    const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 400 })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 240 })
+    let notice: ((termId: string, message: string) => void) | undefined
+    const api = window.api as unknown as { onTerminalNotice?: (cb: (termId: string, message: string) => void) => () => void }
+    const originalNotice = api.onTerminalNotice
+    api.onTerminalNotice = (cb) => { notice = cb; return () => {} }
+    writelnMock.mockClear()
+    try {
+      const view = render(<MultiTerminal />)
+      await waitFor(() => expect(window.api.terminalCreate).toHaveBeenCalledWith('term-term-1', '.'))
+      expect(view.container.querySelector('.vd-terminal-workspace-banner')).toBeNull()
+      const message = 'Primary workspace folder changed to /b. This terminal is still in /a. Open a new terminal to use the current workspace.'
+      await act(async () => {
+        notice?.('term-term-1', message)
+        notice?.('term-other', 'ignored')
+      })
+      expect(writelnMock).toHaveBeenCalledWith(`\x1b[33m${message}\x1b[0m`)
+      expect(writelnMock).not.toHaveBeenCalledWith(expect.stringContaining('ignored'))
+      const banner = view.container.querySelector('.vd-terminal-workspace-banner')
+      expect(banner?.textContent).toBe(message)
+      expect(banner?.getAttribute('role')).toBe('status')
+      await act(async () => {
+        notice?.('term-term-1', '')
+      })
+      expect(view.container.querySelector('.vd-terminal-workspace-banner')).toBeNull()
+      expect(writelnMock).not.toHaveBeenCalledWith('\x1b[33m\x1b[0m')
+      view.unmount()
+    } finally {
+      if (originalNotice) api.onTerminalNotice = originalNotice
+      if (originalWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalWidth)
+      else delete (HTMLElement.prototype as unknown as { clientWidth?: number }).clientWidth
+      if (originalHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalHeight)
+      else delete (HTMLElement.prototype as unknown as { clientHeight?: number }).clientHeight
+    }
   })
 })

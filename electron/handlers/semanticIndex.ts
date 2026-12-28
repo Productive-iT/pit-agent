@@ -9,12 +9,14 @@ import { app, ipcMain, type BrowserWindow } from 'electron'
 import { loadRuntimeSettings } from './settings'
 import { createSemanticIndexApi } from '../semanticIndexApi'
 import type { SemanticIndexStatus } from '../../src/lib/semanticIndexSettings'
+import type { WorkspaceRootInfo } from '../../src/lib/workspaceRoots'
 
 export const SEMANTIC_INDEX_STATUS_CHANNEL = 'semantic-index:status'
 
 export function registerSemanticIndexHandlers(
   getWorkspacePath: () => string | null | undefined,
   getRendererWindows: () => BrowserWindow[],
+  getWorkspaceRoots?: () => Array<WorkspaceRootInfo | string>,
 ) {
   const broadcastStatus = (status: SemanticIndexStatus) => {
     for (const window of getRendererWindows()) {
@@ -26,6 +28,7 @@ export function registerSemanticIndexHandlers(
   const api = createSemanticIndexApi({
     userDataDir: app.getPath('userData'),
     getWorkspacePath,
+    getWorkspaceRoots,
     loadSettings: () => loadRuntimeSettings(),
     broadcastStatus,
     isPackaged: app.isPackaged,

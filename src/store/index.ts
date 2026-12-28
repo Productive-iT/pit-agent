@@ -167,6 +167,8 @@ interface AppState {
   // Workspace
   workspacePath: string
   setWorkspacePath: (path: string) => void
+  workspaceRoots: Array<{ id: string; path: string; name: string }>
+  setWorkspaceRoots: (roots: Array<{ id: string; path: string; name: string }>) => void
 
   // Navigation
   activePanel: Panel
@@ -364,6 +366,8 @@ interface AppState {
 export const useStore = create<AppState>((set, get) => ({
   // Workspace
   workspacePath: '',
+  workspaceRoots: [],
+  setWorkspaceRoots: (roots) => set({ workspaceRoots: roots }),
   setWorkspacePath: (path) => set({ workspacePath: path, currentDirectory: path, projectMemory: '', workspaceRules: '', projectNotes: '' }),
 
   // Navigation

@@ -28,7 +28,7 @@ function invokeWithTimeout(channel: string, ...args: any[]): Promise<any> {
   // tool:execute outlives run_command's own 30 s limit so its clearer timeout message wins.
   const configuredAiTimeout = Number(process.env.VD_AGENT_CHAT_TIMEOUT_MS)
   const aiTimeout = Number.isFinite(configuredAiTimeout) && configuredAiTimeout > 0 ? configuredAiTimeout : 10 * 60 * 1000
-  const ms = channel === 'ollama:pullSmallModel' ? 15 * 60_000 : channel === 'ai:chat' ? aiTimeout : channel === 'tool:execute' ? 60_000 : 30_000
+  const ms = channel === 'ollama:pullSmallModel' ? 15 * 60_000 : channel === 'terminalSandbox:prepareImage' ? 6 * 60_000 : channel === 'ai:chat' ? aiTimeout : channel === 'tool:execute' ? 60_000 : 30_000
   return Promise.race([
     ipcRenderer.invoke(channel, ...args),
     new Promise((_, reject) => setTimeout(() => reject(new Error(`IPC timeout: ${channel} did not respond in ${ms / 1000}s`)), ms)),
@@ -76,6 +76,14 @@ contextBridge.exposeInMainWorld('api', {
   // Browse, read, write, create, delete files and directories
   // File System
   openDirectory: () => invokeWithTimeout('fs:openDirectory'),
+  workspaceGet: () => invokeWithTimeout('workspace:get'),
+  workspaceAddRoot: () => invokeWithTimeout('workspace:addRoot'),
+  workspaceRemoveRoot: (rootId: string) => invokeWithTimeout('workspace:removeRoot', rootId),
+  onWorkspaceChanged: (cb: (payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => void) => {
+    const listener = (_event: unknown, payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => cb(payload)
+    ipcRenderer.on('workspace:changed', listener)
+    return () => { ipcRenderer.removeListener('workspace:changed', listener) }
+  },
   pickContext: (workspacePath: string) => invokeWithTimeout('fs:pickContext', workspacePath),
   readDirectory: (dirPath: string) => invokeWithTimeout('fs:readDirectory', dirPath),
   readFile: (filePath: string) => invokeWithTimeout('fs:readFile', filePath),
@@ -127,6 +135,11 @@ contextBridge.exposeInMainWorld('api', {
   },
   onTerminalExit: (cb: (termId: string, exitCode: number) => void) => {
     ipcRenderer.on('terminal:exit', (_e, termId, exitCode) => cb(termId, exitCode))
+  },
+  onTerminalNotice: (cb: (termId: string, message: string) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, termId: string, message: string) => cb(termId, message)
+    ipcRenderer.on('terminal:notice', listener)
+    return () => { ipcRenderer.removeListener('terminal:notice', listener) }
   },
 
   // ═══ Agent Tools ══════════════════════════════════════════════════════════════
@@ -214,6 +227,7 @@ contextBridge.exposeInMainWorld('api', {
   computerUseEnable: () => invokeWithTimeout('computerUse:enable'),
   computerUseState: () => invokeWithTimeout('computerUse:state'),
   terminalSandboxPrepareImage: () => invokeWithTimeout('terminalSandbox:prepareImage'),
+  terminalSandboxInfo: () => invokeWithTimeout('terminalSandbox:info'),
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:approval-needed', listener); return () => ipcRenderer.removeListener('scheduled-task:approval-needed', listener) },
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => { const listener = (_e: Electron.IpcRendererEvent, payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => cb(payload); ipcRenderer.on('scheduled-task:execute', listener); return () => ipcRenderer.removeListener('scheduled-task:execute', listener) },
 
@@ -432,6 +446,10 @@ export type ElectronAPI = {
   qaSetDirtyState?: (filePath: string, content: string) => Promise<{ success: boolean }>
   qaCloseWindow?: () => Promise<{ success: boolean }>
   openDirectory: () => Promise<string | null>
+  workspaceGet?: () => Promise<{ workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string } | null>
+  workspaceAddRoot?: () => Promise<{ workspace?: import('../src/lib/workspaceRoots').WorkspaceInfo; root?: import('../src/lib/workspaceRoots').WorkspaceRootInfo; error?: string; cancelled?: boolean } | null>
+  workspaceRemoveRoot?: (rootId: string) => Promise<{ workspace?: import('../src/lib/workspaceRoots').WorkspaceInfo; error?: string } | null>
+  onWorkspaceChanged?: (cb: (payload: { workspace: import('../src/lib/workspaceRoots').WorkspaceInfo | null; corrupt: boolean; corruptMessage?: string }) => void) => () => void
   pickContext: (workspacePath: string) => Promise<string[] | { error: string }>
   readDirectory: (dirPath: string) => Promise<FileEntry[] | { error: string }>
   readFile: (filePath: string) => Promise<{ content: string; path: string } | { error: string }>
@@ -468,12 +486,13 @@ export type ElectronAPI = {
   gitCreateWorktree: (repoPath: string, branch: string, startPoint?: string) => Promise<{ success: boolean; path?: string; branch?: string } | { error: string }>
   gitRemoveWorktree: (repoPath: string, worktreePath: string) => Promise<{ success: boolean } | { error: string }>
   gitCreateDraftPr: (request: { repoPath: string; branch: string; base: string; title: string; body: string }) => Promise<{ success: boolean; url?: string } | { error: string }>
-  terminalCreate: (termId: string, cwd: string) => Promise<{ success: boolean } | { error: string }>
+  terminalCreate: (termId: string, cwd: string) => Promise<{ success: boolean; sandbox?: { requested: boolean; isolated: boolean; backend: string; banner?: string } } | { error: string }>
   terminalWrite: (termId: string, data: string) => Promise<void>
   terminalResize: (termId: string, cols: number, rows: number) => Promise<void>
   terminalKill: (termId: string) => Promise<void>
   onTerminalData: (cb: (termId: string, data: string) => void) => void
   onTerminalExit: (cb: (termId: string, exitCode: number) => void) => void
+  onTerminalNotice?: (cb: (termId: string, message: string) => void) => (() => void) | void
   toolExecute: (tool: { name: string; args: Record<string, any>; workspace?: string; sessionId?: string; taskId?: string; activityRunId?: string; workingMode?: 'plan' | 'build' | 'multitask' | 'ask' | 'review' | 'debug' }) => Promise<{ result?: string; error?: string }>
   publishAgentActivity: (event: AgentActivityEvent) => void
   onAgentActivity: (cb: (event: AgentActivityEvent) => void) => () => void
@@ -531,6 +550,7 @@ export type ElectronAPI = {
   computerUseEnable: () => Promise<{ success: boolean }>
   computerUseState: () => Promise<{ stopped: boolean }>
   terminalSandboxPrepareImage: () => Promise<{ success: boolean; error?: string }>
+  terminalSandboxInfo: () => Promise<{ setting: string; detected: { backend: string; available: boolean; isolated: boolean; guarantee: string; distro?: string }; available: string[]; image: { name: string; present: boolean }; platform: string; dockerSocketMounted: boolean }>
   onScheduledTaskApproval: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   onScheduledTaskExecute: (cb: (payload: { taskId: string; runId: string; taskName?: string; prompt: string }) => void) => () => void
   ollamaPullSmallModel: (request: { consent: boolean; model: string }) => Promise<{ success: true } | { error: string }>
