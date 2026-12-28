@@ -49,14 +49,45 @@ async function guardMutation(
   return resolved
 }
 
-/** Rename within a drive, or copy and delete across drives (#92). */
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fs.promises.lstat(target)
+    return true
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') return false
+    throw err
+  }
+}
+
+/** Copy a file or folder to another drive, then delete the source. A failed copy removes only a new destination. */
+async function copyAcrossDrives(from: string, to: string, isDirectory: boolean): Promise<void> {
+  const existed = await pathExists(to)
+  if (isDirectory && existed) {
+    throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
+  }
+  try {
+    if (isDirectory) await fs.promises.cp(from, to, { recursive: true })
+    else await fs.promises.copyFile(from, to)
+  } catch (err) {
+    if (!existed) await fs.promises.rm(to, { recursive: true, force: true }).catch(() => {})
+    throw err
+  }
+  await fs.promises.rm(from, { recursive: true, force: true })
+}
+
+/** Rename within a drive, or copy and delete files, folders and symlinks across drives (#92). */
 async function renamePath(from: string, to: string): Promise<void> {
   try {
     await fs.promises.rename(from, to)
   } catch (err: any) {
     if (err?.code !== 'EXDEV') throw err
-    await fs.promises.copyFile(from, to)
-    await fs.promises.unlink(from)
+    const stat = await fs.promises.lstat(from)
+    if (stat.isSymbolicLink()) {
+      await fs.promises.cp(from, to, { recursive: true, verbatimSymlinks: true })
+      await fs.promises.unlink(from)
+      return
+    }
+    await copyAcrossDrives(from, to, stat.isDirectory())
   }
 }
 
