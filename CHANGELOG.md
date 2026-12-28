@@ -16,7 +16,7 @@ All notable changes to PIT Agent are documented here.
 Version 1.5.0 is in progress on `main`. It ships only after all scoped work is complete and tested together. See `docs/ROADMAP.md`.
 
 ### Added
-- Renderer file mutations (write, create, rename, delete) are limited to the active workspace root with path normalization and symlink/`..` escape checks; workspace switches confirm and refuse untrusted saved paths (#75, PR #94).
+- Renderer file mutations (write, create, rename, delete) are limited to the active workspace roots with path normalization and symlink/`..` escape checks; workspace switches confirm and refuse untrusted saved paths (#75, PR #94).
 - Integrated terminal secret env filter: the opt-in **Hide secrets from integrated terminal** setting (`terminalFilterEnv`, off by default) strips environment variables matching token/secret/password/key/credential at PTY spawn. The integrated terminal is not sandboxed (#76, PR #95).
 - Code explorer uses a lazy nested tree: folders load children on demand, each folder page loads 200 entries plus **Show more**, symlinked folders are shown but not expandable, and the tree supports ARIA tree keyboard navigation (#77, PR #98).
 - Editor keeps per-tab buffers with separate undo history and dirty state, **Save all** saves every dirty tab, and closing a tab or the window prompts before dropping unsaved changes; explorer rename retargets the open tab, and deleting an open file prompts first (#78, PR #99).
