@@ -18,6 +18,9 @@
  *     renderer cwd is HOME.
  * (e) missing Docker image (test seam): the banner names alpine:3.20, the shell
  *     is the legacy shell, and nothing is pulled.
+ * (f) missing primary workspace folder: a visible "Workspace folder not found"
+ *     banner names the missing folder and the existing fallback root, and the
+ *     unsandboxed shell still opens in that fallback root.
  */
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -230,7 +233,7 @@ async function main() {
       } catch { /* docker CLI not usable from this shell */ }
     }
     if (isoProbe.created.sandbox?.backend !== 'sandbox-exec') {
-      const isoPwd = (out.match(/PIT_PWD=([^\s\u001b]*)/) || [])[1] || ''
+      const isoPwd = (out.split('PIT_ENV_END').pop().match(/PIT_PWD=([^\s\u001b]*)/) || [])[1] || ''
       assert('isolated: shell starts in the primary root mount', isoPwd.startsWith(`/workspace/${primaryName}-`), isoPwd)
     }
     const outsideBlock = out.split('PIT_OUTSIDE_START').pop().split('PIT_OUTSIDE_END')[0]
@@ -263,6 +266,36 @@ async function main() {
       assert('two roots: cwd is the primary root mount', (pwdMatch?.[1] || '').startsWith(`/workspace/${primaryName}-`), pwdMatch?.[0] || '')
     }
   }
+
+  // ── (f) missing primary workspace folder: banner and fallback cwd ──
+  await page.evaluate(async () => {
+    const current = await window.api.loadSettings()
+    const saved = await window.api.saveSettings({ ...current, terminalSandbox: 'off' })
+    if (saved && saved.error) throw new Error(saved.error)
+  })
+  const movedPrimary = path.join(tempRoot, 'workspace-moved')
+  fs.renameSync(workspace, movedPrimary)
+  let missingProbe
+  try {
+    missingProbe = await page.evaluate(async ({ missing }) => {
+      const termId = 'smoke-missing-primary'
+      const chunks = []
+      window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
+      const created = await window.api.terminalCreate(termId, missing)
+      await window.api.terminalWrite(termId, 'echo PIT_MISSING_PRIMARY_MARKER\r')
+      const start = Date.now()
+      while (Date.now() - start < 20_000 && !chunks.join('').includes('PIT_MISSING_PRIMARY_MARKER')) await new Promise((r) => setTimeout(r, 100))
+      await new Promise((r) => setTimeout(r, 300))
+      try { await window.api.terminalKill(termId) } catch {}
+      return { created, output: chunks.join('') }
+    }, { missing: workspace })
+  } finally {
+    fs.renameSync(movedPrimary, workspace)
+  }
+  const missingSandbox = missingProbe.created.sandbox
+  assert('missing primary: banner names the missing folder and the fallback root', missingSandbox?.banner === `Workspace folder not found: ${workspace}. The terminal opened in ${workspaceB}.`, JSON.stringify(missingSandbox))
+  assert('missing primary: falls back to legacy shell (off, not isolated)', missingSandbox?.requested === false && missingSandbox?.isolated === false && missingSandbox?.backend === 'none', JSON.stringify(missingSandbox))
+  assert('missing primary: fallback shell works', missingProbe.output.includes('PIT_MISSING_PRIMARY_MARKER'))
 
   // ── (e) missing Docker image path via test seam (no auto-pull) ──
   const dockerUsable = autoInfo.detected.backend === 'docker' || autoInfo.available.includes('docker')

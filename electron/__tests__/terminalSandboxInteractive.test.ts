@@ -386,8 +386,7 @@ describe('buildTerminalShellPlan (#96)', () => {
     expect(off.command).toBe('bash')
     expect(off.args).toEqual([])
     expect(off.cwd).toBe(beta)
-    expect(off.banner).toContain(`Workspace folder not found: ${missing}`)
-    expect(off.banner).toContain(`The terminal opened in ${beta}.`)
+    expect(off.banner).toBe(`Workspace folder not found: ${missing}. The terminal opened in ${beta}.`)
 
     const docker = buildTerminalShellPlan({
       setting: 'auto', termId: 'term-miss-2', roots, primaryRootPath: missing, shellCwd: missing,
@@ -398,12 +397,11 @@ describe('buildTerminalShellPlan (#96)', () => {
     expect(docker.cwd).toBe(beta)
     expect(docker.args).toEqual(expect.arrayContaining(['-v', `${beta}:${betaMount}`, '-w', betaMount]))
     expect(docker.args.join(' ')).not.toContain(missing)
-    expect(docker.banner).toContain(`Workspace folder not found: ${missing}`)
-    expect(docker.banner).toContain(`The terminal opened in ${betaMount}.`)
+    expect(docker.banner).toBe(`Workspace folder not found: ${missing}. The terminal opened in ${betaMount}.`)
 
     const onlyMissing = buildTerminalShellPlan({ setting: 'off', termId: 'term-miss-3', roots: [{ path: missing, name: 'gone' }], primaryRootPath: missing, shellCwd: missing, env: SECRET_ENV, platform: 'linux' })
     expect(onlyMissing.cwd).not.toBe(missing)
-    expect(onlyMissing.banner).toContain(`Workspace folder not found: ${missing}`)
+    expect(onlyMissing.banner).toBe(`Workspace folder not found: ${missing}. The terminal opened in ${onlyMissing.cwd}.`)
   })
 })
 

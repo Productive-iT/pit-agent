@@ -449,7 +449,7 @@ function existingDirectory(value: string | null | undefined): string | null {
 /** Existing folder for an unsandboxed shell when the primary root folder is missing. */
 function fallbackShellCwd(input: TerminalShellPlanInput, env: NodeJS.ProcessEnv, missingPrimary: string): string {
   const roots = Array.isArray(input.roots) ? input.roots.map((item) => (typeof item === 'string' ? item : item?.path)) : []
-  for (const candidate of [input.shellCwd, ...roots, env.HOME]) {
+  for (const candidate of [input.shellCwd, ...roots, input.workspace, env.HOME]) {
     if (typeof candidate !== 'string' || !candidate.trim()) continue
     const resolved = path.resolve(candidate.trim())
     if (samePathKey(resolved, missingPrimary)) continue
@@ -463,14 +463,14 @@ export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalS
   const platform = input.platform || process.platform
   const filterEnv = input.filterEnv === true
   const primaryPath = typeof input.primaryRootPath === 'string' && input.primaryRootPath.trim() ? path.resolve(input.primaryRootPath.trim()) : null
-  const primaryMissing = primaryPath !== null && !existingDirectory(primaryPath)
+  const missingPrimary = primaryPath !== null && !existingDirectory(primaryPath) ? primaryPath : null
   const withMissingNotice = (openedIn: string, banner?: string): string | undefined => {
-    if (!primaryMissing || !primaryPath) return banner
-    const notice = `Workspace folder not found: ${primaryPath}. The terminal opened in ${openedIn}.`
+    if (!missingPrimary) return banner
+    const notice = `Workspace folder not found: ${missingPrimary}. The terminal opened in ${openedIn}.`
     return banner ? `${notice} ${banner}` : notice
   }
   const legacy = (requested: boolean, backend: TerminalSandboxBackend, banner?: string): TerminalShellPlan => {
-    const cwd = primaryMissing && primaryPath ? fallbackShellCwd(input, env, primaryPath) : (input.shellCwd || env.HOME || process.cwd())
+    const cwd = missingPrimary ? fallbackShellCwd(input, env, missingPrimary) : (input.shellCwd || env.HOME || process.cwd())
     const finalBanner = withMissingNotice(cwd, banner)
     return {
       command: defaultShellFor(platform),
@@ -508,9 +508,10 @@ export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalS
   }
   const network = input.network === true
   const openedMount = backend.backend === 'sandbox-exec' ? roots[0].path : roots[0].mount
+  const banner = withMissingNotice(openedMount)
   const base = {
     cwd: roots[0].path, env: filterTerminalEnv(env), backend: backend.backend, isolated: true, sandboxRequested: true,
-    ...(primaryMissing ? { banner: withMissingNotice(openedMount) } : {}),
+    ...(banner ? { banner } : {}),
   }
   if (backend.backend === 'docker') {
     const name = terminalContainerName(input.termId)
