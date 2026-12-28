@@ -250,19 +250,12 @@ export default function MultiTerminal() {
   // Workspace notices from main: write them into the matching shell output and keep a panel banner.
   useEffect(() => {
     const unsubscribe = window.api.onTerminalNotice?.((termId, message) => {
-      const matchedTabs: string[] = []
       for (const [tabId, instance] of instancesRef.current) {
-        if (instance.termId === termId && !instance.disposed) {
-          instance.terminal.writeln(`\x1b[33m${message}\x1b[0m`)
-          matchedTabs.push(tabId)
-        }
+        if (instance.termId !== termId || instance.disposed) continue
+        instance.terminal.writeln(`\x1b[33m${message}\x1b[0m`)
+        setWorkspaceNotices((prev) => ({ ...prev, [tabId]: message }))
+        break
       }
-      if (!matchedTabs.length) return
-      setWorkspaceNotices((prev) => {
-        const next = { ...prev }
-        for (const tabId of matchedTabs) next[tabId] = message
-        return next
-      })
     })
     return () => { if (typeof unsubscribe === 'function') unsubscribe() }
   }, [])
