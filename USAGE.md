@@ -334,7 +334,7 @@ Undoing the last commit, discarding changes, and generating commit messages are 
 - Click folders to expand them and files to open them.
 - Right-click for file actions. Use the filter box to narrow by name.
 - **Open Folder** changes the workspace.
-- Rename or move a file or folder to another workspace root or drive. A move across drives copies the item through a hidden temporary path in the destination folder, then renames it into place and removes the source. Modification times are preserved. Symlinks stay symlinks. A folder move to a destination that already exists is rejected and both folders stay unchanged. If the copy fails, the source and any existing destination stay unchanged, and only the temporary path is removed. Leftover `.pit-copy-*` temporary entries from an interrupted move are removed on the next cross-drive move into that folder.
+- Rename or move a file or folder to another workspace root or drive. A move across drives copies the item through a hidden temporary path in the destination folder, then renames it into place and removes the source. Modification times are preserved. Symlinks stay symlinks. A folder move to a destination that already exists is rejected and both folders stay unchanged. If the copy fails, the source and any existing destination stay unchanged, and only the temporary path is removed. Leftover `.pit-copy-*` temporary entries from an interrupted move are removed on the next cross-drive move into that folder and by a startup sweep across workspace folders. Temporary entries that are still active or belong to another host are kept.
 
 ---
 
