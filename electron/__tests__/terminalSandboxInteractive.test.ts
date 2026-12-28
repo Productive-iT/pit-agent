@@ -374,6 +374,37 @@ describe('buildTerminalShellPlan (#96)', () => {
     expect(plan.containerName).toBeUndefined()
     expect(plan.banner).toBe('Not sandboxed: Docker image alpine:3.20 is not present (run: docker pull alpine:3.20)')
   })
+
+  it('shows a banner and falls back to an existing root when the primary workspace root folder is missing', () => {
+    const parent = tempDir('pit-term-missing-')
+    const missing = path.join(parent, 'gone')
+    const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
+    const temp = tempDir('pit-term-tmp-')
+    const roots = [{ path: missing, name: 'gone' }, { path: beta, name: 'beta' }]
+
+    const off = buildTerminalShellPlan({ setting: 'off', termId: 'term-miss-1', roots, primaryRootPath: missing, shellCwd: missing, env: SECRET_ENV, platform: 'linux' })
+    expect(off.command).toBe('bash')
+    expect(off.args).toEqual([])
+    expect(off.cwd).toBe(beta)
+    expect(off.banner).toContain(`Workspace folder not found: ${missing}`)
+    expect(off.banner).toContain(`The terminal opened in ${beta}.`)
+
+    const docker = buildTerminalShellPlan({
+      setting: 'auto', termId: 'term-miss-2', roots, primaryRootPath: missing, shellCwd: missing,
+      tempDir: temp, network: false, env: SECRET_ENV, detected: dockerDetected, probes: { dockerImage: () => true }, platform: 'linux',
+    })
+    const betaMount = `/workspace/${sandboxRootMountName('beta', beta)}`
+    expect(docker.isolated).toBe(true)
+    expect(docker.cwd).toBe(beta)
+    expect(docker.args).toEqual(expect.arrayContaining(['-v', `${beta}:${betaMount}`, '-w', betaMount]))
+    expect(docker.args.join(' ')).not.toContain(missing)
+    expect(docker.banner).toContain(`Workspace folder not found: ${missing}`)
+    expect(docker.banner).toContain(`The terminal opened in ${betaMount}.`)
+
+    const onlyMissing = buildTerminalShellPlan({ setting: 'off', termId: 'term-miss-3', roots: [{ path: missing, name: 'gone' }], primaryRootPath: missing, shellCwd: missing, env: SECRET_ENV, platform: 'linux' })
+    expect(onlyMissing.cwd).not.toBe(missing)
+    expect(onlyMissing.banner).toContain(`Workspace folder not found: ${missing}`)
+  })
 })
 
 describe('terminal:create/terminal:kill lifecycle (#96)', () => {
@@ -408,6 +439,18 @@ describe('terminal:create/terminal:kill lifecycle (#96)', () => {
     )
     const callEnv = mocks.spawn.mock.calls[0][2].env
     expect(callEnv).toBe(process.env)
+  })
+
+  it('opens in another root and returns a missing-folder banner when the primary root folder is gone', async () => {
+    const parent = tempDir('pit-term-missing-ipc-')
+    const missing = path.join(parent, 'gone')
+    const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
+    registerTerminalHandlers(() => [], () => [{ path: missing, name: 'gone' }, { path: beta, name: 'beta' }], () => missing)
+    const create = mocks.handlers.get('terminal:create')!
+    const result = await create(null, 'term-miss', missing)
+    expect(result.success).toBe(true)
+    expect(result.sandbox).toEqual({ requested: false, isolated: false, backend: 'none', banner: `Workspace folder not found: ${missing}. The terminal opened in ${beta}.` })
+    expect(mocks.spawn.mock.calls[0][2].cwd).toBe(beta)
   })
 
   it('still applies the env filter to the unsandboxed shell when that setting is on', async () => {

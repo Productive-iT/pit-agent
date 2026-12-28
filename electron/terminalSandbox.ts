@@ -440,20 +440,49 @@ function dockerInteractiveArgs(roots: SandboxMount[], tempDir: string, network: 
  * sandbox that cannot isolate falls back to the normal shell with an explicit banner.
  * Only active workspace roots from main-process state are mounted, each at /workspace/<name>-<pathHash>.
  */
+function existingDirectory(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const resolved = path.resolve(value.trim())
+  try { return fs.statSync(resolved).isDirectory() ? resolved : null } catch { return null }
+}
+
+/** Existing folder for an unsandboxed shell when the primary root folder is missing. */
+function fallbackShellCwd(input: TerminalShellPlanInput, env: NodeJS.ProcessEnv, missingPrimary: string): string {
+  const roots = Array.isArray(input.roots) ? input.roots.map((item) => (typeof item === 'string' ? item : item?.path)) : []
+  for (const candidate of [input.shellCwd, ...roots, env.HOME]) {
+    if (typeof candidate !== 'string' || !candidate.trim()) continue
+    const resolved = path.resolve(candidate.trim())
+    if (samePathKey(resolved, missingPrimary)) continue
+    if (existingDirectory(resolved)) return resolved
+  }
+  return process.cwd()
+}
+
 export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalShellPlan {
   const env = input.env || process.env
   const platform = input.platform || process.platform
   const filterEnv = input.filterEnv === true
-  const legacy = (requested: boolean, backend: TerminalSandboxBackend, banner?: string): TerminalShellPlan => ({
-    command: defaultShellFor(platform),
-    args: [],
-    cwd: input.shellCwd || env.HOME || process.cwd(),
-    env: filterEnv ? filterTerminalEnv(env) : env,
-    backend,
-    isolated: false,
-    sandboxRequested: requested,
-    ...(banner ? { banner } : {}),
-  })
+  const primaryPath = typeof input.primaryRootPath === 'string' && input.primaryRootPath.trim() ? path.resolve(input.primaryRootPath.trim()) : null
+  const primaryMissing = primaryPath !== null && !existingDirectory(primaryPath)
+  const withMissingNotice = (openedIn: string, banner?: string): string | undefined => {
+    if (!primaryMissing || !primaryPath) return banner
+    const notice = `Workspace folder not found: ${primaryPath}. The terminal opened in ${openedIn}.`
+    return banner ? `${notice} ${banner}` : notice
+  }
+  const legacy = (requested: boolean, backend: TerminalSandboxBackend, banner?: string): TerminalShellPlan => {
+    const cwd = primaryMissing && primaryPath ? fallbackShellCwd(input, env, primaryPath) : (input.shellCwd || env.HOME || process.cwd())
+    const finalBanner = withMissingNotice(cwd, banner)
+    return {
+      command: defaultShellFor(platform),
+      args: [],
+      cwd,
+      env: filterEnv ? filterTerminalEnv(env) : env,
+      backend,
+      isolated: false,
+      sandboxRequested: requested,
+      ...(finalBanner ? { banner: finalBanner } : {}),
+    }
+  }
   const setting = normalizeTerminalSandboxSetting(input.setting)
   if (setting === 'off') return legacy(false, 'none')
 
@@ -478,7 +507,11 @@ export function buildTerminalShellPlan(input: TerminalShellPlanInput): TerminalS
     try { fs.mkdirSync(tempDir, { recursive: true }) } catch { return legacy(true, backend.backend, 'Not sandboxed: the temporary folder is unavailable') }
   }
   const network = input.network === true
-  const base = { cwd: roots[0].path, env: filterTerminalEnv(env), backend: backend.backend, isolated: true, sandboxRequested: true }
+  const openedMount = backend.backend === 'sandbox-exec' ? roots[0].path : roots[0].mount
+  const base = {
+    cwd: roots[0].path, env: filterTerminalEnv(env), backend: backend.backend, isolated: true, sandboxRequested: true,
+    ...(primaryMissing ? { banner: withMissingNotice(openedMount) } : {}),
+  }
   if (backend.backend === 'docker') {
     const name = terminalContainerName(input.termId)
     return { ...base, command: 'docker', containerName: name, args: dockerInteractiveArgs(roots, tempDir, network, name) }
