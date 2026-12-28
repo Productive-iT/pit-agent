@@ -705,7 +705,7 @@ describe('terminal workspace notices (#96)', () => {
     const parent = tempDir('pit-term-notice-')
     const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
     const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
-    let roots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
+    let roots = [{ path: alpha, name: 'Alpha Project' }, { path: beta, name: 'Beta Project' }]
     let primary = alpha
     const sent: Array<unknown[]> = []
     const win = { isDestroyed: () => false, webContents: { send: (...args: unknown[]) => sent.push(args) } }
@@ -715,10 +715,10 @@ describe('terminal workspace notices (#96)', () => {
     sent.length = 0
 
     // The primary root is removed and beta becomes the primary root.
-    roots = [{ path: beta, name: 'beta' }]
+    roots = [{ path: beta, name: 'Beta Project' }]
     primary = beta
     terminalApi.notifyWorkspaceChanged()
-    expect(sent).toEqual([['terminal:notice', 'term-chg', `Workspace folder removed: ${alpha}. Primary workspace folder changed to ${beta}. This terminal is still in ${alpha}. Open a new terminal to use the current workspace.`]])
+    expect(sent).toEqual([['terminal:notice', 'term-chg', 'Workspace folder removed: Alpha Project. Primary workspace folder changed to Beta Project. This terminal is still in Alpha Project. Open a new terminal to use the current workspace.']])
     sent.length = 0
     terminalApi.notifyWorkspaceChanged()
     expect(sent).toEqual([])
@@ -739,7 +739,7 @@ describe('terminal workspace notices (#96)', () => {
 
     primary = beta
     terminalApi.notifyWorkspaceChanged()
-    expect(sent).toEqual([['terminal:notice', 'term-pri', `Primary workspace folder changed to ${beta}. This terminal is still in ${alpha}. Open a new terminal to use the current workspace.`]])
+    expect(sent).toEqual([['terminal:notice', 'term-pri', 'Primary workspace folder changed to beta. This terminal is still in alpha. Open a new terminal to use the current workspace.']])
     sent.length = 0
     terminalApi.notifyWorkspaceChanged()
     expect(sent).toEqual([])
@@ -747,7 +747,41 @@ describe('terminal workspace notices (#96)', () => {
     // alpha is still the shell's root even after the primary root changed; removing it is reported as alpha.
     roots = [{ path: beta, name: 'beta' }]
     terminalApi.notifyWorkspaceChanged()
-    expect(sent).toEqual([['terminal:notice', 'term-pri', `Workspace folder removed: ${alpha}. This terminal is still in ${alpha}. Open a new terminal to use the current workspace.`]])
+    expect(sent).toEqual([['terminal:notice', 'term-pri', 'Workspace folder removed: alpha. Primary workspace folder changed to beta. This terminal is still in alpha. Open a new terminal to use the current workspace.']])
+    sent.length = 0
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([])
+  })
+
+  it('refreshes and clears the notice when the removed root returns and the primary changes back', async () => {
+    const parent = tempDir('pit-term-notice-recover-')
+    const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
+    const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
+    let roots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
+    let primary = alpha
+    const sent: Array<unknown[]> = []
+    const win = { isDestroyed: () => false, webContents: { send: (...args: unknown[]) => sent.push(args) } }
+    const terminalApi = registerTerminalHandlers(() => [win as any], () => roots, () => primary)
+    const create = mocks.handlers.get('terminal:create')!
+    await create(null, 'term-recover', alpha)
+    sent.length = 0
+
+    roots = [{ path: beta, name: 'beta' }]
+    primary = beta
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-recover', 'Workspace folder removed: alpha. Primary workspace folder changed to beta. This terminal is still in alpha. Open a new terminal to use the current workspace.']])
+    sent.length = 0
+
+    // alpha returns while beta is still primary: refresh the banner to keep only the primary warning.
+    roots = [{ path: alpha, name: 'alpha' }, { path: beta, name: 'beta' }]
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-recover', 'Primary workspace folder changed to beta. This terminal is still in alpha. Open a new terminal to use the current workspace.']])
+    sent.length = 0
+
+    // primary changes back to alpha: clear the stale banner.
+    primary = alpha
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([['terminal:notice', 'term-recover', '']])
     sent.length = 0
     terminalApi.notifyWorkspaceChanged()
     expect(sent).toEqual([])
@@ -767,7 +801,7 @@ describe('terminal workspace notices (#96)', () => {
     expect(sent).toEqual([])
   })
 
-  it('shows sandbox mount paths in notices for a Docker terminal', async () => {
+  it('shows workspace root names in notices for a Docker terminal', async () => {
     const parent = tempDir('pit-term-notice-docker-')
     const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
     const beta = path.join(parent, 'beta'); fs.mkdirSync(beta)
@@ -795,12 +829,12 @@ describe('terminal workspace notices (#96)', () => {
 
     primary = beta
     terminalApi.notifyWorkspaceChanged()
-    expect(sent).toEqual([['terminal:notice', 'term-docker', `Primary workspace folder changed to ${betaMount}. This terminal is still in ${alphaMount}. Open a new terminal to use the current workspace.`]])
+    expect(sent).toEqual([['terminal:notice', 'term-docker', 'Primary workspace folder changed to beta. This terminal is still in alpha. Open a new terminal to use the current workspace.']])
     sent.length = 0
 
     roots = [{ path: beta, name: 'beta' }]
     terminalApi.notifyWorkspaceChanged()
-    expect(sent).toEqual([['terminal:notice', 'term-docker', `Workspace folder removed: ${alphaMount}. This terminal is still in ${alphaMount}. Open a new terminal to use the current workspace.`]])
+    expect(sent).toEqual([['terminal:notice', 'term-docker', 'Workspace folder removed: alpha. Primary workspace folder changed to beta. This terminal is still in alpha. Open a new terminal to use the current workspace.']])
   })
 })
 

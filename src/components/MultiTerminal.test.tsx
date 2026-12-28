@@ -175,6 +175,11 @@ describe('MultiTerminal renderer safety', () => {
       const banner = view.container.querySelector('.vd-terminal-workspace-banner')
       expect(banner?.textContent).toBe(message)
       expect(banner?.getAttribute('role')).toBe('status')
+      await act(async () => {
+        notice?.('term-term-1', '')
+      })
+      expect(view.container.querySelector('.vd-terminal-workspace-banner')).toBeNull()
+      expect(writelnMock).not.toHaveBeenCalledWith('\x1b[33m\x1b[0m')
       view.unmount()
     } finally {
       if (originalNotice) api.onTerminalNotice = originalNotice

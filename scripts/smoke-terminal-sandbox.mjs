@@ -23,6 +23,8 @@
  *     unsandboxed shell still opens in that fallback root. When Docker and the
  *     sandbox image are available, a sandboxed branch checks that the banner
  *     names the second root's mount path.
+ * (g) remove the primary workspace root while a terminal tab is open: the
+ *     workspace notice banner appears for the removed root and stays visible.
  */
 import { execSync } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -273,7 +275,7 @@ async function main() {
   // ── (f) missing primary workspace folder: banner and fallback cwd ──
   const dockerUsable = autoInfo.detected.backend === 'docker' || autoInfo.available.includes('docker')
   const dockerImageReady = dockerUsable && autoInfo.image?.present === true
-  const setTerminalSandbox = (terminalSandbox) => page.evaluate(async (value) => {
+  const setTerminalSandbox = (terminalSandbox, targetPage = page) => targetPage.evaluate(async (value) => {
     const current = await window.api.loadSettings()
     const saved = await window.api.saveSettings({ ...current, terminalSandbox: value })
     if (saved && saved.error) throw new Error(saved.error)
@@ -320,34 +322,71 @@ async function main() {
   }
 
   // ── (e) missing Docker image path via test seam (no auto-pull) ──
+  let noticePage = page
   if (!dockerUsable) {
     console.log(`SKIPPED  missing-image seam: Docker is not available on this machine (detected=${autoInfo.detected.backend}; available=[${autoInfo.available.join(', ')}]).`)
-    return
+  } else {
+    await page.evaluate(async () => {
+      const current = await window.api.loadSettings()
+      const saved = await window.api.saveSettings({ ...current, terminalSandbox: 'docker' })
+      if (saved && saved.error) throw new Error(saved.error)
+    })
+    await stopApp(launched)
+    const seamLaunch = await launchApp({ PIT_TERM_SANDBOX_TEST_SEAM: 'missing-docker-image' })
+    launched = seamLaunch.app
+    noticePage = seamLaunch.page
+    const seamProbe = await seamLaunch.page.evaluate(async ({ workspace }) => {
+      const termId = 'smoke-missing-image'
+      const chunks = []
+      window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
+      const created = await window.api.terminalCreate(termId, workspace)
+      await window.api.terminalWrite(termId, 'echo PIT_MISSING_IMAGE_MARKER\r')
+      const start = Date.now()
+      while (Date.now() - start < 20_000 && !chunks.join('').includes('PIT_MISSING_IMAGE_MARKER')) await new Promise((r) => setTimeout(r, 100))
+      await new Promise((r) => setTimeout(r, 300))
+      try { await window.api.terminalKill(termId) } catch {}
+      return { created, output: chunks.join('') }
+    }, { workspace })
+    const seamSandbox = seamProbe.created.sandbox
+    assert('missing image: banner names the missing Docker image and pull command', seamSandbox?.banner === 'Not sandboxed: Docker image alpine:3.20 is not present (run: docker pull alpine:3.20)', JSON.stringify(seamSandbox))
+    assert('missing image: falls back to legacy shell (docker, not isolated)', seamSandbox?.requested === true && seamSandbox?.isolated === false && seamSandbox?.backend === 'docker', JSON.stringify(seamSandbox))
+    assert('missing image: legacy shell still works', seamProbe.output.includes('PIT_MISSING_IMAGE_MARKER'))
   }
-  await page.evaluate(async () => {
-    const current = await window.api.loadSettings()
-    const saved = await window.api.saveSettings({ ...current, terminalSandbox: 'docker' })
-    if (saved && saved.error) throw new Error(saved.error)
-  })
-  await stopApp(launched)
-  const seamLaunch = await launchApp({ PIT_TERM_SANDBOX_TEST_SEAM: 'missing-docker-image' })
-  launched = seamLaunch.app
-  const seamProbe = await seamLaunch.page.evaluate(async ({ workspace }) => {
-    const termId = 'smoke-missing-image'
-    const chunks = []
-    window.api.onTerminalData((id, data) => { if (id === termId) chunks.push(data) })
-    const created = await window.api.terminalCreate(termId, workspace)
-    await window.api.terminalWrite(termId, 'echo PIT_MISSING_IMAGE_MARKER\r')
-    const start = Date.now()
-    while (Date.now() - start < 20_000 && !chunks.join('').includes('PIT_MISSING_IMAGE_MARKER')) await new Promise((r) => setTimeout(r, 100))
-    await new Promise((r) => setTimeout(r, 300))
-    try { await window.api.terminalKill(termId) } catch {}
-    return { created, output: chunks.join('') }
-  }, { workspace })
-  const seamSandbox = seamProbe.created.sandbox
-  assert('missing image: banner names the missing Docker image and pull command', seamSandbox?.banner === 'Not sandboxed: Docker image alpine:3.20 is not present (run: docker pull alpine:3.20)', JSON.stringify(seamSandbox))
-  assert('missing image: falls back to legacy shell (docker, not isolated)', seamSandbox?.requested === true && seamSandbox?.isolated === false && seamSandbox?.backend === 'docker', JSON.stringify(seamSandbox))
-  assert('missing image: legacy shell still works', seamProbe.output.includes('PIT_MISSING_IMAGE_MARKER'))
+
+  // ── (g) remove the primary workspace root while a terminal tab is open ──
+  await setTerminalSandbox('off', noticePage)
+  const openTools = noticePage.getByRole('button', { name: 'Open tools panel', exact: true })
+  if (await openTools.isVisible().catch(() => false)) await openTools.click()
+  const rightTerminalTab = noticePage.locator('[aria-label="Right tools"]').getByRole('tab', { name: 'Terminal', exact: true })
+  await rightTerminalTab.waitFor({ state: 'visible', timeout: 10_000 })
+  if ((await rightTerminalTab.getAttribute('aria-selected')) !== 'true') await rightTerminalTab.click()
+  await noticePage.locator('.xterm').first().waitFor({ state: 'visible', timeout: 15_000 })
+  await noticePage.waitForFunction(() => {
+    const rows = document.querySelector('.xterm-rows')
+    return !!rows && (rows.textContent || '').trim().length > 0
+  }, undefined, { timeout: 15_000 }).catch(() => {})
+  await sleep(800)
+  const noticeRemove = await noticePage.evaluate(async (primaryPath) => {
+    const snapshot = await window.api.workspaceGet()
+    const roots = snapshot?.workspace?.roots || []
+    const key = (value) => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+    const target = roots.find((root) => key(root.path) === key(primaryPath))
+    if (!target) return { error: 'Primary root not found in workspace.' }
+    const result = await window.api.workspaceRemoveRoot(target.id)
+    if (result && result.error) return { error: result.error }
+    return { roots: result?.workspace?.roots?.map((root) => root.path) || [] }
+  }, workspace)
+  assert('workspace notice: removing the open terminal root succeeds', Array.isArray(noticeRemove.roots) && noticeRemove.roots.length === 1, JSON.stringify(noticeRemove))
+  const noticeBanner = noticePage.locator('.vd-terminal-workspace-banner')
+  await noticeBanner.waitFor({ state: 'visible', timeout: 10_000 })
+  const noticeText = (await noticeBanner.textContent()) || ''
+  assert('workspace notice: banner names the removed root and the primary change',
+    noticeText.includes(`Workspace folder removed: ${primaryName}.`) && noticeText.includes(`Primary workspace folder changed to ${secondName}.`) && noticeText.includes(`This terminal is still in ${primaryName}.`),
+    noticeText)
+  await sleep(1500)
+  const noticeStillVisible = await noticeBanner.isVisible().catch(() => false)
+  const noticeStillText = (await noticeBanner.textContent().catch(() => '')) || ''
+  assert('workspace notice: banner stays visible after removal', noticeStillVisible && noticeStillText === noticeText, noticeStillText)
 }
 
 try {

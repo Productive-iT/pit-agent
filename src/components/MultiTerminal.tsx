@@ -247,18 +247,31 @@ export default function MultiTerminal() {
     }
   }, [activeTerminalTab, createTerm, fitTerminal])
 
-  // Workspace notices from main: write them into the matching shell output and keep a panel banner.
+  const clearWorkspaceNotice = useCallback((tabId: string) => {
+    setWorkspaceNotices((prev) => {
+      if (!(tabId in prev)) return prev
+      const next = { ...prev }
+      delete next[tabId]
+      return next
+    })
+  }, [])
+
+  // Workspace notices from main: write them into the matching shell output and keep a panel banner. An empty message clears the banner.
   useEffect(() => {
     const unsubscribe = window.api.onTerminalNotice?.((termId, message) => {
       for (const [tabId, instance] of instancesRef.current) {
         if (instance.termId !== termId || instance.disposed) continue
-        instance.terminal.writeln(`\x1b[33m${message}\x1b[0m`)
-        setWorkspaceNotices((prev) => ({ ...prev, [tabId]: message }))
+        if (message) {
+          instance.terminal.writeln(`\x1b[33m${message}\x1b[0m`)
+          setWorkspaceNotices((prev) => ({ ...prev, [tabId]: message }))
+        } else {
+          clearWorkspaceNotice(tabId)
+        }
         break
       }
     })
     return () => { if (typeof unsubscribe === 'function') unsubscribe() }
-  }, [])
+  }, [clearWorkspaceNotice])
 
   // Cleanup all on unmount
   useEffect(() => {
@@ -286,14 +299,9 @@ export default function MultiTerminal() {
       inst.cleanup()
       instancesRef.current.delete(tabId)
     }
-    setWorkspaceNotices((prev) => {
-      if (!(tabId in prev)) return prev
-      const next = { ...prev }
-      delete next[tabId]
-      return next
-    })
+    clearWorkspaceNotice(tabId)
     removeTerminalTab(tabId)
-  }, [])
+  }, [clearWorkspaceNotice])
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>

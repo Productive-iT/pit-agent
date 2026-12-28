@@ -74,10 +74,16 @@ interface IPtyInstance {
   mounts: Array<{ path: string; mount: string }>
   /** Workspace root that contains startedIn at open time, or null when the shell opened outside all roots. */
   rootPath: string | null
+  /** Name of the workspace root that contains startedIn, when rootPath is set. */
+  rootName: string | null
   /** Last primary workspace root this terminal was told about (or opened with). */
   knownPrimary: string | null
-  /** True once the terminal was told its workspace root was removed. */
-  notifiedRootRemoved: boolean
+  /** Primary root currently named in the terminal's primary-change notice, or null when there is no warning. */
+  primaryWarning: string | null
+  /** Display name for the primary root in the warning, so notices stay short. */
+  primaryWarningName: string | null
+  /** Last workspace notice sent to the renderer; an empty string means the banner is cleared. */
+  lastWorkspaceNotice: string
 }
 
 function normalizedPathKey(value: string): string {
@@ -91,11 +97,20 @@ function pathInsideRoot(target: string, root: string): boolean {
   return child === parent || child.startsWith(`${parent}${path.sep}`)
 }
 
-function workspaceRootPaths(roots: ReadonlyArray<TerminalSandboxRootInput> | null | undefined): string[] {
-  return (roots || [])
-    .map((root) => (typeof root === 'string' ? root : root?.path))
-    .filter((root): root is string => typeof root === 'string' && Boolean(root.trim()))
-    .map((root) => path.resolve(root))
+interface WorkspaceRootEntry {
+  path: string
+  name: string
+}
+
+function workspaceRootEntries(roots: ReadonlyArray<TerminalSandboxRootInput> | null | undefined): WorkspaceRootEntry[] {
+  return (roots || []).flatMap((root) => {
+    const rawPath = typeof root === 'string' ? root : root?.path
+    if (typeof rawPath !== 'string' || !rawPath.trim()) return []
+    const resolved = path.resolve(rawPath)
+    const rawName = typeof root === 'string' ? '' : root?.name
+    const name = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : path.basename(resolved)
+    return [{ path: resolved, name }]
+  })
 }
 
 /** Resolve PTY env from the current setting; disabled keeps the same object reference. */
@@ -122,10 +137,11 @@ export function registerTerminalHandlers(
     }
   }
 
-  /** Tell running terminals when their root is removed or the primary root changes. */
+  /** Tell running terminals when their root is removed or the primary root changes, and clear or refresh the notice once it is resolved. */
   const notifyWorkspaceChanged = () => {
     if (!terminals.size) return
-    const roots = workspaceRootPaths(getWorkspaceRoots())
+    const rootEntries = workspaceRootEntries(getWorkspaceRoots())
+    const roots = rootEntries.map((entry) => entry.path)
     const rawPrimary = getPrimaryRootPath()
     const primary = typeof rawPrimary === 'string' && rawPrimary.trim() ? path.resolve(rawPrimary) : null
     const primaryKey = primary ? normalizedPathKey(primary) : null
@@ -134,20 +150,29 @@ export function registerTerminalHandlers(
       return match ? match.mount : hostPath
     }
     for (const [termId, term] of terminals) {
-      const notices: string[] = []
       const insideRoot = term.rootPath ? roots.some((root) => pathInsideRoot(term.startedIn, root)) : false
-      if (term.rootPath && !insideRoot && !term.notifiedRootRemoved) {
-        notices.push(`Workspace folder removed: ${displayPath(term, term.rootPath)}.`)
-        term.notifiedRootRemoved = true
-      }
-      if (insideRoot) term.notifiedRootRemoved = false
       const previousPrimaryKey = term.knownPrimary ? normalizedPathKey(term.knownPrimary) : null
       if (primary && primaryKey !== previousPrimaryKey) {
-        if (primaryKey !== normalizedPathKey(term.startedIn)) notices.push(`Primary workspace folder changed to ${displayPath(term, primary)}.`)
+        const changed = primaryKey !== normalizedPathKey(term.startedIn)
+        term.primaryWarning = changed ? primary : null
+        const entry = changed ? rootEntries.find((root) => normalizedPathKey(root.path) === primaryKey) : undefined
+        term.primaryWarningName = changed ? entry?.name || primary : null
         term.knownPrimary = primary
       }
-      if (!notices.length) continue
-      send('terminal:notice', termId, `${notices.join(' ')} This terminal is still in ${term.shownIn}. Open a new terminal to use the current workspace.`)
+      const parts: string[] = []
+      if (term.rootPath && !insideRoot) {
+        parts.push(`Workspace folder removed: ${term.rootName || displayPath(term, term.rootPath)}.`)
+      }
+      if (term.primaryWarning) {
+        parts.push(`Primary workspace folder changed to ${term.primaryWarningName || displayPath(term, term.primaryWarning)}.`)
+      }
+      const stillIn = term.rootName || displayPath(term, term.shownIn)
+      const message = parts.length
+        ? `${parts.join(' ')} This terminal is still in ${stillIn}. Open a new terminal to use the current workspace.`
+        : ''
+      if (message === term.lastWorkspaceNotice) continue
+      term.lastWorkspaceNotice = message
+      send('terminal:notice', termId, message)
     }
   }
 
@@ -181,18 +206,21 @@ export function registerTerminalHandlers(
 
       const rawPrimary = getPrimaryRootPath()
       const startedIn = path.resolve(plan.cwd)
-      const containingRoot = workspaceRootPaths(roots)
-        .filter((root) => pathInsideRoot(startedIn, root))
-        .sort((left, right) => right.length - left.length)[0] || null
+      const containingRootEntry = workspaceRootEntries(roots)
+        .filter((root) => pathInsideRoot(startedIn, root.path))
+        .sort((left, right) => right.path.length - left.path.length)[0] || null
       const primary = typeof rawPrimary === 'string' && rawPrimary.trim() ? path.resolve(rawPrimary) : null
       const termInstance: IPtyInstance = {
         pty, buffer: '', containerName: plan.containerName,
         startedIn,
         shownIn: plan.openedIn || startedIn,
         mounts: plan.mounts || [],
-        rootPath: containingRoot,
+        rootPath: containingRootEntry?.path || null,
+        rootName: containingRootEntry?.name || null,
         knownPrimary: primary,
-        notifiedRootRemoved: false,
+        primaryWarning: null,
+        primaryWarningName: null,
+        lastWorkspaceNotice: '',
       }
       terminals.set(termId, termInstance)
 
