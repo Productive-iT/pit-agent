@@ -72,7 +72,7 @@ interface IPtyInstance {
   shownIn: string
   /** Host workspace root to sandbox mount path map for this terminal. */
   mounts: Array<{ path: string; mount: string }>
-  /** Workspace root that contains startedIn at open time, or null when no folder was open. */
+  /** Workspace root that contains startedIn at open time, or null when the shell opened outside all roots. */
   rootPath: string | null
   /** Last primary workspace root this terminal was told about (or opened with). */
   knownPrimary: string | null
@@ -135,10 +135,12 @@ export function registerTerminalHandlers(
     }
     for (const [termId, term] of terminals) {
       const notices: string[] = []
-      if (term.rootPath && !roots.some((root) => pathInsideRoot(term.startedIn, root)) && !term.notifiedRootRemoved) {
+      const insideRoot = term.rootPath ? roots.some((root) => pathInsideRoot(term.startedIn, root)) : false
+      if (term.rootPath && !insideRoot && !term.notifiedRootRemoved) {
         notices.push(`Workspace folder removed: ${displayPath(term, term.rootPath)}.`)
         term.notifiedRootRemoved = true
       }
+      if (insideRoot) term.notifiedRootRemoved = false
       const previousPrimaryKey = term.knownPrimary ? normalizedPathKey(term.knownPrimary) : null
       if (primary && primaryKey !== previousPrimaryKey) {
         if (primaryKey !== normalizedPathKey(term.startedIn)) notices.push(`Primary workspace folder changed to ${displayPath(term, primary)}.`)
@@ -188,7 +190,7 @@ export function registerTerminalHandlers(
         startedIn,
         shownIn: plan.openedIn || startedIn,
         mounts: plan.mounts || [],
-        rootPath: containingRoot || primary,
+        rootPath: containingRoot,
         knownPrimary: primary,
         notifiedRootRemoved: false,
       }

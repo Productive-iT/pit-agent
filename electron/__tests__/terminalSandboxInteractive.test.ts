@@ -753,6 +753,20 @@ describe('terminal workspace notices (#96)', () => {
     expect(sent).toEqual([])
   })
 
+  it('does not send a removed notice when the shell opened outside all workspace roots', async () => {
+    const parent = tempDir('pit-term-notice-outside-')
+    const missing = path.join(parent, 'gone')
+    const roots = [{ path: missing, name: 'gone' }]
+    const sent: Array<unknown[]> = []
+    const win = { isDestroyed: () => false, webContents: { send: (...args: unknown[]) => sent.push(args) } }
+    const terminalApi = registerTerminalHandlers(() => [win as any], () => roots, () => missing)
+    const create = mocks.handlers.get('terminal:create')!
+    await create(null, 'term-outside', missing)
+    sent.length = 0
+    terminalApi.notifyWorkspaceChanged()
+    expect(sent).toEqual([])
+  })
+
   it('shows sandbox mount paths in notices for a Docker terminal', async () => {
     const parent = tempDir('pit-term-notice-docker-')
     const alpha = path.join(parent, 'alpha'); fs.mkdirSync(alpha)
