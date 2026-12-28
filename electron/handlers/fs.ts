@@ -60,12 +60,34 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
+const activeCopyTemps = new Set<string>()
+const copyTempPattern = /^\.pit-copy-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Remove stale cross-drive copy temp entries left in a destination folder by a crashed process. */
+async function cleanupStaleCopyTemps(dir: string): Promise<void> {
+  let entries: string[]
+  try {
+    entries = await fs.promises.readdir(dir)
+  } catch {
+    return
+  }
+  await Promise.all(entries.map(async (name) => {
+    if (!copyTempPattern.test(name)) return
+    const target = path.join(dir, name)
+    if (activeCopyTemps.has(target)) return
+    await fs.promises.rm(target, { recursive: true, force: true }).catch(() => {})
+  }))
+}
+
 /** Copy a file or folder to another drive through a temporary sibling, then rename it into place and delete the source. A failed copy removes only the temporary path. */
 async function copyAcrossDrives(from: string, to: string, isDirectory: boolean): Promise<void> {
+  const dir = path.dirname(to)
+  await cleanupStaleCopyTemps(dir)
   if (isDirectory && await pathExists(to)) {
     throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
   }
-  const temp = path.join(path.dirname(to), `.pit-copy-${randomUUID()}`)
+  const temp = path.join(dir, `.pit-copy-${randomUUID()}`)
+  activeCopyTemps.add(temp)
   try {
     if (isDirectory) await fs.promises.cp(from, temp, { recursive: true, preserveTimestamps: true })
     else await fs.promises.cp(from, temp, { preserveTimestamps: true })
@@ -76,6 +98,8 @@ async function copyAcrossDrives(from: string, to: string, isDirectory: boolean):
   } catch (err) {
     await fs.promises.rm(temp, { recursive: true, force: true }).catch(() => {})
     throw err
+  } finally {
+    activeCopyTemps.delete(temp)
   }
   await fs.promises.rm(from, { recursive: true, force: true })
 }

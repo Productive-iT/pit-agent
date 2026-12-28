@@ -11,6 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -780,6 +781,34 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readdirSync(beta)).toEqual(['destination.txt'])
   })
 
+  it('removes leftover .pit-copy-* entries from the destination folder before a cross-drive move', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'source.txt')
+    const destination = path.join(beta, 'destination.txt')
+    const staleFile = path.join(beta, `.pit-copy-${randomUUID()}`)
+    const staleFolder = path.join(beta, `.pit-copy-${randomUUID()}`)
+    const unrelated = path.join(beta, '.pit-copy-notes')
+    fs.writeFileSync(source, 'payload')
+    fs.writeFileSync(staleFile, 'stale')
+    fs.mkdirSync(staleFolder)
+    fs.writeFileSync(path.join(staleFolder, 'partial.txt'), 'partial')
+    fs.writeFileSync(unrelated, 'keep')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      await expect(rename(null, source, destination)).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(fs.existsSync(staleFile)).toBe(false)
+    expect(fs.existsSync(staleFolder)).toBe(false)
+    expect(fs.readFileSync(unrelated, 'utf-8')).toBe('keep')
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('payload')
+    expect(fs.readdirSync(beta).sort()).toEqual(['.pit-copy-notes', 'destination.txt'])
+  })
+
   it('moves a folder between roots when rename fails with EXDEV', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'folder-a')
@@ -856,7 +885,7 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readdirSync(destination)).toEqual(['keep.txt'])
   })
 
-  it('keeps the source folder and removes a partial destination when the cross-drive copy fails', async () => {
+  it('keeps the source folder and removes the temporary path when the cross-drive copy fails', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'folder-a')
     const destination = path.join(beta, 'folder-b')
@@ -914,6 +943,56 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readFileSync(source, 'utf-8')).toBe('new payload')
     expect(fs.readFileSync(destination, 'utf-8')).toBe('old payload')
     expect(fs.readdirSync(beta)).toEqual(['destination.txt'])
+  })
+
+  it('keeps the source and removes the temporary path when the final cross-drive rename fails', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'source.txt')
+    const destination = path.join(beta, 'destination.txt')
+    fs.writeFileSync(source, 'new payload')
+    fs.writeFileSync(destination, 'old payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    const renameSpy = vi.spyOn(fs.promises, 'rename')
+      .mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+      .mockRejectedValueOnce(new Error('final rename failed'))
+    try {
+      const result = await rename(null, source, destination)
+      expect(result.error).toContain('final rename failed')
+    } finally {
+      renameSpy.mockRestore()
+    }
+    expect(fs.readFileSync(source, 'utf-8')).toBe('new payload')
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('old payload')
+    expect(fs.readdirSync(beta)).toEqual(['destination.txt'])
+  })
+
+  it('rejects a folder move and removes the temporary path when the destination appears during the copy', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'folder-a')
+    const destination = path.join(beta, 'folder-b')
+    fs.mkdirSync(source)
+    fs.writeFileSync(path.join(source, 'top.txt'), 'top')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    const originalCp = fs.promises.cp.bind(fs.promises)
+    const renameSpy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    const cpSpy = vi.spyOn(fs.promises, 'cp').mockImplementationOnce(async (src: any, dest: any, options: any) => {
+      await originalCp(src, dest, options)
+      fs.mkdirSync(destination)
+    })
+    try {
+      const result = await rename(null, source, destination)
+      expect(result.error).toContain('destination already exists')
+    } finally {
+      renameSpy.mockRestore()
+      cpSpy.mockRestore()
+    }
+    expect(fs.readFileSync(path.join(source, 'top.txt'), 'utf-8')).toBe('top')
+    expect(fs.readdirSync(beta)).toEqual(['folder-b'])
+    expect(fs.readdirSync(destination)).toEqual([])
   })
 
   it('moves a symlink between roots when rename fails with EXDEV', async (ctx) => {
