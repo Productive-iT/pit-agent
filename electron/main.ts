@@ -549,7 +549,17 @@ app.whenReady().then(async () => {
   })
   semanticIndexApi = registerSemanticIndexHandlers(getActiveWorkspacePath, getRendererWindows, getActiveWorkspaceRoots)
   registerMentionHandlers(getActiveWorkspacePath, getActiveWorkspaceRoots)
-  registerSettingsHandlers({ onSaved: () => { void semanticIndexApi?.applySettings() } })
+  registerSettingsHandlers({
+    onSaved: (saved) => {
+      void semanticIndexApi?.applySettings()
+      // Keep the main-process active workspace aligned when settings change the workspace path.
+      if (typeof saved?.workspacePath === 'string' && saved.workspacePath.trim()) {
+        void workspaceStore.syncPrimaryFromShared(saved.workspacePath)
+          .then((changed) => { if (changed) broadcastWorkspaceChanged() })
+          .catch(() => {})
+      }
+    },
+  })
   registerConversationHandlers()
   registerWorkspaceStateHandlers(getActiveWorkspacePath, getActiveWorkspaceRoots)
   registerUpdateHandlers(getRendererWindows)
