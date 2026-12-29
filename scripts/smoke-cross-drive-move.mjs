@@ -9,8 +9,11 @@
  * Launches the built Electron app with an isolated profile and two workspace
  * roots on different drives. Moves a 1 GB folder twice (16 x 64 MB files):
  * once cancelled with the banner Cancel button, once completed. It also checks
- * that a move to an existing destination folder name fails cleanly and that a
- * move cancelled while scanning keeps the source and leaves no temp entry.
+ * that a move to an existing destination folder name fails cleanly, that a
+ * move cancelled while scanning keeps the source and leaves no temp entry, and
+ * that replacing an existing destination file asks first and follows both the
+ * Cancel and the Replace answer. The QA replace dialog answer comes from
+ * `VD_AGENT_QA_REPLACE_SEQUENCE` so the native dialog does not block.
  * No network calls leave the machine.
  */
 import fs from 'node:fs'
@@ -93,7 +96,7 @@ try {
   makeBigFolder(doneFrom)
   writeWorkspace(userData, srcRoot, dstRoot)
 
-  const launched = await launchApp(userData)
+  const launched = await launchApp(userData, { VD_AGENT_QA_REPLACE_SEQUENCE: 'cancel,replace' })
   app = launched.app
   const page = launched.page
 
@@ -229,6 +232,39 @@ try {
       && !scanPhases.includes('copying') && !scanPhases.includes('finalizing'),
     `phases=${scanPhases.join(',')}`)
   assert('(e) progress banner clears after scanning cancel', await waitBannerHidden(banner, 10_000))
+
+  // ── (f) Confirm before a cross-drive file move replaces an existing file ───
+  const replaceFromDecline = path.join(srcRoot, 'confirm-decline.txt')
+  const replaceFromAccept = path.join(srcRoot, 'confirm-accept.txt')
+  const replaceTo = path.join(dstRoot, 'replace-target.txt')
+  const DECLINE_OP = 'smoke-cross-drive-replace-decline'
+  const ACCEPT_OP = 'smoke-cross-drive-replace-accept'
+  fs.writeFileSync(replaceFromDecline, 'new payload')
+  fs.writeFileSync(replaceTo, 'old payload')
+  await startMove(page, replaceFromDecline, replaceTo, DECLINE_OP)
+  const declineResult = await waitMove(page, DECLINE_OP, 30_000)
+  assert('(f) declined replace keeps the source and the existing destination and returns cancelled',
+    declineResult?.cancelled === true && declineResult?.error === 'Move cancelled.'
+      && fs.existsSync(replaceFromDecline) && fs.readFileSync(replaceFromDecline, 'utf-8') === 'new payload'
+      && fs.readFileSync(replaceTo, 'utf-8') === 'old payload'
+      && tempEntries(dstRoot).length === 0,
+    `result=${JSON.stringify(declineResult)} temps=${JSON.stringify(tempEntries(dstRoot))}`)
+  assert('(f) progress banner clears after the declined replace', await waitBannerHidden(banner, 10_000))
+  const declinePhases = await movePhases(page, DECLINE_OP)
+  assert('(f) declined replace reported no copying phase',
+    !declinePhases.includes('copying') && declinePhases[declinePhases.length - 1] === 'cancelled',
+    `phases=${declinePhases.join(',')}`)
+
+  fs.writeFileSync(replaceFromAccept, 'new payload')
+  await startMove(page, replaceFromAccept, replaceTo, ACCEPT_OP)
+  const acceptResult = await waitMove(page, ACCEPT_OP, 30_000)
+  assert('(f) accepted replace overwrites the destination, removes the source and leaves no temp entry',
+    acceptResult?.success === true
+      && !fs.existsSync(replaceFromAccept)
+      && fs.existsSync(replaceTo) && fs.readFileSync(replaceTo, 'utf-8') === 'new payload'
+      && tempEntries(dstRoot).length === 0,
+    `result=${JSON.stringify(acceptResult)} temps=${JSON.stringify(tempEntries(dstRoot))}`)
+  assert('(f) progress banner clears after the accepted replace', await waitBannerHidden(banner, 10_000))
 } catch (error) {
   check('smoke run completed without throwing', false, error instanceof Error ? error.message : String(error))
 } finally {

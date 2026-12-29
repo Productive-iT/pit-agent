@@ -71,12 +71,12 @@ export function writeSmokeSettings(userData, workspacePath) {
   }, null, 2))
 }
 
-export async function launchApp(userData) {
+export async function launchApp(userData, extraEnv = {}) {
   const launched = await electron.launch({
     executablePath: electronPath,
     args: ['.', '--vd-qa-dialogs', `--user-data-dir=${userData}`],
     cwd: projectRoot,
-    env,
+    env: { ...env, ...extraEnv },
   })
   const page = await launched.firstWindow()
   await page.waitForLoadState('domcontentloaded')

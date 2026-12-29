@@ -63,6 +63,9 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
+const qaReplaceDialogQueue = process.env.VD_AGENT_QA_DIALOGS === '1'
+  ? (process.env.VD_AGENT_QA_REPLACE_SEQUENCE || '').split(',').map((choice) => choice.trim())
+  : []
 const activeCopyTemps = new Set<string>()
 type RenameOperation = { controller: AbortController; cancellable: boolean }
 const renameOperations = new Map<string, RenameOperation>()
@@ -325,13 +328,8 @@ async function renamePath(from: string, to: string, ctx: CopyContext): Promise<v
     if (err?.code !== 'EXDEV') throw err
     const stat = await fs.promises.lstat(from)
     if (!stat.isDirectory() && !stat.isSymbolicLink()) {
-      let destinationIsFile = false
-      try {
-        destinationIsFile = (await fs.promises.lstat(to)).isFile()
-      } catch {
-        destinationIsFile = false
-      }
-      if (destinationIsFile && ctx.confirmReplace) {
+      const existingDestination = await fs.promises.lstat(to).catch(() => null)
+      if (existingDestination?.isFile() && ctx.confirmReplace) {
         throwIfMoveCancelled(ctx.signal)
         if (!(await ctx.confirmReplace(to))) throw cancelledMoveError()
       }
@@ -549,13 +547,10 @@ export function registerFsHandlers(
       progress.from = from
       progress.to = to
       const confirmReplace = async (destination: string): Promise<boolean> => {
-        const senderWindow = event?.sender && typeof BrowserWindow.fromWebContents === 'function'
-          ? BrowserWindow.fromWebContents(event.sender)
-          : null
-        const parent = senderWindow && !senderWindow.isDestroyed() ? senderWindow : (() => {
-          const win = getMainWindow()
-          return win && !win.isDestroyed() ? win : null
-        })()
+        const qaChoice = qaReplaceDialogQueue.shift()
+        if (qaChoice) return qaChoice === 'replace'
+        const senderWindow = event?.sender ? BrowserWindow.fromWebContents?.(event.sender) : null
+        const parent = [senderWindow, getMainWindow()].find((win) => win && !win.isDestroyed()) || null
         const options = {
           type: 'warning' as const,
           title: 'Replace file?',
