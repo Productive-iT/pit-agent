@@ -1076,6 +1076,36 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readdirSync(destination)).toEqual(['keep.txt'])
   })
 
+  it('reports an error and leaves no .pit-copy temp entry when the destination folder name already exists across drives', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'existing-name')
+    const destination = path.join(beta, 'existing-name')
+    fs.mkdirSync(source)
+    fs.writeFileSync(path.join(source, 'from-source.txt'), 'source')
+    fs.mkdirSync(destination)
+    fs.writeFileSync(path.join(destination, 'keep.txt'), 'keep')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    const events: any[] = []
+    const event = { sender: { send: (channel: string, payload: any) => { if (channel === 'fs:renameProgress') events.push(payload) } } }
+
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    let result: any
+    try {
+      result = await rename(event, source, destination, 'move-existing-folder')
+    } finally {
+      spy.mockRestore()
+    }
+    expect(result.success).toBeUndefined()
+    expect(result.error).toContain('destination already exists')
+    expect(events[events.length - 1]).toMatchObject({ operationId: 'move-existing-folder', phase: 'error' })
+    expect(fs.readdirSync(source)).toEqual(['from-source.txt'])
+    expect(fs.readFileSync(path.join(source, 'from-source.txt'), 'utf-8')).toBe('source')
+    expect(fs.readdirSync(destination)).toEqual(['keep.txt'])
+    expect(fs.readFileSync(path.join(destination, 'keep.txt'), 'utf-8')).toBe('keep')
+    expect(fs.readdirSync(beta).filter((name) => name.startsWith('.pit-copy-'))).toEqual([])
+  })
+
   it('keeps the source folder and removes the temporary path when the cross-drive copy fails', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'folder-a')
