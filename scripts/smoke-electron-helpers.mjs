@@ -36,7 +36,10 @@ export async function removeDir(dir) {
       return false
     }
   }, 10_000)
-  if (!removed) console.log(`WARN  could not remove temp folder: ${dir}`)
+  if (!removed) {
+    console.log(`WARN  could not remove temp folder: ${dir}`)
+    process.exitCode = 1
+  }
 }
 
 export function freeBytes(dir) {
@@ -153,7 +156,7 @@ export const bannerRow = (banner, name) => banner.locator('.vd-move-progress-row
 export const cancelButton = (row) => row.getByRole('button', { name: 'Cancel', exact: true })
 export const bannerSeen = (page) => page.evaluate(() => window.__bannerSeen)
 export const waitBannerHidden = (banner, timeoutMs = 10_000) =>
-  waitFor(async () => (await banner.count()) === 0, timeoutMs).then((hidden) => hidden === true)
+  waitFor(async () => !(await banner.isVisible()), timeoutMs).then((hidden) => hidden === true)
 
 export const startMove = (page, from, to, op) => page.evaluate(({ from, to, op }) => {
   window.__movePromises[op] = window.api.rename(from, to, op)

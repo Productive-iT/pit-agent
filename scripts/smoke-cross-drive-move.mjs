@@ -8,7 +8,8 @@
  * Needs Windows and two drives with at least 4 GB free each.
  * Launches the built Electron app with an isolated profile and two workspace
  * roots on different drives. Moves a 1 GB folder twice (16 x 64 MB files):
- * once cancelled with the banner Cancel button, once completed.
+ * once cancelled with the banner Cancel button, once completed. It also checks
+ * that a move to an existing destination folder name fails cleanly.
  * No network calls leave the machine.
  */
 import fs from 'node:fs'
