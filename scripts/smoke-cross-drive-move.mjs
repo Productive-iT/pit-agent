@@ -67,64 +67,10 @@ if (!srcDrive || !dstDrive) {
   process.exit(1)
 }
 
-const profileBase = fs.mkdtempSync(path.join(os.tmpdir(), 'pit-cross-drive-profile-'))
-const userData = path.join(profileBase, 'user-data')
-const srcRoot = fs.mkdtempSync(path.join(srcDrive, 'pit-move-smoke-src-'))
-const dstRoot = fs.mkdtempSync(path.join(dstDrive, 'pit-move-smoke-dst-'))
-const cancelFrom = path.join(srcRoot, CANCEL_NAME)
-const cancelTo = path.join(dstRoot, CANCEL_NAME)
-const doneFrom = path.join(srcRoot, DONE_NAME)
-const doneTo = path.join(dstRoot, DONE_NAME)
-const workspaceFile = path.join(userData, 'workspace.json')
-fs.mkdirSync(userData, { recursive: true })
-
-function makeBigFolder(dir) {
-  fs.mkdirSync(dir, { recursive: true })
-  const chunk = Buffer.alloc(FILE_BYTES, 0x5a)
-  for (let index = 0; index < FILE_COUNT; index++) {
-    fs.writeFileSync(path.join(dir, `part-${String(index).padStart(2, '0')}.bin`), chunk)
-  }
-}
-
-const tempEntries = (dir) => {
-  try {
-    return fs.readdirSync(dir).filter((name) => name.startsWith('.pit-copy-'))
-  } catch {
-    return []
-  }
-}
-const folderBytes = (dir) => fs.readdirSync(dir).reduce((sum, name) => sum + fs.statSync(path.join(dir, name)).size, 0)
-
-function writeWorkspace() {
-  fs.writeFileSync(workspaceFile, JSON.stringify({
-    schemaVersion: 1,
-    workspace: {
-      id: 'ws-smoke-cross-drive-move',
-      primaryRootId: 'root-1',
-      roots: [
-        { id: 'root-1', path: srcRoot, name: path.basename(srcRoot) },
-        { id: 'root-2', path: dstRoot, name: path.basename(dstRoot) },
-      ],
-    },
-  }, null, 2))
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
-    providers: [{
-      id: 'ollama',
-      name: 'Ollama (Local)',
-      apiKey: 'ollama',
-      baseUrl: 'http://127.0.0.1:9/v1',
-      model: 'mock-model',
-      freeTier: true,
-    }],
-    activeProvider: 'ollama',
-    workspacePath: srcRoot,
-    teamMode: 'off',
-    memoryEnabled: false,
-    autoVerifyFix: false,
-    workspaceRulesEnabled: false,
-    modelCompareEnabled: false,
-  }, null, 2))
-}
+let profileBase = null
+let srcRoot = null
+let dstRoot = null
+let app = null
 
 const electronPath = createRequire(import.meta.url)('electron')
 const env = Object.fromEntries(
@@ -134,9 +80,7 @@ const env = Object.fromEntries(
 )
 Object.assign(env, { VD_AGENT_DISABLE_ENV_IMPORT: '1', VD_AGENT_QA_DIALOGS: '1' })
 
-let app = null
-
-async function launchApp() {
+async function launchApp(userData) {
   const launched = await electron.launch({
     executablePath: electronPath,
     args: ['.', '--vd-qa-dialogs', `--user-data-dir=${userData}`],
@@ -166,10 +110,8 @@ async function stopApp(target) {
     target.evaluate(({ app: electronApp }) => { electronApp.exit(0) }).catch(() => {}),
     sleep(2000),
   ])
-  if (process.platform === 'win32' && pid) {
+  if (pid) {
     try { execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' }) } catch { /* already gone */ }
-  } else if (pid) {
-    try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ }
   }
   await sleep(600)
 }
@@ -184,13 +126,75 @@ async function waitFor(label, predicate, timeoutMs = 15_000, intervalMs = 100) {
   return last
 }
 
+const startMove = (page, from, to, op) => page.evaluate(({ from, to, op }) => {
+  window.__movePromises[op] = window.api.rename(from, to, op)
+}, { from, to, op })
+const waitMove = (page, op, timeoutMs) => page.evaluate(({ op, timeoutMs }) => new Promise((resolve) => {
+  const timer = setTimeout(() => resolve({ timeout: true }), timeoutMs)
+  window.__movePromises[op].then(
+    (result) => { clearTimeout(timer); resolve(result) },
+    (error) => { clearTimeout(timer); resolve({ error: String(error) }) },
+  )
+}), { op, timeoutMs })
+
+function writeWorkspace(userData, srcRootPath, dstRootPath) {
+  fs.writeFileSync(path.join(userData, 'workspace.json'), JSON.stringify({
+    schemaVersion: 1,
+    workspace: {
+      id: 'ws-smoke-cross-drive-move',
+      primaryRootId: 'root-1',
+      roots: [
+        { id: 'root-1', path: srcRootPath, name: path.basename(srcRootPath) },
+        { id: 'root-2', path: dstRootPath, name: path.basename(dstRootPath) },
+      ],
+    },
+  }, null, 2))
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
+    providers: [{
+      id: 'ollama',
+      name: 'Ollama (Local)',
+      apiKey: 'ollama',
+      baseUrl: 'http://127.0.0.1:9/v1',
+      model: 'mock-model',
+      freeTier: true,
+    }],
+    activeProvider: 'ollama',
+    workspacePath: srcRootPath,
+    teamMode: 'off',
+    memoryEnabled: false,
+    autoVerifyFix: false,
+    workspaceRulesEnabled: false,
+    modelCompareEnabled: false,
+  }, null, 2))
+}
+
+function makeBigFolder(dir) {
+  fs.mkdirSync(dir, { recursive: true })
+  const chunk = Buffer.alloc(FILE_BYTES, 0x5a)
+  for (let index = 0; index < FILE_COUNT; index++) {
+    fs.writeFileSync(path.join(dir, `part-${String(index).padStart(2, '0')}.bin`), chunk)
+  }
+}
+
+const tempEntries = (dir) => fs.readdirSync(dir).filter((name) => name.startsWith('.pit-copy-'))
+const folderBytes = (dir) => fs.readdirSync(dir).reduce((sum, name) => sum + fs.statSync(path.join(dir, name)).size, 0)
+
 try {
   console.log(`Source drive: ${srcDrive}  Destination drive: ${dstDrive}`)
+  profileBase = fs.mkdtempSync(path.join(os.tmpdir(), 'pit-cross-drive-profile-'))
+  const userData = path.join(profileBase, 'user-data')
+  srcRoot = fs.mkdtempSync(path.join(srcDrive, 'pit-move-smoke-src-'))
+  dstRoot = fs.mkdtempSync(path.join(dstDrive, 'pit-move-smoke-dst-'))
+  fs.mkdirSync(userData, { recursive: true })
+  const cancelFrom = path.join(srcRoot, CANCEL_NAME)
+  const cancelTo = path.join(dstRoot, CANCEL_NAME)
+  const doneFrom = path.join(srcRoot, DONE_NAME)
+  const doneTo = path.join(dstRoot, DONE_NAME)
   makeBigFolder(cancelFrom)
   makeBigFolder(doneFrom)
-  writeWorkspace()
+  writeWorkspace(userData, srcRoot, dstRoot)
 
-  const launched = await launchApp()
+  const launched = await launchApp(userData)
   app = launched.app
   const page = launched.page
 
@@ -204,28 +208,28 @@ try {
     Array.isArray(roots) && path.parse(roots[0].path).root.toLowerCase() !== path.parse(roots[1].path).root.toLowerCase(),
     `roots=${(roots || []).map((r) => r.path).join(', ')}`)
 
-  // Record banner labels and Cancel visibility while moves run.
+  // Record banner labels and which rows show a Cancel button while moves run.
   await page.evaluate(() => {
-    window.__bannerSeen = { labels: [], cancelSeen: false }
+    window.__bannerSeen = { labels: [], cancelFor: [] }
     window.__moveEvents = []
     window.__movePromises = {}
-    window.__moveUnsub = window.api.onRenameProgress((progress) => {
+    window.api.onRenameProgress((progress) => {
       window.__moveEvents.push(JSON.parse(JSON.stringify(progress)))
     })
     window.__bannerTimer = setInterval(() => {
-      for (const el of document.querySelectorAll('.vd-move-progress-label')) {
-        const text = el.textContent || ''
-        if (text && !window.__bannerSeen.labels.includes(text)) window.__bannerSeen.labels.push(text)
+      for (const row of document.querySelectorAll('.vd-move-progress-row')) {
+        const label = row.querySelector('.vd-move-progress-label')?.textContent || ''
+        if (label && !window.__bannerSeen.labels.includes(label)) window.__bannerSeen.labels.push(label)
+        if (!row.querySelector('button')) continue
+        const name = label.replace(/^Moving /, '').split(':')[0]
+        if (name && !window.__bannerSeen.cancelFor.includes(name)) window.__bannerSeen.cancelFor.push(name)
       }
-      if (document.querySelector('.vd-move-progress button')) window.__bannerSeen.cancelSeen = true
     }, 25)
   })
   const banner = page.locator('.vd-move-progress')
 
   // ── (b) Cancel a move from the progress banner ─────────────────────────────
-  await page.evaluate(({ from, to, op }) => {
-    window.__movePromises[op] = window.api.rename(from, to, op)
-  }, { from: cancelFrom, to: cancelTo, op: CANCEL_OP })
+  await startMove(page, cancelFrom, cancelTo, CANCEL_OP)
   const cancelRow = banner.locator('.vd-move-progress-row', { hasText: `Moving ${CANCEL_NAME}:` })
   await cancelRow.waitFor({ state: 'visible', timeout: 20_000 })
   const cancelLabel = ((await cancelRow.locator('.vd-move-progress-label').textContent()) || '').trim()
@@ -234,18 +238,15 @@ try {
     cancelLabel.startsWith(`Moving ${CANCEL_NAME}: `) && await cancelButton.isVisible(),
     `label=${JSON.stringify(cancelLabel)}`)
   await cancelButton.click()
-  const cancelResult = await page.evaluate(async (op) => {
-    const timer = new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 30_000))
-    return Promise.race([window.__movePromises[op], timer])
-  }, CANCEL_OP)
+  const cancelResult = await waitMove(page, CANCEL_OP, 30_000)
   assert('(b) Cancel returns the cancelled result',
     cancelResult?.cancelled === true && cancelResult?.error === 'Move cancelled.',
     `result=${JSON.stringify(cancelResult)}`)
   const bannerHidden = await waitFor('banner clears after cancel', async () => (await banner.count()) === 0, 10_000)
   assert('(b) progress banner clears after Cancel', bannerHidden === true)
   assert('(b) cancelled move keeps the source folder and all its files',
-    fs.existsSync(cancelFrom) && fs.readdirSync(cancelFrom).length === FILE_COUNT,
-    `exists=${fs.existsSync(cancelFrom)} files=${fs.existsSync(cancelFrom) ? fs.readdirSync(cancelFrom).length : 0}`)
+    fs.readdirSync(cancelFrom).length === FILE_COUNT,
+    `files=${fs.readdirSync(cancelFrom).length}`)
   assert('(b) cancelled move leaves no destination folder', !fs.existsSync(cancelTo))
   assert('(b) cancelled move leaves no .pit-copy temp entry in the destination root',
     tempEntries(dstRoot).length === 0, `temps=${JSON.stringify(tempEntries(dstRoot))}`)
@@ -255,19 +256,14 @@ try {
     `phases=${cancelPhases.join(',')}`)
 
   // ── (c) Complete a move with the banner and Cancel button shown ────────────
-  await page.evaluate(({ from, to, op }) => {
-    window.__movePromises[op] = window.api.rename(from, to, op)
-  }, { from: doneFrom, to: doneTo, op: DONE_OP })
+  await startMove(page, doneFrom, doneTo, DONE_OP)
   const doneRow = banner.locator('.vd-move-progress-row', { hasText: `Moving ${DONE_NAME}:` })
   await doneRow.waitFor({ state: 'visible', timeout: 20_000 })
   const doneLabel = ((await doneRow.locator('.vd-move-progress-label').textContent()) || '').trim()
   assert('(c) progress banner shows the moving folder and a visible Cancel button while copying',
     doneLabel.startsWith(`Moving ${DONE_NAME}: `) && await doneRow.getByRole('button', { name: 'Cancel', exact: true }).isVisible(),
     `label=${JSON.stringify(doneLabel)}`)
-  const doneResult = await page.evaluate(async (op) => {
-    const timer = new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 180_000))
-    return Promise.race([window.__movePromises[op], timer])
-  }, DONE_OP)
+  const doneResult = await waitMove(page, DONE_OP, 180_000)
   assert('(c) move completes with success', doneResult?.success === true, `result=${JSON.stringify(doneResult)}`)
   const doneBannerHidden = await waitFor('banner clears after done', async () => (await banner.count()) === 0, 15_000)
   assert('(c) progress banner clears after the move completes', doneBannerHidden === true)
@@ -279,20 +275,24 @@ try {
     tempEntries(dstRoot).length === 0, `temps=${JSON.stringify(tempEntries(dstRoot))}`)
   const seen = await page.evaluate(() => window.__bannerSeen)
   const doneLabels = seen.labels.filter((text) => text.startsWith(`Moving ${DONE_NAME}: `))
+  const percentPattern = new RegExp(`^\\d+% \\(\\d+\\/${FILE_COUNT} files\\)$`)
   assert('(c) banner showed percent and file counts during the copy',
-    doneLabels.some((text) => /^\d+% \(\d+\/16 files\)$/.test(text.replace(`Moving ${DONE_NAME}: `, ''))),
+    doneLabels.some((text) => percentPattern.test(text.replace(`Moving ${DONE_NAME}: `, ''))),
     `labels=${JSON.stringify(doneLabels)}`)
-  assert('(c) banner showed Cancel while the copy ran', seen.cancelSeen === true)
-  const donePhases = await page.evaluate((op) => window.__moveEvents.filter((e) => e.operationId === op).map((e) => e.phase), DONE_OP)
-  assert('(c) move progress reported copying with bytes and ended with done',
-    donePhases.includes('copying') && donePhases[donePhases.length - 1] === 'done',
-    `phases=${[...new Set(donePhases)].join(',')}`)
+  assert('(c) banner showed Cancel for each moving folder',
+    seen.cancelFor.includes(CANCEL_NAME) && seen.cancelFor.includes(DONE_NAME),
+    `cancelFor=${JSON.stringify(seen.cancelFor)}`)
+  const doneEvents = await page.evaluate((op) => window.__moveEvents.filter((e) => e.operationId === op), DONE_OP)
+  assert('(c) move progress reported copied bytes and ended with done',
+    doneEvents.some((e) => e.phase === 'copying' && e.bytesCopied > 0 && e.totalBytes === TOTAL_BYTES)
+      && doneEvents[doneEvents.length - 1]?.phase === 'done',
+    `phases=${[...new Set(doneEvents.map((e) => e.phase))].join(',')}`)
 } catch (error) {
   check('smoke run completed without throwing', false, error instanceof Error ? error.message : String(error))
 } finally {
   await stopApp(app)
   for (const dir of [srcRoot, dstRoot, profileBase]) {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 }
 
