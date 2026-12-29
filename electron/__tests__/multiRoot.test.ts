@@ -1416,7 +1416,7 @@ describe('cross-root move and git guards (#92)', () => {
     }
     const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
     try {
-      await expect(rename(event, source, destination, 'move-cancel-late')).resolves.toMatchObject({ error: 'Move cancelled.', cancelled: true })
+      await expect(rename(event, source, destination, 'move-cancel-late')).resolves.toEqual({ error: 'Move cancelled.', cancelled: true })
       expect(cancelRequest).not.toBeNull()
       expect(triggeredAt).toBeGreaterThanOrEqual(payload.length * 0.99)
       await expect(cancelRequest).resolves.toEqual({ success: true })
