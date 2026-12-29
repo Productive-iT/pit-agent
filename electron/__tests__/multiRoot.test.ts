@@ -1345,6 +1345,92 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readdirSync(beta)).toEqual([])
   })
 
+  it('cancels a cross-drive folder move during scanning and keeps the source', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'folder-cancel-scan')
+    const destination = path.join(beta, 'folder-cancel-scan-moved')
+    fs.mkdirSync(path.join(source, 'nested'), { recursive: true })
+    fs.writeFileSync(path.join(source, 'file.txt'), 'payload')
+    fs.writeFileSync(path.join(source, 'nested', 'more.txt'), 'more')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    const cancel = mocks.handlers.get('fs:cancelRename')!
+    const events: any[] = []
+    let cancelRequest: Promise<any> | null = null
+    const event = {
+      sender: {
+        send: (channel: string, progress: any) => {
+          if (channel !== 'fs:renameProgress') return
+          events.push(progress)
+          if (!cancelRequest && progress.operationId === 'move-cancel-scan' && progress.phase === 'scanning') {
+            cancelRequest = cancel(null, 'move-cancel-scan')
+          }
+        },
+      },
+    }
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      await expect(rename(event, source, destination, 'move-cancel-scan'))
+        .resolves.toEqual({ error: 'Move cancelled.', cancelled: true })
+      expect(cancelRequest).not.toBeNull()
+      await expect(cancelRequest).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(events[0].phase).toBe('scanning')
+    expect(events[events.length - 1].phase).toBe('cancelled')
+    expect(events.some((item) => item.phase === 'copying' || item.phase === 'finalizing' || item.phase === 'deleting-source')).toBe(false)
+    expect(fs.existsSync(source)).toBe(true)
+    expect(fs.readdirSync(source).sort()).toEqual(['file.txt', 'nested'])
+    expect(fs.readFileSync(path.join(source, 'file.txt'), 'utf-8')).toBe('payload')
+    expect(fs.readFileSync(path.join(source, 'nested', 'more.txt'), 'utf-8')).toBe('more')
+    expect(fs.existsSync(destination)).toBe(false)
+    expect(fs.readdirSync(beta)).toEqual([])
+  })
+
+  it('cancels a cross-drive move near 99% before it reaches finalizing', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'folder-cancel-late')
+    const destination = path.join(beta, 'folder-cancel-late-moved')
+    const payload = Buffer.alloc(1024 * 1024, 4)
+    fs.mkdirSync(source)
+    fs.writeFileSync(path.join(source, 'large.bin'), payload)
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    const cancel = mocks.handlers.get('fs:cancelRename')!
+    const events: any[] = []
+    let cancelRequest: Promise<any> | null = null
+    let triggeredAt = 0
+    const event = {
+      sender: {
+        send: (channel: string, progress: any) => {
+          if (channel !== 'fs:renameProgress') return
+          events.push(progress)
+          if (!cancelRequest && progress.operationId === 'move-cancel-late' && progress.phase === 'copying'
+            && progress.totalBytes > 0 && progress.bytesCopied * 100 >= progress.totalBytes * 99) {
+            triggeredAt = progress.bytesCopied
+            cancelRequest = cancel(null, 'move-cancel-late')
+          }
+        },
+      },
+    }
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    try {
+      await expect(rename(event, source, destination, 'move-cancel-late')).resolves.toMatchObject({ error: 'Move cancelled.', cancelled: true })
+      expect(cancelRequest).not.toBeNull()
+      expect(triggeredAt).toBeGreaterThanOrEqual(payload.length * 0.99)
+      await expect(cancelRequest).resolves.toEqual({ success: true })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(events[events.length - 1].phase).toBe('cancelled')
+    expect(events.some((item) => item.phase === 'finalizing' || item.phase === 'deleting-source')).toBe(false)
+    expect(fs.existsSync(source)).toBe(true)
+    expect(fs.readFileSync(path.join(source, 'large.bin')).equals(payload)).toBe(true)
+    expect(fs.existsSync(destination)).toBe(false)
+    expect(fs.readdirSync(beta)).toEqual([])
+  })
+
   it('rejects cancel once the move is finalizing or deleting the source', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'folder-commit')
@@ -1375,9 +1461,13 @@ describe('cross-root move and git guards (#92)', () => {
     }
     expect(cancelRequests).toHaveLength(2)
     await expect(Promise.all(cancelRequests)).resolves.toEqual([{ success: false }, { success: false }])
+    expect(events.some((item) => item.phase === 'finalizing')).toBe(true)
+    expect(events.some((item) => item.phase === 'deleting-source')).toBe(true)
     expect(events[events.length - 1].phase).toBe('done')
     expect(fs.existsSync(source)).toBe(false)
+    expect(fs.readdirSync(destination)).toEqual(['payload.txt'])
     expect(fs.readFileSync(path.join(destination, 'payload.txt'), 'utf-8')).toBe('payload')
+    expect(fs.readdirSync(beta)).toEqual(['folder-commit-moved'])
   })
 
   it('runs git handlers for a root-2 repository and rejects paths outside all roots', async () => {
