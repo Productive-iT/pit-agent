@@ -9,7 +9,8 @@
  * Launches the built Electron app with an isolated profile and two workspace
  * roots on different drives. Moves a 1 GB folder twice (16 x 64 MB files):
  * once cancelled with the banner Cancel button, once completed. It also checks
- * that a move to an existing destination folder name fails cleanly.
+ * that a move to an existing destination folder name fails cleanly and that a
+ * move cancelled while scanning keeps the source and leaves no temp entry.
  * No network calls leave the machine.
  */
 import fs from 'node:fs'
@@ -25,6 +26,9 @@ const CANCEL_NAME = 'big-move-cancelled'
 const DONE_NAME = 'big-move-done'
 const CANCEL_OP = 'smoke-cross-drive-cancel'
 const DONE_OP = 'smoke-cross-drive-done'
+const SCAN_CANCEL_NAME = 'scan-cancel'
+const SCAN_CANCEL_OP = 'smoke-cross-drive-scan-cancel'
+const SCAN_FILE_COUNT = 6000
 
 const results = []
 function check(name, ok, detail = '') {
@@ -186,6 +190,42 @@ try {
     await waitBannerHidden(banner, 10_000) && existsPhases[existsPhases.length - 1] === 'error'
       && tempEntries(dstRoot).length === 0,
     `phases=${existsPhases.join(',')} temps=${JSON.stringify(tempEntries(dstRoot))}`)
+
+  // ── (e) Cancel a move during scanning ──────────────────────────────────────
+  const scanFrom = path.join(srcRoot, SCAN_CANCEL_NAME)
+  const scanTo = path.join(dstRoot, SCAN_CANCEL_NAME)
+  fs.mkdirSync(scanFrom)
+  for (let index = 0; index < SCAN_FILE_COUNT; index++) {
+    fs.writeFileSync(path.join(scanFrom, `file-${String(index).padStart(4, '0')}.txt`), 'x')
+  }
+  await page.evaluate((op) => {
+    window.__scanCancel = { requested: false, accepted: null }
+    window.api.onRenameProgress((progress) => {
+      if (window.__scanCancel.requested || progress.operationId !== op || progress.phase !== 'scanning') return
+      window.__scanCancel.requested = true
+      window.api.cancelRename(op).then((result) => { window.__scanCancel.accepted = result })
+    })
+  }, SCAN_CANCEL_OP)
+  await startMove(page, scanFrom, scanTo, SCAN_CANCEL_OP)
+  const scanResult = await waitMove(page, SCAN_CANCEL_OP, 30_000)
+  const scanCancel = await waitFor(async () => {
+    const state = await page.evaluate(() => window.__scanCancel)
+    return state?.requested && state.accepted ? state : null
+  }, 5000)
+  assert('(e) Cancel during scanning returns the cancelled result',
+    scanResult?.cancelled === true && scanResult?.error === 'Move cancelled.'
+      && scanCancel?.requested === true && scanCancel?.accepted?.success === true,
+    `result=${JSON.stringify(scanResult)} cancel=${JSON.stringify(scanCancel)}`)
+  assert('(e) scanning cancel keeps the source folder and leaves no destination folder or .pit-copy temp entry',
+    fs.existsSync(scanFrom) && fs.readdirSync(scanFrom).length === SCAN_FILE_COUNT
+      && !fs.existsSync(scanTo) && tempEntries(dstRoot).length === 0,
+    `source=${fs.existsSync(scanFrom) ? fs.readdirSync(scanFrom).length : 0}/${SCAN_FILE_COUNT} temps=${JSON.stringify(tempEntries(dstRoot))}`)
+  const scanPhases = await movePhases(page, SCAN_CANCEL_OP)
+  assert('(e) scanning cancel ended before copying',
+    scanPhases.includes('scanning') && scanPhases[scanPhases.length - 1] === 'cancelled'
+      && !scanPhases.includes('copying') && !scanPhases.includes('finalizing'),
+    `phases=${scanPhases.join(',')}`)
+  assert('(e) progress banner clears after scanning cancel', await waitBannerHidden(banner, 10_000))
 } catch (error) {
   check('smoke run completed without throwing', false, error instanceof Error ? error.message : String(error))
 } finally {
