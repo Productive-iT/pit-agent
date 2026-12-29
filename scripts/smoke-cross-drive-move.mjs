@@ -9,7 +9,7 @@
  * Launches the built Electron app with an isolated profile and two workspace
  * roots on different drives. Moves a 1 GB folder twice (16 x 64 MB files):
  * once cancelled with the banner Cancel button, once completed. It also checks
- * that a move to an existing destination folder name fails cleanly, that a
+ * that a declined replace of an existing destination folder keeps both folders, that a
  * move cancelled while scanning keeps the source and leaves no temp entry, and
  * that replacing an existing destination file asks first and follows both the
  * Cancel and the Replace answer. The QA replace dialog answer comes from
@@ -96,7 +96,7 @@ try {
   makeBigFolder(doneFrom)
   writeWorkspace(userData, srcRoot, dstRoot)
 
-  const launched = await launchApp(userData, { VD_AGENT_QA_REPLACE_SEQUENCE: 'cancel,replace' })
+  const launched = await launchApp(userData, { VD_AGENT_QA_REPLACE_SEQUENCE: 'cancel,cancel,replace' })
   app = launched.app
   const page = launched.page
 
@@ -171,7 +171,7 @@ try {
       && doneEvents[doneEvents.length - 1]?.phase === 'done',
     `phases=${[...new Set(doneEvents.map((e) => e.phase))].join(',')}`)
 
-  // ── (d) Move a folder to a destination name that already exists ────────────
+  // ── (d) Decline replacing an existing destination folder across drives ────
   const existsFrom = path.join(srcRoot, 'move-dest-exists')
   const existsTo = path.join(dstRoot, 'move-dest-exists')
   fs.mkdirSync(existsFrom)
@@ -180,17 +180,16 @@ try {
   fs.writeFileSync(path.join(existsTo, 'keep.txt'), 'keep')
   await startMove(page, existsFrom, existsTo, 'smoke-cross-drive-exists')
   const existsResult = await waitMove(page, 'smoke-cross-drive-exists', 30_000)
-  assert('(d) move to an existing destination name fails cleanly and keeps both folders',
-    typeof existsResult?.error === 'string' && existsResult.error.includes('destination already exists')
-      && existsResult?.success !== true
+  assert('(d) declined folder replace returns cancelled and keeps both folders',
+    existsResult?.cancelled === true && existsResult?.error === 'Move cancelled.'
       && fs.readdirSync(existsFrom).join(',') === 'from-source.txt'
       && fs.readFileSync(path.join(existsFrom, 'from-source.txt'), 'utf-8') === 'source'
       && fs.readdirSync(existsTo).join(',') === 'keep.txt'
       && fs.readFileSync(path.join(existsTo, 'keep.txt'), 'utf-8') === 'keep',
     `result=${JSON.stringify(existsResult)}`)
   const existsPhases = await movePhases(page, 'smoke-cross-drive-exists')
-  assert('(d) failed move reports error, clears the banner and leaves no .pit-copy temp entry',
-    await waitBannerHidden(banner, 10_000) && existsPhases[existsPhases.length - 1] === 'error'
+  assert('(d) declined folder replace clears the banner and leaves no .pit-copy temp entry',
+    await waitBannerHidden(banner, 10_000) && existsPhases[existsPhases.length - 1] === 'cancelled'
       && tempEntries(dstRoot).length === 0,
     `phases=${existsPhases.join(',')} temps=${JSON.stringify(tempEntries(dstRoot))}`)
 

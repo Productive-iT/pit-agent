@@ -808,6 +808,48 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readdirSync(beta)).toEqual(['destination.txt'])
   })
 
+  it('asks before a same-drive file move replaces an existing file and replaces it when accepted', async () => {
+    const { alpha, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'source.txt')
+    const destination = path.join(alpha, 'destination.txt')
+    fs.writeFileSync(source, 'new payload')
+    fs.writeFileSync(destination, 'old payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    mocks.showMessageBox.mockResolvedValueOnce({ response: 0 })
+
+    await expect(rename(null, source, destination)).resolves.toEqual({ success: true })
+
+    expect(mocks.showMessageBox).toHaveBeenCalledTimes(1)
+    const call = mocks.showMessageBox.mock.calls[0]
+    const options = call[call.length - 1]
+    expect(options.title).toBe('Replace file?')
+    expect(options.buttons).toEqual(['Replace', 'Cancel'])
+    expect(options.cancelId).toBe(1)
+    expect(options.message).toContain('destination.txt')
+    expect(fs.existsSync(source)).toBe(false)
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('new payload')
+    expect(fs.readdirSync(alpha).sort()).toEqual(['destination.txt'])
+  })
+
+  it('keeps both files when a same-drive file move replace is declined', async () => {
+    const { alpha, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'source.txt')
+    const destination = path.join(alpha, 'destination.txt')
+    fs.writeFileSync(source, 'new payload')
+    fs.writeFileSync(destination, 'old payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    mocks.showMessageBox.mockResolvedValueOnce({ response: 1 })
+
+    await expect(rename(null, source, destination)).resolves.toEqual({ error: 'Move cancelled.', cancelled: true })
+
+    expect(mocks.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(fs.readFileSync(source, 'utf-8')).toBe('new payload')
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('old payload')
+    expect(fs.readdirSync(alpha).sort()).toEqual(['destination.txt', 'source.txt'])
+  })
+
   it('keeps both files when the replace confirmation across drives is declined', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'source.txt')
@@ -829,6 +871,37 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readFileSync(destination, 'utf-8')).toBe('old payload')
     expect(fs.readdirSync(alpha)).toEqual(['source.txt'])
     expect(fs.readdirSync(beta)).toEqual(['destination.txt'])
+  })
+
+  it('cancels a file replace from the banner while the confirm dialog is open and keeps both files', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'source.txt')
+    const destination = path.join(beta, 'destination.txt')
+    fs.writeFileSync(source, 'new payload')
+    fs.writeFileSync(destination, 'old payload')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    const cancelRename = mocks.handlers.get('fs:cancelRename')!
+    let answerDialog!: (value: { response: number }) => void
+    let markDialogOpen!: () => void
+    const dialogOpen = new Promise<void>((resolve) => { markDialogOpen = resolve })
+    mocks.showMessageBox.mockImplementationOnce(() => {
+      markDialogOpen()
+      return new Promise((resolve) => { answerDialog = resolve })
+    })
+    const events: any[] = []
+    const event = { sender: { send: (channel: string, payload: any) => { if (channel === 'fs:renameProgress') events.push(payload) } } }
+    const move = rename(event, source, destination, 'move-replace-banner-cancel')
+    await dialogOpen
+    await expect(cancelRename(null, 'move-replace-banner-cancel')).resolves.toEqual({ success: true })
+    answerDialog({ response: 0 })
+    const result = await move
+    expect(mocks.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ error: 'Move cancelled.', cancelled: true })
+    expect(fs.readFileSync(source, 'utf-8')).toBe('new payload')
+    expect(fs.readFileSync(destination, 'utf-8')).toBe('old payload')
+    expect(fs.readdirSync(beta)).toEqual(['destination.txt'])
+    expect(events[events.length - 1]).toMatchObject({ operationId: 'move-replace-banner-cancel', phase: 'cancelled' })
   })
 
   it('removes leftover .pit-copy-* entries across workspace folders on startup and keeps a live instance temp', async () => {
@@ -1123,7 +1196,7 @@ describe('cross-root move and git guards (#92)', () => {
     }
   })
 
-  it('rejects a folder move across drives when the destination folder already exists', async () => {
+  it('asks before replacing an existing folder across drives and keeps both folders when declined', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'folder-a')
     const destination = path.join(beta, 'folder-b')
@@ -1133,14 +1206,21 @@ describe('cross-root move and git guards (#92)', () => {
     fs.writeFileSync(path.join(destination, 'keep.txt'), 'keep')
     registerFsHandlers(() => null, () => alpha, undefined, () => roots)
     const rename = mocks.handlers.get('fs:rename')!
+    mocks.showMessageBox.mockResolvedValueOnce({ response: 1 })
 
     const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
     try {
-      const result = await rename(null, source, destination)
-      expect(result.error).toContain('destination already exists')
+      await expect(rename(null, source, destination)).resolves.toEqual({ error: 'Move cancelled.', cancelled: true })
     } finally {
       spy.mockRestore()
     }
+    expect(mocks.showMessageBox).toHaveBeenCalledTimes(1)
+    const call = mocks.showMessageBox.mock.calls[0]
+    const options = call[call.length - 1]
+    expect(options.title).toBe('Replace folder?')
+    expect(options.buttons).toEqual(['Replace', 'Cancel'])
+    expect(options.cancelId).toBe(1)
+    expect(options.message).toContain('folder-b')
     expect(fs.existsSync(path.join(source, 'from-source.txt'))).toBe(true)
     expect(fs.readFileSync(path.join(destination, 'keep.txt'), 'utf-8')).toBe('keep')
     expect(fs.existsSync(path.join(destination, 'from-source.txt'))).toBe(false)
@@ -1148,7 +1228,7 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.readdirSync(destination)).toEqual(['keep.txt'])
   })
 
-  it('reports an error and leaves no .pit-copy temp entry when the destination folder name already exists across drives', async () => {
+  it('replaces the existing destination folder across drives when accepted', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'existing-name')
     const destination = path.join(beta, 'existing-name')
@@ -1158,24 +1238,58 @@ describe('cross-root move and git guards (#92)', () => {
     fs.writeFileSync(path.join(destination, 'keep.txt'), 'keep')
     registerFsHandlers(() => null, () => alpha, undefined, () => roots)
     const rename = mocks.handlers.get('fs:rename')!
-    const events: any[] = []
-    const event = { sender: { send: (channel: string, payload: any) => { if (channel === 'fs:renameProgress') events.push(payload) } } }
+    mocks.showMessageBox.mockResolvedValueOnce({ response: 0 })
 
     const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
-    let result: any
     try {
-      result = await rename(event, source, destination, 'move-existing-folder')
+      await expect(rename(null, source, destination)).resolves.toEqual({ success: true })
     } finally {
       spy.mockRestore()
     }
-    expect(result.success).toBeUndefined()
-    expect(result.error).toContain('destination already exists')
-    expect(events[events.length - 1]).toMatchObject({ operationId: 'move-existing-folder', phase: 'error' })
-    expect(fs.readdirSync(source)).toEqual(['from-source.txt'])
-    expect(fs.readFileSync(path.join(source, 'from-source.txt'), 'utf-8')).toBe('source')
+    expect(mocks.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(fs.existsSync(source)).toBe(false)
+    expect(fs.readdirSync(destination)).toEqual(['from-source.txt'])
+    expect(fs.readFileSync(path.join(destination, 'from-source.txt'), 'utf-8')).toBe('source')
+    expect(fs.readdirSync(beta)).toEqual(['existing-name'])
+  })
+
+  it('restores the existing destination folder when the replace rename fails across drives', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const source = path.join(alpha, 'replace-fail')
+    const destination = path.join(beta, 'replace-fail')
+    fs.mkdirSync(source)
+    fs.writeFileSync(path.join(source, 'from-source.txt'), 'source')
+    fs.mkdirSync(destination)
+    fs.writeFileSync(path.join(destination, 'keep.txt'), 'keep')
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+    mocks.showMessageBox.mockResolvedValueOnce({ response: 0 })
+
+    const originalRename = fs.promises.rename.bind(fs.promises)
+    let moveTempToDestinationCalls = 0
+    const renameSpy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from: any, to: any) => {
+      const fromPath = path.resolve(String(from))
+      const toPath = path.resolve(String(to))
+      if (fromPath === path.resolve(source) && toPath === path.resolve(destination)) {
+        throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' })
+      }
+      if (path.basename(fromPath).startsWith('.pit-copy-') && toPath === path.resolve(destination)) {
+        moveTempToDestinationCalls += 1
+        throw new Error('final rename failed')
+      }
+      return originalRename(from, to)
+    })
+    try {
+      const result = await rename(null, source, destination)
+      expect(result.error).toContain('final rename failed')
+    } finally {
+      renameSpy.mockRestore()
+    }
+    expect(moveTempToDestinationCalls).toBe(1)
+    expect(fs.readdirSync(beta)).toEqual(['replace-fail'])
     expect(fs.readdirSync(destination)).toEqual(['keep.txt'])
     expect(fs.readFileSync(path.join(destination, 'keep.txt'), 'utf-8')).toBe('keep')
-    expect(fs.readdirSync(beta).filter((name) => name.startsWith('.pit-copy-'))).toEqual([])
+    expect(fs.readdirSync(source)).toEqual(['from-source.txt'])
   })
 
   it('keeps the source folder and removes the temporary path when the cross-drive copy fails', async () => {

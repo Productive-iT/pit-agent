@@ -79,7 +79,7 @@ type CopyProgressReporter = (update: Partial<MoveProgress>, force?: boolean) => 
 type CopyContext = {
   signal?: AbortSignal
   report: CopyProgressReporter
-  confirmReplace?: (destination: string) => Promise<boolean>
+  confirmReplace?: (destination: string, kind: 'file' | 'folder') => Promise<boolean>
 }
 
 type CopyTreeEntry = {
@@ -287,8 +287,14 @@ async function copyAcrossDrives(from: string, to: string, isDirectory: boolean, 
   throwIfMoveCancelled(ctx.signal)
   await cleanupStaleCopyTemps(dir)
   throwIfMoveCancelled(ctx.signal)
+  let replaceFolder = false
   if (isDirectory && await pathExists(to)) {
-    throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
+    throwIfMoveCancelled(ctx.signal)
+    if (!ctx.confirmReplace) {
+      throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
+    }
+    if (!(await ctx.confirmReplace(to, 'folder'))) throw cancelledMoveError()
+    replaceFolder = true
   }
   const temp = path.join(dir, `.pit-copy-h${localHostToken}-p${process.pid}-${randomUUID()}`)
   const tempKey = normalizedPath(temp)
@@ -305,10 +311,21 @@ async function copyAcrossDrives(from: string, to: string, isDirectory: boolean, 
     }
     throwIfMoveCancelled(ctx.signal)
     ctx.report({ phase: 'finalizing', currentPath: undefined }, true)
+    let backup: string | null = null
     if (isDirectory && await pathExists(to)) {
-      throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
+      if (!replaceFolder) {
+        throw Object.assign(new Error(`EEXIST: destination already exists: ${to}`), { code: 'EEXIST' })
+      }
+      backup = path.join(dir, `.pit-replace-h${localHostToken}-p${process.pid}-${randomUUID()}`)
+      await fs.promises.rename(to, backup)
     }
-    await fs.promises.rename(temp, to)
+    try {
+      await fs.promises.rename(temp, to)
+    } catch (err) {
+      if (backup) await fs.promises.rename(backup, to).catch(() => {})
+      throw err
+    }
+    if (backup) await fs.promises.rm(backup, { recursive: true, force: true }).catch(() => {})
     ctx.report({ phase: 'deleting-source' }, true)
     await fs.promises.rm(from, { recursive: true, force: true })
   } catch (err) {
@@ -322,18 +339,19 @@ async function copyAcrossDrives(from: string, to: string, isDirectory: boolean, 
 /** Rename within a drive, or copy and delete files, folders and symlinks across drives (#92). */
 async function renamePath(from: string, to: string, ctx: CopyContext): Promise<void> {
   throwIfMoveCancelled(ctx.signal)
+  const stat = await fs.promises.lstat(from)
+  if (stat.isFile() && ctx.confirmReplace) {
+    const existingDestination = await fs.promises.lstat(to).catch(() => null)
+    if (existingDestination?.isFile()) {
+      throwIfMoveCancelled(ctx.signal)
+      if (!(await ctx.confirmReplace(to, 'file'))) throw cancelledMoveError()
+    }
+  }
+  throwIfMoveCancelled(ctx.signal)
   try {
     await fs.promises.rename(from, to)
   } catch (err: any) {
     if (err?.code !== 'EXDEV') throw err
-    const stat = await fs.promises.lstat(from)
-    if (!stat.isDirectory() && !stat.isSymbolicLink()) {
-      const existingDestination = await fs.promises.lstat(to).catch(() => null)
-      if (existingDestination?.isFile() && ctx.confirmReplace) {
-        throwIfMoveCancelled(ctx.signal)
-        if (!(await ctx.confirmReplace(to))) throw cancelledMoveError()
-      }
-    }
     ctx.report({ phase: 'scanning', bytesCopied: 0, totalBytes: 0, filesCopied: 0, totalFiles: 0, currentPath: undefined }, true)
     if (stat.isSymbolicLink()) {
       throwIfMoveCancelled(ctx.signal)
@@ -546,16 +564,18 @@ export function registerFsHandlers(
       const [from, to] = await guardMutation(getWorkspacePath, getWorkspaceRoots, oldPath, newPath)
       progress.from = from
       progress.to = to
-      const confirmReplace = async (destination: string): Promise<boolean> => {
+      const confirmReplace = async (destination: string, kind: 'file' | 'folder'): Promise<boolean> => {
         const qaChoice = qaReplaceDialogQueue.shift()
         if (qaChoice) return qaChoice === 'replace'
         const senderWindow = event?.sender ? BrowserWindow.fromWebContents?.(event.sender) : null
         const parent = [senderWindow, getMainWindow()].find((win) => win && !win.isDestroyed()) || null
         const options = {
           type: 'warning' as const,
-          title: 'Replace file?',
+          title: kind === 'folder' ? 'Replace folder?' : 'Replace file?',
           message: `${path.basename(destination)} already exists in the destination folder.`,
-          detail: 'Moving this file replaces the existing file. The source file is removed after the copy.',
+          detail: kind === 'folder'
+            ? 'Moving this folder replaces the existing folder and all its contents. The source folder is removed after the copy.'
+            : 'Moving this file replaces the existing file. The source file is removed after the copy.',
           buttons: ['Replace', 'Cancel'],
           defaultId: 1,
           cancelId: 1,
