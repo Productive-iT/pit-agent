@@ -76,6 +76,7 @@ type CopyProgressReporter = (update: Partial<MoveProgress>, force?: boolean) => 
 type CopyContext = {
   signal?: AbortSignal
   report: CopyProgressReporter
+  confirmReplace?: (destination: string) => Promise<boolean>
 }
 
 type CopyTreeEntry = {
@@ -322,8 +323,20 @@ async function renamePath(from: string, to: string, ctx: CopyContext): Promise<v
     await fs.promises.rename(from, to)
   } catch (err: any) {
     if (err?.code !== 'EXDEV') throw err
-    ctx.report({ phase: 'scanning', bytesCopied: 0, totalBytes: 0, filesCopied: 0, totalFiles: 0, currentPath: undefined }, true)
     const stat = await fs.promises.lstat(from)
+    if (!stat.isDirectory() && !stat.isSymbolicLink()) {
+      let destinationIsFile = false
+      try {
+        destinationIsFile = (await fs.promises.lstat(to)).isFile()
+      } catch {
+        destinationIsFile = false
+      }
+      if (destinationIsFile && ctx.confirmReplace) {
+        throwIfMoveCancelled(ctx.signal)
+        if (!(await ctx.confirmReplace(to))) throw cancelledMoveError()
+      }
+    }
+    ctx.report({ phase: 'scanning', bytesCopied: 0, totalBytes: 0, filesCopied: 0, totalFiles: 0, currentPath: undefined }, true)
     if (stat.isSymbolicLink()) {
       throwIfMoveCancelled(ctx.signal)
       ctx.report({ phase: 'copying', bytesCopied: 0, totalBytes: 0, totalFiles: 1, filesCopied: 0, currentPath: from }, true)
@@ -535,7 +548,28 @@ export function registerFsHandlers(
       const [from, to] = await guardMutation(getWorkspacePath, getWorkspaceRoots, oldPath, newPath)
       progress.from = from
       progress.to = to
-      await renamePath(from, to, { signal: controller.signal, report })
+      const confirmReplace = async (destination: string): Promise<boolean> => {
+        const senderWindow = event?.sender && typeof BrowserWindow.fromWebContents === 'function'
+          ? BrowserWindow.fromWebContents(event.sender)
+          : null
+        const parent = senderWindow && !senderWindow.isDestroyed() ? senderWindow : (() => {
+          const win = getMainWindow()
+          return win && !win.isDestroyed() ? win : null
+        })()
+        const options = {
+          type: 'warning' as const,
+          title: 'Replace file?',
+          message: `${path.basename(destination)} already exists in the destination folder.`,
+          detail: 'Moving this file replaces the existing file. The source file is removed after the copy.',
+          buttons: ['Replace', 'Cancel'],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        }
+        const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+        return result.response === 0
+      }
+      await renamePath(from, to, { signal: controller.signal, report, confirmReplace })
       notifySemanticIndexFilesChanged([from, to])
       if (reported) report({ phase: 'done', currentPath: undefined }, true)
       return { success: true }
