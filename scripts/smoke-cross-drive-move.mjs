@@ -200,26 +200,29 @@ try {
   }
   await page.evaluate((op) => {
     window.__scanCancel = { requested: false, accepted: null }
-    window.api.onRenameProgress((progress) => {
+    window.__stopScanCancel = window.api.onRenameProgress((progress) => {
       if (window.__scanCancel.requested || progress.operationId !== op || progress.phase !== 'scanning') return
       window.__scanCancel.requested = true
       window.api.cancelRename(op).then((result) => { window.__scanCancel.accepted = result })
     })
   }, SCAN_CANCEL_OP)
   await startMove(page, scanFrom, scanTo, SCAN_CANCEL_OP)
-  const scanResult = await waitMove(page, SCAN_CANCEL_OP, 30_000)
-  const scanCancel = await waitFor(async () => {
-    const state = await page.evaluate(() => window.__scanCancel)
-    return state?.requested && state.accepted ? state : null
-  }, 5000)
+  const [scanResult, scanCancel] = await Promise.all([
+    waitMove(page, SCAN_CANCEL_OP, 30_000),
+    waitFor(async () => {
+      const state = await page.evaluate(() => window.__scanCancel)
+      return state?.requested && state.accepted ? state : null
+    }, 5000),
+  ])
+  await page.evaluate(() => window.__stopScanCancel?.())
   assert('(e) Cancel during scanning returns the cancelled result',
     scanResult?.cancelled === true && scanResult?.error === 'Move cancelled.'
-      && scanCancel?.requested === true && scanCancel?.accepted?.success === true,
+      && scanCancel?.accepted?.success === true,
     `result=${JSON.stringify(scanResult)} cancel=${JSON.stringify(scanCancel)}`)
+  const scanSourceFiles = fs.existsSync(scanFrom) ? fs.readdirSync(scanFrom).length : 0
   assert('(e) scanning cancel keeps the source folder and leaves no destination folder or .pit-copy temp entry',
-    fs.existsSync(scanFrom) && fs.readdirSync(scanFrom).length === SCAN_FILE_COUNT
-      && !fs.existsSync(scanTo) && tempEntries(dstRoot).length === 0,
-    `source=${fs.existsSync(scanFrom) ? fs.readdirSync(scanFrom).length : 0}/${SCAN_FILE_COUNT} temps=${JSON.stringify(tempEntries(dstRoot))}`)
+    scanSourceFiles === SCAN_FILE_COUNT && !fs.existsSync(scanTo) && tempEntries(dstRoot).length === 0,
+    `source=${scanSourceFiles}/${SCAN_FILE_COUNT} temps=${JSON.stringify(tempEntries(dstRoot))}`)
   const scanPhases = await movePhases(page, SCAN_CANCEL_OP)
   assert('(e) scanning cancel ended before copying',
     scanPhases.includes('scanning') && scanPhases[scanPhases.length - 1] === 'cancelled'
