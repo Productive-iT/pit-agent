@@ -6,7 +6,8 @@
  *   node scripts/smoke-multi-root.mjs
  *
  * Launches the built Electron app with an isolated profile and two temp roots
- * (alpha, beta). No network calls leave the machine.
+ * (alpha, beta). On Windows, beta is put on a second drive with at least 4 GB
+ * free so the cross-drive move checks can run. No network calls leave the machine.
  */
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -17,10 +18,27 @@ import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright-core'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const MIN_FREE_BYTES = 4 * 1024 * 1024 * 1024
+function freeBytes(dir) {
+  try {
+    const stat = fs.statfsSync(dir)
+    return Number(stat.bavail) * Number(stat.bsize)
+  } catch {
+    return 0
+  }
+}
+
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pit-multi-root-smoke-'))
 const userData = path.join(tempRoot, 'user-data')
 const alpha = path.join(tempRoot, 'alpha')
-const beta = path.join(tempRoot, 'beta')
+const tempDrive = path.parse(os.tmpdir()).root.toUpperCase()
+const otherDrive = process.platform === 'win32'
+  ? 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((letter) => `${letter}:\\`)
+    .find((drive) => drive.toUpperCase() !== tempDrive && fs.existsSync(drive) && freeBytes(drive) >= MIN_FREE_BYTES)
+  : undefined
+const canCrossDrive = !!otherDrive && freeBytes(os.tmpdir()) >= MIN_FREE_BYTES
+const betaParent = canCrossDrive ? fs.mkdtempSync(path.join(otherDrive, 'pit-multi-root-smoke-')) : tempRoot
+const beta = path.join(betaParent, 'beta')
 const outside = path.join(tempRoot, 'outside.txt')
 fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(alpha, { recursive: true })
@@ -148,6 +166,29 @@ async function treeRootNames(codePage) {
 const workspaceGet = (page) => page.evaluate(() => window.api.workspaceGet())
 const workspaceSearch = (page, query) => page.evaluate((q) => window.api.workspaceSearch({ query: q }), query)
 
+const MOVE_FILE_COUNT = 16
+const MOVE_FILE_BYTES = 64 * 1024 * 1024
+const MOVE_TOTAL_BYTES = MOVE_FILE_COUNT * MOVE_FILE_BYTES
+function makeBigFolder(dir) {
+  fs.mkdirSync(dir, { recursive: true })
+  const chunk = Buffer.alloc(MOVE_FILE_BYTES, 0x5a)
+  for (let index = 0; index < MOVE_FILE_COUNT; index++) {
+    fs.writeFileSync(path.join(dir, `part-${String(index).padStart(2, '0')}.bin`), chunk)
+  }
+}
+const folderBytes = (dir) => fs.readdirSync(dir).reduce((sum, name) => sum + fs.statSync(path.join(dir, name)).size, 0)
+const tempEntries = (dir) => fs.readdirSync(dir).filter((name) => name.startsWith('.pit-copy-'))
+const startMove = (page, from, to, op) => page.evaluate(({ from, to, op }) => {
+  window.__movePromises[op] = window.api.rename(from, to, op)
+}, { from, to, op })
+const waitMove = (page, op, timeoutMs) => page.evaluate(({ op, timeoutMs }) => new Promise((resolve) => {
+  const timer = setTimeout(() => resolve({ timeout: true }), timeoutMs)
+  window.__movePromises[op].then(
+    (result) => { clearTimeout(timer); resolve(result) },
+    (error) => { clearTimeout(timer); resolve({ error: String(error) }) },
+  )
+}), { op, timeoutMs })
+
 try {
   // ── (a) Legacy workspace opens unchanged ───────────────────────────────────
   let launched = await launchApp()
@@ -243,33 +284,114 @@ try {
     Array.isArray(restored) && restored.length === 2 && Array.isArray(restoredTree),
     `roots=${JSON.stringify((restored || []).map((r) => r.name))} tree=${JSON.stringify(restoredTree)}`)
 
-  // ── (f) Remove root 2; its paths are refused afterwards ────────────────────
+  // ── (f) Cross-drive move: banner, Cancel, then completed move ──────────────
+  if (!canCrossDrive) {
+    console.log('SKIP  (f) cross-drive move checks: no second drive with 4 GB free')
+  } else {
+    const cancelName = 'big-move-cancelled'
+    const doneName = 'big-move-done'
+    const cancelFrom = path.join(alpha, cancelName)
+    const cancelTo = path.join(beta, cancelName)
+    const doneFrom = path.join(alpha, doneName)
+    const doneTo = path.join(beta, doneName)
+    makeBigFolder(cancelFrom)
+    makeBigFolder(doneFrom)
+    await mainPage.evaluate(() => {
+      window.__bannerSeen = { labels: [], cancelFor: [] }
+      window.__moveEvents = []
+      window.__movePromises = {}
+      window.api.onRenameProgress((progress) => {
+        window.__moveEvents.push(JSON.parse(JSON.stringify(progress)))
+      })
+      setInterval(() => {
+        for (const row of document.querySelectorAll('.vd-move-progress-row')) {
+          const label = row.querySelector('.vd-move-progress-label')?.textContent || ''
+          if (label && !window.__bannerSeen.labels.includes(label)) window.__bannerSeen.labels.push(label)
+          if (!row.querySelector('button')) continue
+          const name = label.replace(/^Moving /, '').split(':')[0]
+          if (name && !window.__bannerSeen.cancelFor.includes(name)) window.__bannerSeen.cancelFor.push(name)
+        }
+      }, 25)
+    })
+    const banner = mainPage.locator('.vd-move-progress')
+
+    await startMove(mainPage, cancelFrom, cancelTo, 'smoke-multi-root-cancel')
+    const cancelRow = banner.locator('.vd-move-progress-row', { hasText: `Moving ${cancelName}:` })
+    await cancelRow.waitFor({ state: 'visible', timeout: 20_000 })
+    const cancelLabel = ((await cancelRow.locator('.vd-move-progress-label').textContent()) || '').trim()
+    const cancelButton = cancelRow.getByRole('button', { name: 'Cancel', exact: true })
+    assert('(f) progress banner shows the moving folder and a visible Cancel button',
+      cancelLabel.startsWith(`Moving ${cancelName}: `) && await cancelButton.isVisible(), `label=${JSON.stringify(cancelLabel)}`)
+    await cancelButton.click()
+    const cancelResult = await waitMove(mainPage, 'smoke-multi-root-cancel', 30_000)
+    assert('(f) Cancel returns the cancelled result',
+      cancelResult?.cancelled === true && cancelResult?.error === 'Move cancelled.', `result=${JSON.stringify(cancelResult)}`)
+    const bannerHidden = await waitFor('banner clears after cancel', async () => (await banner.count()) === 0, 10_000)
+    assert('(f) progress banner clears after Cancel', bannerHidden === true)
+    assert('(f) cancelled move keeps the source files and leaves no destination folder or temp entry',
+      fs.readdirSync(cancelFrom).length === MOVE_FILE_COUNT && !fs.existsSync(cancelTo) && tempEntries(beta).length === 0,
+      `files=${fs.readdirSync(cancelFrom).length} temps=${JSON.stringify(tempEntries(beta))}`)
+    const cancelPhases = await mainPage.evaluate(() => window.__moveEvents.filter((e) => e.operationId === 'smoke-multi-root-cancel').map((e) => e.phase))
+    assert('(f) cancelled move reported copying and ended with cancelled',
+      cancelPhases.includes('copying') && cancelPhases[cancelPhases.length - 1] === 'cancelled', `phases=${cancelPhases.join(',')}`)
+
+    await startMove(mainPage, doneFrom, doneTo, 'smoke-multi-root-done')
+    const doneRow = banner.locator('.vd-move-progress-row', { hasText: `Moving ${doneName}:` })
+    await doneRow.waitFor({ state: 'visible', timeout: 20_000 })
+    assert('(f) progress banner shows Cancel while the move copies',
+      await doneRow.getByRole('button', { name: 'Cancel', exact: true }).isVisible())
+    const doneResult = await waitMove(mainPage, 'smoke-multi-root-done', 180_000)
+    assert('(f) cross-drive move completes with success', doneResult?.success === true, `result=${JSON.stringify(doneResult)}`)
+    const doneBannerHidden = await waitFor('banner clears after done', async () => (await banner.count()) === 0, 15_000)
+    assert('(f) progress banner clears after the move completes', doneBannerHidden === true)
+    assert('(f) completed move copies all files and bytes across drives and removes the source',
+      fs.existsSync(doneTo) && fs.readdirSync(doneTo).length === MOVE_FILE_COUNT && folderBytes(doneTo) === MOVE_TOTAL_BYTES
+        && !fs.existsSync(doneFrom) && tempEntries(beta).length === 0,
+      `files=${fs.existsSync(doneTo) ? fs.readdirSync(doneTo).length : 0} bytes=${fs.existsSync(doneTo) ? folderBytes(doneTo) : 0}/${MOVE_TOTAL_BYTES}`)
+    const seen = await mainPage.evaluate(() => window.__bannerSeen)
+    const doneLabels = seen.labels.filter((text) => text.startsWith(`Moving ${doneName}: `))
+    const percentPattern = new RegExp(`^\\d+% \\(\\d+\\/${MOVE_FILE_COUNT} files\\)$`)
+    assert('(f) banner showed percent, file counts and Cancel for the moving folder',
+      doneLabels.some((text) => percentPattern.test(text.replace(`Moving ${doneName}: `, '')))
+        && seen.cancelFor.includes(cancelName) && seen.cancelFor.includes(doneName),
+      `labels=${JSON.stringify(doneLabels.slice(-2))} cancelFor=${JSON.stringify(seen.cancelFor)}`)
+    const doneEvents = await mainPage.evaluate(() => window.__moveEvents.filter((e) => e.operationId === 'smoke-multi-root-done'))
+    assert('(f) move progress reported copied bytes and ended with done',
+      doneEvents.some((e) => e.phase === 'copying' && e.bytesCopied > 0 && e.totalBytes === MOVE_TOTAL_BYTES)
+        && doneEvents[doneEvents.length - 1]?.phase === 'done',
+      `phases=${[...new Set(doneEvents.map((e) => e.phase))].join(',')}`)
+  }
+
+  // ── (g) Remove root 2; its paths are refused afterwards ────────────────────
   await codePage.getByRole('button', { name: 'Remove beta from workspace', exact: true }).click()
   const afterRemove = await waitFor('one root after remove', async () => {
     const snapshot = await workspaceGet(mainPage)
     const roots = snapshot?.workspace?.roots || []
     return roots.length === 1 ? roots : null
   }, 10_000)
-  assert('(f) removing root 2 leaves only the primary root', Array.isArray(afterRemove) && afterRemove.length === 1, `roots=${JSON.stringify((afterRemove || []).map((r) => r.name))}`)
+  assert('(g) removing root 2 leaves only the primary root', Array.isArray(afterRemove) && afterRemove.length === 1, `roots=${JSON.stringify((afterRemove || []).map((r) => r.name))}`)
   const treeAfterRemove = await waitFor('tree without beta', async () => {
     const names = await treeRootNames(codePage)
     return names.includes('alpha') && !names.includes('beta') ? names : null
   }, 10_000)
-  assert('(f) removed root disappears from the file tree', Array.isArray(treeAfterRemove), `tree=${JSON.stringify(treeAfterRemove)}`)
+  assert('(g) removed root disappears from the file tree', Array.isArray(treeAfterRemove), `tree=${JSON.stringify(treeAfterRemove)}`)
   const refused = await mainPage.evaluate((dir) => window.api.readDirectory(dir), beta)
-  assert('(f) paths in the removed root are refused',
+  assert('(g) paths in the removed root are refused',
     refused && typeof refused === 'object' && !Array.isArray(refused) && typeof refused.error === 'string' && refused.error.includes('outside the open workspace'),
     `result=${JSON.stringify(refused).slice(0, 100)}`)
   const writeRemoved = await mainPage.evaluate(({ file, alphaPath }) => window.api.toolExecute({
     name: 'write_file', args: { path: file, content: 'no' }, workspace: alphaPath, sessionId: 'smoke-multi-root',
   }), { file: path.join(beta, 'after-remove.txt'), alphaPath: alpha })
-  assert('(f) agent write to the removed root is refused',
+  assert('(g) agent write to the removed root is refused',
     typeof writeRemoved?.error === 'string' && !fs.existsSync(path.join(beta, 'after-remove.txt')),
     `error=${String(writeRemoved?.error || '').slice(0, 90)}`)
 } catch (error) {
   check('smoke run completed without throwing', false, error instanceof Error ? error.message : String(error))
 } finally {
   await stopApp(app)
+  for (const dir of new Set([tempRoot, betaParent])) {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
 }
 
 const failed = results.filter((item) => !item.ok)
