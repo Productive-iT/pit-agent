@@ -1087,6 +1087,42 @@ describe('cross-root move and git guards (#92)', () => {
     expect(fs.statSync(path.join(destination, 'nested', 'deep.txt')).mtimeMs).toBe(nestedTime.getTime())
   })
 
+  it.skipIf(process.platform !== 'win32')('moves a path over 260 characters across drives or fails cleanly', async () => {
+    const { alpha, beta, roots } = await workspaceWithTwoRoots()
+    const deepParts = Array.from({ length: 8 }, (_, index) => `segment-${index}-${'x'.repeat(20)}`)
+    const deepSourceDir = path.join(alpha, ...deepParts)
+    const deepDestinationDir = path.join(beta, ...deepParts)
+    const source = path.join(deepSourceDir, 'long-file.txt')
+    const destination = path.join(deepDestinationDir, 'long-file.txt')
+    fs.mkdirSync(path.toNamespacedPath(deepSourceDir), { recursive: true })
+    fs.mkdirSync(path.toNamespacedPath(deepDestinationDir), { recursive: true })
+    fs.writeFileSync(path.toNamespacedPath(source), 'long payload')
+    expect(destination.length).toBeGreaterThan(260)
+    registerFsHandlers(() => null, () => alpha, undefined, () => roots)
+    const rename = mocks.handlers.get('fs:rename')!
+
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }))
+    let result: any
+    try {
+      result = await rename(null, source, destination)
+    } finally {
+      spy.mockRestore()
+    }
+    const tempEntries = (dir: string) => fs.readdirSync(dir).filter((name) => name.startsWith('.pit-copy-'))
+    if (result?.success === true) {
+      expect(fs.existsSync(source)).toBe(false)
+      expect(fs.readFileSync(destination, 'utf-8')).toBe('long payload')
+      expect(tempEntries(deepDestinationDir)).toEqual([])
+    } else {
+      expect(typeof result.error).toBe('string')
+      expect(result.error.length).toBeGreaterThan(0)
+      expect(fs.existsSync(source)).toBe(true)
+      expect(fs.existsSync(destination)).toBe(false)
+      expect(tempEntries(deepDestinationDir)).toEqual([])
+      expect(fs.readdirSync(beta)).toEqual([])
+    }
+  })
+
   it('rejects a folder move across drives when the destination folder already exists', async () => {
     const { alpha, beta, roots } = await workspaceWithTwoRoots()
     const source = path.join(alpha, 'folder-a')
