@@ -97,7 +97,7 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
-    "electron-updater": "^6.8.9",
+    "electron-updater": "^6.8.11",
     "monaco-editor": "^0.50.0",
     "node-llama-cpp": "3.22.2",
     "node-pty": "^1.1.0",
@@ -139,8 +139,11 @@
   },
   "overrides": {
     "@simple-git/argv-parser": "^2.0.1",
-    "js-yaml": "^4.3.2",
+    "cross-spawn": "^7.1.2",
+    "js-yaml": "^4.4.1",
+    "semver": "^7.8.6",
     "simple-git": "^4.0.2",
+    "tar": "^8.2.5",
     "undici": "^8.10.2"
   },
   "build": {
