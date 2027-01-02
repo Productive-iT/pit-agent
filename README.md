@@ -66,7 +66,7 @@ Settings now has a searchable left navigation with General, Appearance, Agents, 
 
 The product is branded PIT Agent, while the existing `VD Agent` user-data folder remains the stable upgrade location so existing chats, settings, and keys are preserved.
 
-**Linux AppImage notes:** install the host **FUSE2** stack (`fuse` / `libfuse2` + `fusermount`), run as a **non-root** user, and keep Chromium's sandbox enabled (unprivileged user namespaces; never `--no-sandbox`). Building from source or packaging requires **Node.js >= 22.19**. macOS terminal `sandbox-exec` isolation is **not yet verified**. Details: [docs/INSTALL.md](./docs/INSTALL.md) and [docs/sandbox.md](./docs/sandbox.md).
+**Linux AppImage notes:** install the host **FUSE2** stack (`fuse` / `libfuse2` + `fusermount`), run as a **non-root** user, and keep Chromium's sandbox enabled (unprivileged user namespaces; never `--no-sandbox`). Building from source or packaging requires **Node.js >= 22.22.2** (or 24.15.0+; odd releases 23 and 25 are not supported). macOS terminal `sandbox-exec` isolation is **not yet verified**. Details: [docs/INSTALL.md](./docs/INSTALL.md) and [docs/sandbox.md](./docs/sandbox.md).
 
 **Updates:** installed builds default to the public feed at `https://productiveit.in/downloads/pit-agent/`. Override with `VD_AGENT_UPDATE_URL` for local QA. Check and install from Settings → Updates.
 
@@ -77,7 +77,7 @@ If no release is listed yet, [run from source](#run-from-source). Full instructi
 
 ## Run from source
 
-You need **Node.js 22.19 or newer**, **git**, and native build tools for the terminal (`node-pty`). See [prerequisites](./docs/INSTALL.md#run-from-source).
+You need **Node.js 22.22.2 or newer** (or 24.15.0+, or 26+), **git**, and native build tools for the terminal (`node-pty`). See [prerequisites](./docs/INSTALL.md#run-from-source).
 
 ```bash
 git clone https://github.com/Productive-iT/pit-agent.git

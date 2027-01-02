@@ -8,7 +8,7 @@
   "description": "PIT Agent: desktop AI coding agent with free API key model selection, git, terminal, and local chat history",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
-    "node": ">=22.19.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "allowScripts": {
     "node-pty": true
@@ -138,14 +138,12 @@
     "yazl": "^3.3.1"
   },
   "overrides": {
-    "@simple-git/argv-parser": "^2.0.1",
     "cmake-js": "^9.0.0",
-    "cross-spawn": "^7.1.2",
-    "js-yaml": "^4.4.1",
+    "node-gyp": "^13.0.0",
     "semver": "^7.8.6",
     "simple-git": "^4.0.2",
     "tar": "^8.2.5",
-    "undici": "^8.10.2"
+    "undici": "^8.12.2"
   },
   "build": {
     "npmRebuild": false,

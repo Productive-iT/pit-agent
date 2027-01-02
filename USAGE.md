@@ -42,7 +42,7 @@ Download the installer from [Productive-iT/pit-agent Releases](https://github.co
 
 Prerequisites:
 
-- **Node.js 22.19+** and npm. Node.js 20 is not supported (`undici` 8).
+- **Node.js 22.22.2+** (or 24.15.0+, or 26+) and npm. Node.js 20 is not supported (`undici` 8), and neither are Node.js 23 or 25 (`node-gyp` 13).
 - **Git**
 - Build tools for `node-pty`: Visual Studio Build Tools (Windows), Xcode Command Line Tools (macOS), or `build-essential` and `python3` (Linux)
 

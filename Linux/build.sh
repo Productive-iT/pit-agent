@@ -10,10 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-NODE_MAJOR=$(node -p "process.versions.node.split('.')[0]")
-NODE_MINOR=$(node -p "process.versions.node.split('.')[1]")
-if [ "${NODE_MAJOR}" -lt 22 ] || { [ "${NODE_MAJOR}" -eq 22 ] && [ "${NODE_MINOR}" -lt 19 ]; }; then
-  echo "ERROR: Building PIT Agent requires Node.js >= 22.19 (found $(node -v))."
+if ! node -e 'const v = process.versions.node.split(".").map(Number); const ok = (v[0] === 22 && (v[1] > 22 || (v[1] === 22 && v[2] >= 2))) || (v[0] === 24 && v[1] >= 15) || v[0] >= 26; process.exit(ok ? 0 : 1)'; then
+  echo "ERROR: Building PIT Agent requires Node.js 22.22.2+ or 24.15+ or 26+ (found $(node -v))."
   exit 1
 fi
 
@@ -24,7 +22,7 @@ echo "  ========================================"
 echo "   PIT Agent ${VERSION} - Linux Build"
 echo "  ========================================"
 echo ""
-echo "Node $(node -v) (>=22.19 required). Running the AppImage later needs the host fuse package (libfuse2 + fusermount) and unprivileged user namespaces (no --no-sandbox)."
+echo "Node $(node -v) (22.22.2+ or 24.15+ or 26+ required). Running the AppImage later needs the host fuse package (libfuse2 + fusermount) and unprivileged user namespaces (no --no-sandbox)."
 echo ""
 
 echo "[1/7] Cleaning previous builds..."
