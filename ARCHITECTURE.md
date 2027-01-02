@@ -58,7 +58,7 @@ PIT Agent is an **Electron + React + TypeScript + Vite** desktop app built on El
 
 electron-builder packages these into `release/` using the `build` section of `package.json`. `LICENSE` is shown by the NSIS installer and copied next to the app as `LICENSE.txt`. The platform scripts (`Win/build.bat`, `Mac/build.sh`, `Linux/build.sh`) wrap the whole flow; see [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md).
 
-electron-builder does not rebuild native dependencies a second time. `node-pty`'s install script uses the Windows/macOS prebuilds in the package and compiles the Linux binary with node-gyp. `package.json` allows that script (`allowScripts`). The real Electron smoke gate creates a PTY so a missing or incompatible native module fails before release. Development and CI need Node.js 22.19 or newer because the tree pins `undici` 8.
+electron-builder does not rebuild native dependencies a second time. `node-pty`'s install script uses the Windows/macOS prebuilds in the package and compiles the Linux binary with node-gyp. `package.json` allows that script (`allowScripts`). The real Electron smoke gate creates a PTY so a missing or incompatible native module fails before release. Development and CI need Node.js 22.22.2 or newer (or 24.15.0+, or 26+) because the tree pins `undici` 8 and `node-gyp` 13.
 
 ## Security model
 

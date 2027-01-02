@@ -5,20 +5,26 @@ import { ipcMain } from 'electron'
 import { searchWorkspaceFiles, type WorkspaceSearchResult } from '../lib/workspaceSearch'
 import type { WorkspaceSearchOptions } from '../../src/lib/workspaceSearchReplace'
 import { workspaceGuardErrorPayload } from '../lib/workspaceGuard'
+import { toRootModels, type WorkspaceRootLike } from '../lib/multiRoot'
 
 const controllers = new Map<string, AbortController>()
 
-export function registerWorkspaceSearchHandlers(getWorkspacePath: () => string | null | undefined): void {
+export function registerWorkspaceSearchHandlers(
+  getWorkspacePath: () => string | null | undefined,
+  getWorkspaceRoots: () => WorkspaceRootLike[] = () => [],
+): void {
   ipcMain.handle('search:workspace', async (_event, options: WorkspaceSearchOptions & { searchId?: string }) => {
     const workspace = getWorkspacePath()
-    if (!workspace?.trim()) return { error: 'Open a folder before searching.', code: 'FS_NO_WORKSPACE' as const }
+    const roots = toRootModels(getWorkspaceRoots()).map((root) => root.path)
+    if (!workspace?.trim() && roots.length === 0) return { error: 'Open a folder before searching.', code: 'FS_NO_WORKSPACE' as const }
+    const searchRoots = roots.length ? roots : [String(workspace)]
     const searchId = typeof options?.searchId === 'string' && options.searchId ? options.searchId : `search-${Date.now()}`
     const previous = controllers.get(searchId)
     previous?.abort()
     const controller = new AbortController()
     controllers.set(searchId, controller)
     try {
-      const result: WorkspaceSearchResult = await searchWorkspaceFiles(workspace, options || { query: '' }, controller.signal)
+      const result: WorkspaceSearchResult = await searchWorkspaceFiles(searchRoots, options || { query: '' }, controller.signal)
       return { ...result, searchId }
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {

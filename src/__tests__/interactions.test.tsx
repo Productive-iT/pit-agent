@@ -305,6 +305,27 @@ describe('App shortcuts in code and agent windows (#84)', () => {
   })
 })
 
+describe('Corrupt workspace.json recovery (#92)', () => {
+  it('shows the corrupt workspace banner and resets the workspace through recovery', async () => {
+    const api = window.api as unknown as Record<string, ReturnType<typeof vi.fn>>
+    api.workspaceGet.mockResolvedValue({ workspace: null, corrupt: true, corruptMessage: 'workspace.json is not valid JSON.' })
+    api.workspaceRecoverCorrupt.mockResolvedValueOnce({
+      workspace: { id: 'ws-recovered', primaryRootId: 'root-1', roots: [{ id: 'root-1', path: '/home/user/project', name: 'project' }] },
+      backupPath: '/home/user/workspace.json.corrupt-1.bak',
+    })
+    useStore.setState({ workspaceCorrupt: false, workspaceCorruptMessage: '', workspaceRoots: [] })
+    render(<App />)
+    const banner = await screen.findByTestId('workspace-corrupt-banner')
+    expect(banner).toHaveTextContent('workspace.json is not valid JSON.')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset workspace' }))
+    await waitFor(() => expect(api.workspaceRecoverCorrupt).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(useStore.getState().workspaceCorrupt).toBe(false))
+    expect(useStore.getState().workspaceRoots).toEqual([{ id: 'root-1', path: '/home/user/project', name: 'project' }])
+    expect(screen.queryByTestId('workspace-corrupt-banner')).toBeNull()
+    api.workspaceGet.mockResolvedValue({ workspace: null, corrupt: false })
+  })
+})
+
 describe('Split editor panes runtime state (#85)', () => {
   afterEach(() => {
     window.api.windowRole = 'main'

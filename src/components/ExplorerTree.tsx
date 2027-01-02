@@ -15,12 +15,15 @@ export type ExplorerTreeHandle = {
 
 type ExplorerTreeProps = {
   workspacePath: string | null
+  /** Multi-root workspace roots (#92); each root renders as a top node with its name. */
+  roots?: Array<{ id: string; path: string; name: string; available?: boolean }>
   selectedPath: string | null
   onSelect: (entry: FileEntry) => void
   onOpenFile: (file: FileEntry) => void
   onRename: () => void
   onDelete: () => void
   onOpenFolder: () => void
+  onRemoveRoot?: (rootId: string) => void
 }
 
 type FlatNode =
@@ -62,9 +65,12 @@ function nodeFocusId(node: FlatNode): string {
 }
 
 export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(function ExplorerTree(
-  { workspacePath, selectedPath, onSelect, onOpenFile, onRename, onDelete, onOpenFolder },
+  { workspacePath, roots, selectedPath, onSelect, onOpenFile, onRename, onDelete, onOpenFolder, onRemoveRoot },
   ref,
 ) {
+  const rootList = roots && roots.length ? roots : []
+  const rootsKey = rootList.map((root) => `${normalizeDirKey(root.path)}:${root.available === false ? 'missing' : 'ok'}`).join('|')
+  const [rootExpanded, setRootExpanded] = useState<Set<string>>(() => new Set())
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [childrenByDir, setChildrenByDir] = useState<Record<string, FileEntry[]>>({})
   const [visibleCount, setVisibleCount] = useState<Record<string, number>>({})
@@ -75,10 +81,12 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
   const childrenRef = useRef(childrenByDir)
   const expandedRef = useRef(expanded)
   const workspaceRef = useRef(workspacePath)
+  const rootsRef = useRef(rootList)
   const epochRef = useRef(0)
   childrenRef.current = childrenByDir
   expandedRef.current = expanded
   workspaceRef.current = workspacePath
+  rootsRef.current = rootList
 
   const loadDir = useCallback(async (dirPath: string, force = false) => {
     const key = normalizeDirKey(dirPath)
@@ -128,8 +136,11 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
     setLoadingDirs(new Set())
     setErrors({})
     setFocusedPath(null)
-    if (workspacePath) void loadDir(workspacePath, true)
-  }, [workspacePath, loadDir])
+    setRootExpanded(new Set(rootList.map((root) => root.id)))
+    if (rootList.length) {
+      for (const root of rootList) if (root.available !== false) void loadDir(root.path, true)
+    } else if (workspacePath) void loadDir(workspacePath, true)
+  }, [workspacePath, rootsKey, loadDir])
 
   useImperativeHandle(ref, () => ({
     reloadDirs(dirs: string[]) {
@@ -141,10 +152,12 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
         childrenRef.current = next
         return next
       })
-      const root = workspaceRef.current
+      const primaryKey = workspaceRef.current ? normalizeDirKey(workspaceRef.current) : ''
+      const rootKeys = new Set(rootsRef.current.filter((item) => item.available !== false).map((item) => normalizeDirKey(item.path)))
+      const missingKeys = new Set(rootsRef.current.filter((item) => item.available === false).map((item) => normalizeDirKey(item.path)))
       for (const dir of unique) {
-        const isRoot = root != null && normalizeDirKey(dir) === normalizeDirKey(root)
-        if (isRoot || expandedRef.current.has(dir)) void loadDir(dir, true)
+        if (missingKeys.has(dir)) continue
+        if (dir === primaryKey || rootKeys.has(dir) || expandedRef.current.has(dir)) void loadDir(dir, true)
       }
     },
     purgeSubtree(dirPath: string) {
@@ -215,7 +228,7 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
     const nodes: FlatNode[] = []
     if (!workspacePath) return nodes
 
-    const visit = (dirPath: string, level: number) => {
+    const visit = (dirPath: string, level: number, skipSelf = false) => {
       const key = normalizeDirKey(dirPath)
       if (loadingDirs.has(key) && !childrenByDir[key]) {
         nodes.push({ kind: 'status', id: `${key}::loading`, level, text: 'Loading…' })
@@ -235,9 +248,13 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
       if (children.length > limit) nodes.push({ kind: 'more', path: key, level, remaining: children.length - limit })
     }
 
-    visit(workspacePath, 1)
+    if (rootList.length) {
+      for (const root of rootList) {
+        if (root.available !== false && rootExpanded.has(root.id)) visit(root.path, 2, true)
+      }
+    } else visit(workspacePath, 1)
     return nodes
-  }, [workspacePath, childrenByDir, expanded, loadingDirs, errors, visibleCount])
+  }, [workspacePath, rootsKey, rootExpanded, childrenByDir, expanded, loadingDirs, errors, visibleCount])
 
   const focusableIds = useMemo(() => flatNodes.map(nodeFocusId), [flatNodes])
 
@@ -390,14 +407,52 @@ export const ExplorerTree = forwardRef<ExplorerTreeHandle, ExplorerTreeProps>(fu
     </>
   }
 
-  if (!workspacePath) {
+  if (!workspacePath && rootList.length === 0) {
     return <div className="vd-code-explorer-tree" role="tree" aria-label="Code explorer files">
       <div className="vd-code-empty">Open a folder to browse files.<button type="button" className="btn btn-sm" onClick={onOpenFolder}>Open Folder</button></div>
     </div>
   }
 
   return <div className="vd-code-explorer-tree" role="tree" aria-label="Code explorer files" tabIndex={-1} onKeyDown={onKeyDown}>
-    {renderLevel(workspacePath, 1)}
+    {rootList.length > 0 ? rootList.map((root) => {
+      const isOpen = rootExpanded.has(root.id)
+      const unavailable = root.available === false
+      return <div key={root.id} className="vd-code-tree-root">
+        <div
+          role="treeitem"
+          aria-level={1}
+          aria-label={root.name}
+          aria-expanded={isOpen}
+          aria-selected={false}
+          tabIndex={-1}
+          className={`vd-code-treeitem vd-code-tree-root-node${unavailable ? ' unavailable' : ''}`}
+          title={unavailable ? `${root.path} (folder not found)` : root.path}
+          onClick={(event) => {
+            event.stopPropagation()
+            setRootExpanded((prev) => {
+              const next = new Set(prev)
+              if (next.has(root.id)) next.delete(root.id)
+              else next.add(root.id)
+              return next
+            })
+          }}
+        >
+          <span className="vd-code-tree-twistie" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+          <span>{root.name}</span>
+          {unavailable ? <span className="vd-code-tree-root-badge">Unavailable</span> : null}
+          {rootList.length > 1 && onRemoveRoot ? <button
+            type="button"
+            className="vd-code-tree-root-remove"
+            aria-label={`Remove ${root.name} from workspace`}
+            title="Remove from workspace"
+            onClick={(event) => { event.stopPropagation(); onRemoveRoot(root.id) }}
+          >×</button> : null}
+        </div>
+        {isOpen ? (unavailable
+          ? <div role="group"><div role="treeitem" aria-level={2} className="vd-code-tree-status" style={{ paddingLeft: 12 }}>Folder not found. Restore it and click Refresh, or remove it.</div></div>
+          : <div role="group">{renderLevel(root.path, 2)}</div>) : null}
+      </div>
+    }) : renderLevel(workspacePath!, 1)}
     {selectedPath ? <div className="vd-code-file-actions"><button type="button" onClick={onRename}>Rename</button><button type="button" onClick={onDelete}>Delete</button></div> : null}
   </div>
 })

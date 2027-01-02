@@ -42,7 +42,7 @@ Download the installer from [Productive-iT/pit-agent Releases](https://github.co
 
 Prerequisites:
 
-- **Node.js 22.19+** and npm. Node.js 20 is not supported (`undici` 8).
+- **Node.js 22.22.2+** (or 24.15.0+, or 26+) and npm. Node.js 20 is not supported (`undici` 8), and neither are Node.js 23 or 25 (`node-gyp` 13).
 - **Git**
 - Build tools for `node-pty`: Visual Studio Build Tools (Windows), Xcode Command Line Tools (macOS), or `build-essential` and `python3` (Linux)
 
@@ -334,6 +334,14 @@ Undoing the last commit, discarding changes, and generating commit messages are 
 - Click folders to expand them and files to open them.
 - Right-click for file actions. Use the filter box to narrow by name.
 - **Open Folder** changes the workspace.
+- Rename or move a file or folder to another workspace root or drive. A move across drives copies the item through a hidden temporary path in the destination folder, then renames it into place and removes the source. Modification times are preserved. Symlinks stay symlinks. If the copy fails, the source and any existing destination stay unchanged, and only the temporary path is removed.
+- Cross-drive move rules:
+  - A file move replaces an existing destination file with the same name. The app asks first with **Replace** and **Cancel** buttons. **Cancel** keeps both files and removes nothing.
+  - A folder move to a destination name that already exists asks first with **Replace** and **Cancel** buttons. **Replace** replaces the existing folder and its contents after the copy finishes. **Cancel** keeps both folders. Same-drive folder moves keep the system behavior.
+  - **Cancel** works only while the move shows **Preparing move** (scanning) or copying files. Once the move shows **Finalizing move** or **Removing source**, it finishes and cannot be cancelled.
+- Cross-drive moves show a progress banner in the bottom-right corner of the app. It lists each active move by destination name, with the current step, percent, and files copied. Steps: **Preparing move**, copying with percent and files, **Finalizing move**, and **Removing source**. More than one move can show at the same time.
+- Click **Cancel** on a moving item to stop it. The button shows while the move scans or copies files. The move stops at the next chunk, removes only the temporary path, and keeps the source and any existing destination. Once the banner shows **Finalizing move** or **Removing source**, cancel is no longer available and the move finishes.
+- Leftover `.pit-copy-*` temporary entries from an interrupted move are removed on the next cross-drive move into that folder and on app startup across workspace folders. Temporary entries used by another live instance or another host are kept; entries from another host are removed after 24 hours.
 
 ---
 

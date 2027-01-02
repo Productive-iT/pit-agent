@@ -2,8 +2,9 @@
 import fs from 'fs'
 import path from 'path'
 import { createHash, randomUUID } from 'crypto'
-import { isPathInsideWorkspace, resolvesInsideWorkspace } from './toolPolicy'
+import { isPathInsideWorkspace } from './toolPolicy'
 import { assertInWorkspace } from './lib/workspaceGuard'
+import { resolveInWorkspace } from './lib/multiRoot'
 
 export const CHECKPOINT_VERSION = 1
 export const MAX_CHECKPOINT_FILE_BYTES = 2 * 1024 * 1024
@@ -26,6 +27,8 @@ export type WorkspaceCheckpoint = {
   id: string
   sessionId: string
   workspace: string
+  /** Root id inside the multi-root workspace (#92) that owns the checkpointed files. */
+  rootId?: string
   label: string
   createdAt: number
   status?: CheckpointStatus
@@ -145,19 +148,24 @@ async function pruneCheckpoints(baseDir: string, sessionId: string, keepId: stri
 
 export async function createCheckpoint(
   baseDir: string,
-  input: { sessionId: string; workspace: string; label: string; paths: string[]; taskId?: string }
+  input: { sessionId: string; workspace: string; label: string; paths: string[]; taskId?: string; roots?: string[]; rootId?: string }
 ): Promise<WorkspaceCheckpoint | null> {
   if (!SAFE_ID.test(input.sessionId)) throw new Error('Invalid session id')
   const workspace = path.resolve(input.workspace)
-  const candidates = [...new Set(input.paths.map((p) => path.resolve(p)).filter((p) => isPathInsideWorkspace(workspace, p)))]
-  const targets: string[] = []
-  for (const target of candidates) if (await resolvesInsideWorkspace(workspace, target)) targets.push(target)
+  const roots = [...new Set([...(input.roots || []), workspace].map((root) => path.resolve(root)))]
+  const candidates = [...new Set(input.paths.map((p) => path.resolve(p)).filter((p) => roots.some((root) => isPathInsideWorkspace(root, p))))]
+  const targets: Array<{ target: string; root: string }> = []
+  for (const target of candidates) {
+    const hit = await resolveInWorkspace(target, roots)
+    if ('root' in hit) targets.push({ target, root: hit.root.path })
+  }
   if (targets.length === 0) return null
+  const checkpointRoot = targets[0].root
 
   const files: CheckpointFile[] = []
   let total = 0
-  for (const target of targets) {
-    const relativePath = path.relative(workspace, target)
+  for (const { target, root } of targets) {
+    const relativePath = path.relative(root, target)
     try {
       const stat = await fs.promises.stat(target)
       if (!stat.isFile()) {
@@ -186,7 +194,8 @@ export async function createCheckpoint(
     version: CHECKPOINT_VERSION,
     id: `cp-${createdAt}-${Math.random().toString(36).slice(2, 8)}`,
     sessionId: input.sessionId,
-    workspace,
+    workspace: checkpointRoot,
+    ...(input.rootId ? { rootId: input.rootId } : {}),
     label: input.label.slice(0, 160),
     createdAt,
     status: 'pending',
@@ -228,19 +237,19 @@ export async function restoreCheckpoint(
   baseDir: string,
   sessionId: string,
   id: string,
-  options: { workspace?: string | null } = {}
+  options: { workspace?: string | null; roots?: string[] } = {}
 ) {
   const checkpoint = await readCheckpoint(baseDir, sessionId, id)
   const checkpointWorkspace = path.resolve(checkpoint.workspace)
   // An active workspace is always required. Missing, null, or empty values never bypass the guard.
-  if (typeof options.workspace !== 'string' || !options.workspace.trim()) {
+  const activeRoots = [...new Set([...(options.roots || []), options.workspace || ''].filter((root): root is string => typeof root === 'string' && Boolean(root.trim())).map((root) => path.resolve(root)))]
+  if (activeRoots.length === 0) {
     throw new Error('Cannot restore: open a workspace first. Restores are limited to the active workspace.')
   }
-  const activeWorkspace = path.resolve(options.workspace)
-  if (!sameWorkspace(checkpointWorkspace, activeWorkspace)) {
+  if (!activeRoots.some((root) => sameWorkspace(checkpointWorkspace, root))) {
     throw new Error(`Cannot restore: this checkpoint belongs to another workspace (${checkpointWorkspace}). Open that workspace first.`)
   }
-  const roots = [activeWorkspace]
+  const roots = [checkpointWorkspace]
   if (checkpointStatus(checkpoint) !== 'finalized') {
     throw new Error('Cannot restore: this checkpoint was not finalized because the agent change did not finish.')
   }

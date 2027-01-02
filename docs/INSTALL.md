@@ -128,7 +128,7 @@ Uninstalling leaves your user data in place. To remove chats, settings, and stor
 
 ### Prerequisites
 
-- **Node.js 22.19 or newer** and npm (`package.json` `engines.node` is `>=22.19.0`; CI uses Node.js 24). Node.js 20 is not supported. The install pins `undici` 8 (a security override, also required by the test runner), and that release requires Node.js 22.19+.
+- **Node.js 22.22.2 or newer** and npm (`package.json` `engines.node` is `^22.22.2 || ^24.15.0 || >=26.0.0`; CI uses Node.js 24). Node.js 20 is not supported, and neither are Node.js 23 or 25. The install pins `undici` 8 (needs Node.js 22.19+) and `node-gyp` 13 (needs Node.js 22.22.2+, 24.15.0+, or 26+).
 - **git**
 - Native build tools for `node-pty`, which powers the terminal:
   - Windows: Visual Studio Build Tools with the "Desktop development with C++" workload, and Python 3

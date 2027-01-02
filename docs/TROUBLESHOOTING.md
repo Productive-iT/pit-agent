@@ -23,8 +23,8 @@
 | Problem | Fix |
 |---------|-----|
 | `npm install` fails on `node-pty` or the terminal will not open | Install native build tools: Visual Studio Build Tools with "Desktop development with C++" and Python 3 on Windows, Xcode Command Line Tools on macOS, or `build-essential` and `python3` on Linux. Linux has no `node-pty` prebuild, so its install script compiles with `node-gyp`. If npm skipped install scripts, run `npm rebuild node-pty`. |
-| `npm install` reports `EBADENGINE` for `undici` | Use Node.js 22.19 or newer. Node.js 20 cannot install the pinned `undici` 8 release. |
-| `npm test` fails to start | Use Node.js 22.19 or newer. |
+| `npm install` reports `EBADENGINE` for `undici` or `node-gyp` | Use Node.js 22.22.2 or newer (or 24.15.0+, or 26+). Node.js 20 cannot install the pinned `undici` 8 release, and Node.js 23 and 25 are not supported by the pinned `node-gyp` 13. |
+| `npm test` fails to start | Use Node.js 22.22.2 or newer (or 24.15.0+, or 26+). |
 | Port 5173 is in use | Stop the other dev server, or close the other PIT Agent dev instance. |
 
 ## The agent
@@ -53,6 +53,9 @@ For a reproducible problem, use **Settings > Export diagnostics**. The JSON repo
 | Go to definition or rename is basic in Python/Go/Rust/C/C++/C# | Install the matching language server (`pyright-langserver`, `gopls`, `rust-analyzer`, `clangd`, or `csharp-ls`) and keep it on `PATH`, or set the matching `VD_AGENT_LSP_*` command in `.env.local`. Without it, PIT Agent falls back to exact workspace text search. |
 | "Not a git repository" | Run `git init` in the workspace, or open a folder that is a git repository. |
 | Push rejected | Pull first (`git pull --rebase`), then push. |
+| A banner says `workspace.json` is corrupt | PIT Agent first tries the automatic last-known-good `workspace.json.bak` in the user data folder. The banner shows only when the primary file and the `.bak` are both unreadable or invalid. The bad files were kept and multi-root changes are disabled. Click **Reset workspace** in the banner: the bad file is copied to `workspace.json.corrupt-<time>.bak`, a fresh `.bak` is written when the workspace restarts from the legacy single folder, and the workspace starts again from that folder (or stays empty if there is none). |
+| Multi-root folders are missing after a restart | `workspace.json` was corrupt or unreadable, so PIT Agent loaded the last-known-good `workspace.json.bak` instead and kept the bad primary file for diagnosis. Check the folders and use **Add folder** again if needed; the next workspace change writes a fresh valid `workspace.json`. |
+| A workspace folder is marked **Unavailable** in the Explorer | The folder is missing or was moved on disk, so its files and agent paths are refused. Restore the folder and click **Refresh** in the Explorer, or remove the root from the workspace with **×**. |
 
 ## Chat history
 

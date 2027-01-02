@@ -18,6 +18,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useStore } from '../store'
 import type { FileEntry } from '../types'
+import { createMoveOperationId } from '../lib/moveProgress'
 
 export default function FileBrowser() {
   const {
@@ -126,7 +127,7 @@ export default function FileBrowser() {
     const dir = oldPath.substring(0, oldPath.lastIndexOf('/') + 1)
     const newPath = dir + renameValue
     if (newPath !== oldPath) {
-      const result = await window.api.rename(oldPath, newPath)
+      const result = await window.api.rename(oldPath, newPath, createMoveOperationId())
       if (result && 'error' in result) {
         setError(result.error)
         setRenaming(null)

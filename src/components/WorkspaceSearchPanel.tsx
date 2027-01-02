@@ -21,13 +21,13 @@ type ConfirmState = {
   filePath?: string
 }
 
-function shortPath(workspacePath: string | null, filePath: string): string {
-  if (!workspacePath) return filePath
-  const root = workspacePath.replace(/[\\/]+$/, '')
-  if (filePath.toLowerCase().startsWith(root.toLowerCase())) {
-    return `~${filePath.slice(root.length)}` || '~'
+function shortPath(workspacePath: string | null, filePath: string, rootLabel?: string): string {
+  let shown = filePath
+  if (workspacePath) {
+    const root = workspacePath.replace(/[\\/]+$/, '')
+    if (filePath.toLowerCase().startsWith(root.toLowerCase())) shown = `~${filePath.slice(root.length)}` || '~'
   }
-  return filePath
+  return rootLabel ? `[${rootLabel}] ${shown}` : shown
 }
 
 export default function WorkspaceSearchPanel() {
@@ -304,12 +304,13 @@ export default function WorkspaceSearchPanel() {
         ) : (
           [...grouped.entries()].map(([filePath, fileMatches]) => {
             const allOn = fileMatches.every((match) => selected.has(match.id))
+            const rootLabel = fileMatches[0]?.root
             return (
               <div key={filePath} className="vd-workspace-search-file">
                 <div className="vd-workspace-search-file-header">
                   <label>
-                    <input type="checkbox" checked={allOn} onChange={() => toggleFile(filePath, fileMatches)} aria-label={`Select all in ${shortPath(workspacePath, filePath)}`} />
-                    <button type="button" className="vd-workspace-search-file-name" onClick={() => { setSelectedFile(filePath); addOpenFile(filePath) }}>{shortPath(workspacePath, filePath)}</button>
+                    <input type="checkbox" checked={allOn} onChange={() => toggleFile(filePath, fileMatches)} aria-label={`Select all in ${shortPath(workspacePath, filePath, rootLabel)}`} />
+                    <button type="button" className="vd-workspace-search-file-name" onClick={() => { setSelectedFile(filePath); addOpenFile(filePath) }}>{shortPath(workspacePath, filePath, rootLabel)}</button>
                   </label>
                   <button type="button" onClick={() => requestReplace('file', filePath)}>Replace all in file</button>
                 </div>

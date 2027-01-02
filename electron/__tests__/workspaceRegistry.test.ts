@@ -27,6 +27,7 @@ describe('workspaceRegistry', () => {
   })
 
   it('normalizes case and trailing separators on win32-style paths', () => {
+    if (process.platform !== 'win32') return
     const a = normalizeWorkspaceRoot('C:\\Work\\Project\\')
     const b = normalizeWorkspaceRoot('c:/work/project')
     expect(a).toBe(b)

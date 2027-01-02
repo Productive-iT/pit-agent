@@ -46,6 +46,7 @@ import { buildConversationSummary, compactConversation, summarizeMessages } from
 import { PERSONA_OFF_ID } from '../lib/personas'
 import { MAX_RECENT_FILES, type PaletteMode } from '../lib/paletteSearch'
 import { MAX_AGENT_ACTIVITY_DETAIL_CHARS, MAX_AGENT_ACTIVITY_STEPS } from '../lib/agentActivity'
+import type { WorkspaceRootInfo } from '../lib/workspaceRoots'
 
 export const AUTOSAVE_DELAY_MS = 800
 export const MAX_SESSIONS_IN_MEMORY = 100
@@ -167,6 +168,11 @@ interface AppState {
   // Workspace
   workspacePath: string
   setWorkspacePath: (path: string) => void
+  workspaceRoots: WorkspaceRootInfo[]
+  setWorkspaceRoots: (roots: WorkspaceRootInfo[]) => void
+  workspaceCorrupt: boolean
+  workspaceCorruptMessage: string
+  setWorkspaceCorrupt: (corrupt: boolean, message?: string) => void
 
   // Navigation
   activePanel: Panel
@@ -364,6 +370,11 @@ interface AppState {
 export const useStore = create<AppState>((set, get) => ({
   // Workspace
   workspacePath: '',
+  workspaceRoots: [],
+  setWorkspaceRoots: (roots) => set({ workspaceRoots: roots }),
+  workspaceCorrupt: false,
+  workspaceCorruptMessage: '',
+  setWorkspaceCorrupt: (corrupt, message = '') => set({ workspaceCorrupt: corrupt, workspaceCorruptMessage: message }),
   setWorkspacePath: (path) => set({ workspacePath: path, currentDirectory: path, projectMemory: '', workspaceRules: '', projectNotes: '' }),
 
   // Navigation
